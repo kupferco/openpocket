@@ -91,6 +91,7 @@ const TABLE: Record<string, Row> = {
   "projects.ts: `${before.name}: autopilot settings changed`": auto,
   "projects.ts: `${before.name}: preview type is now ${kind}`": auto,
   "projects.ts: `${before.name}: enhanced security switched ${on ? 'on' : 'off'}`": auto,
+  "projects.ts: `${before.name}: final production approval changed`": auto,
   "projects.ts: `${p.name}: extra secrets for sessions`": auto,
   "service.ts: cause ? 'Cause found' : 'Cause not found' / cause ?? 'The agent read the run but could not say wha": owner,
 };

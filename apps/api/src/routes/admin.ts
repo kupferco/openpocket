@@ -784,7 +784,7 @@ admin.patch('/projects/:id', async (req, res) => {
     return;
   }
   const id = Number(req.params.id);
-  const { enhancedSecurity, autoDeploy, autopilot, previewKind, extraSecrets, ...rest } = parsed.data;
+  const { enhancedSecurity, autoDeploy, autopilot, previewKind, extraSecrets, prodApproval, ...rest } = parsed.data;
   if (extraSecrets !== undefined) {
     try {
       await sc.projects.setExtraSecrets(id, extraSecrets);
@@ -792,6 +792,9 @@ admin.patch('/projects/:id', async (req, res) => {
       res.status(400).json({ error: (err as Error).message });
       return;
     }
+  }
+  if (prodApproval !== undefined) {
+    try { await sc.projects.setProdApproval(id, prodApproval, 'web'); } catch (err) { res.status(400).json({ error: (err as Error).message }); return; }
   }
   if (autoDeploy !== undefined) await sc.projects.setAutoDeploy(id, autoDeploy, 'web');
   if (autopilot !== undefined) await sc.projects.setAutopilot(id, autopilot, 'web');

@@ -77,7 +77,7 @@ export async function setSettings(projectId: number, patch: Record<string, Setti
          ON CONFLICT (scope, scope_id, key) DO UPDATE SET value = EXCLUDED.value, changed_by = EXCLUDED.changed_by, changed_at = now()`,
         [projectId, k, JSON.stringify(v), by],
       );
-    } else if (k === 'github_prod_approval') await updateProject(projectId, { prodApproval: v ? 'github_approval' : 'voice_confirm' });
+    } else if (k === 'github_prod_approval') await (await import('../projects.js')).setProdApproval(projectId, v ? 'github_approval' : 'voice_confirm', by);
     else {
       apChanged = true;
       if (k === 'risk_limit') ap.riskThreshold = v;
