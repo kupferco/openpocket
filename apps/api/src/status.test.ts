@@ -509,7 +509,7 @@ test('every card shows its kind flags and a risk level (plan #366 T3)', () => {
 });
 
 test('OP #666: a task whose preview cannot start can be approved only after the owner chose to', () => {
-  const stuck = { checks: 'passed' as const, changeType: 'app', codeChanged: true, needsPreview: true, hostNote: 'failed to start on the machine' };
+  const stuck = { checks: 'passed' as const, changeType: 'app' as const, codeChanged: true, needsPreview: true, hostNote: 'failed to start on the machine' };
   assert.equal(s(stuck).key, 'nopreview');
   const chosen = s({ ...stuck, approveWithoutPreview: true });
   assert.equal(chosen.key, 'ready');
