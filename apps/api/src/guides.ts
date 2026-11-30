@@ -18,6 +18,7 @@ export const FIELD_GUIDES: Record<string, string> = {
   'neon-api-key': 'neon',
   'first-project': 'first-project',
   'approve-and-go-live': 'approve-and-go-live',
+  'local-preview': 'local-preview',
 };
 
 export interface Guide { id: string; title: string; summary: string; body: string; provider?: string; more?: string }
@@ -30,6 +31,7 @@ export const GUIDE_GROUPS: { title: string; note?: string; ids: string[] }[] = [
   { title: '4. Neon', ids: ['neon'] },
   { title: '5. Your first project', ids: ['first-project'] },
   { title: '6. Approve and go live', ids: ['approve-and-go-live'] },
+  { title: '7. Preview on your machine', ids: ['local-preview'] },
 ];
 
 export const guidesDir = (): string => process.env.GUIDES_DIR ?? new URL('../../../docs/guides', import.meta.url).pathname;

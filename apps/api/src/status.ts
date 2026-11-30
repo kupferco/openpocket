@@ -50,6 +50,8 @@ export interface StatusInput {
   previewKind?: string | null;
   // The project's previews run on its preview host and this version is not up yet: why (OP #553).
   hostNote?: string | null;
+  // OP #666: the owner chose to approve without a preview because it could not start.
+  approveWithoutPreview?: boolean;
   // Why a deploy needs the owner on a computer (owner access); null/undefined = nothing does.
   manual?: string | null;
   // The stuck safety net caught this task (stuck.ts): what is wrong, in a few words. Shown as Needs action, "Stuck: ...".
@@ -383,6 +385,10 @@ function statusOf(t: StatusInput): TaskStatus {
   if (open && nothingToPreview && t.changeType !== 'app' && t.changeType !== 'database') {
     const mergeOnly = t.noPipeline || t.changeType === 'repo' || t.changeType === 'pipeline';
     return { ...make('ready', 'read the note of what changed, then approve', null, mergeOnly ? 'Awaiting approval' : approve), stage: 'Review' };
+  }
+  // OP #666: the owner explicitly chose to approve without a preview (it could not start): the normal approve, nothing to try.
+  if (!t.previewUrl && t.approveWithoutPreview && (t.state === 'preview_ready' || t.state === 'pr_open') && t.checks !== 'failed') {
+    return { ...make('ready', 'read the note of what changed, then approve', 'You chose to approve without a preview', approve), stage: 'Review' };
   }
   // Never Ready for you without a link to check the work: say why there is none and what to do.
   if (t.previewUrl) return make('ready', 'try the preview, then approve', null, approve);

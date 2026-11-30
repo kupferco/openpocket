@@ -61,6 +61,12 @@ async function ensureSqlShared(projectId: number): Promise<string | null> {
   return withDatabase(config.previewDatabaseUrl, name);
 }
 
+// Can OpenPocket make a preview database for this project (Neon linked with a seed, or PREVIEW_DATABASE_URL)? Else it needs none from us.
+export async function databaseCanBeMade(projectId: number): Promise<boolean> {
+  if (config.previewDatabaseUrl) return true;
+  return (await neonLink(projectId).catch(() => null)) !== null;
+}
+
 export interface DbJob { projectId: number; taskId: number | null }
 export const queuePreviewDatabase = (j: DbJob): Promise<void> =>
   pgJobStore.enqueue({ kind: 'preview.db.ensure', payload: { ...j }, runAt: Date.now(), dedupeKey: `preview.db:${j.projectId}:${j.taskId ?? 0}` }).then(() => undefined);

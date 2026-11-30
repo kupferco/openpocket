@@ -1614,6 +1614,8 @@ CREATE TABLE IF NOT EXISTS untracked_prs (
 -- on GitHub (the PR label op-github-preview overrides OPENPOCKET_PREVIEW_HOST); 'machine' = keep trying there, for the round in start_failure_round.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS start_failure_choice TEXT CHECK (start_failure_choice IN ('github','machine'));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS start_failure_round INT;
+-- OP #666: the owner chose to approve this round without a preview (the preview could not start). Recorded in History, never automatic.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approve_without_preview_round INT;
 ALTER TABLE untracked_prs ADD COLUMN IF NOT EXISTS preview_url TEXT;
 
 -- OP #638 (plan #633 part 3): what the tests of a round cost, shown in the task card History and read later by the task flow

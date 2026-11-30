@@ -177,18 +177,23 @@ export function needsOfflineAnswer(i: { fast: boolean; hostOnline: boolean; choi
 
 // ---- A version that fails to start on the machine (OP #596, plan #590 part 2, Q3) ------------------------------------------
 // No automatic fallback: the person sees a warning that says why and chooses. Nothing moves to GitHub without a yes.
-export type StartFailureChoice = 'github' | 'machine';
+export type StartFailureChoice = 'github' | 'machine' | 'approve';
 /** The pull request label that makes the pipeline build this task's preview even while OPENPOCKET_PREVIEW_HOST is on. */
 export const GITHUB_PREVIEW_LABEL = 'op-github-preview';
 export const START_FAILURE_OPTIONS: { id: StartFailureChoice; label: string }[] = [
   { id: 'github', label: 'Build the preview on GitHub instead' },
   { id: 'machine', label: 'Keep trying on the machine' },
+  // OP #666: an explicit owner choice, recorded in History, never automatic.
+  { id: 'approve', label: 'Approve without preview' },
 ];
 
-/** The reason the person sees: the agent's first line only. The program's own output (the lines after it) is for the Machines page. */
+/** The reason the person sees: the agent's first line. The lines after it are the program's own output (the log). */
 export const plainFailureReason = (reason: string | null | undefined): string => ((reason ?? '').split('\n')[0] ?? '').trim() || 'The dev server did not start.';
 
-export interface StartFailurePrompt { title: string; why: string; note: string; options: typeof START_FAILURE_OPTIONS; choice: StartFailureChoice | null }
+/** The last lines of the version's log (the lines after the reason's first line), at most 30, or ''. */
+export const failureLog = (reason: string | null | undefined): string => (reason ?? '').split('\n').slice(1).join('\n').trim().split('\n').slice(-30).join('\n');
+
+export interface StartFailurePrompt { title: string; why: string; log: string; note: string; options: typeof START_FAILURE_OPTIONS; choice: StartFailureChoice | null }
 
 /**
  * The warning for a task whose version failed to start, or null. Shown while the slot is failed and nobody chose for this round;
@@ -202,7 +207,8 @@ export function startFailurePrompt(i: { slot: string | null; reason: string | nu
   return {
     title: `The preview could not start ${where}`,
     why: plainFailureReason(i.reason),
-    note: 'Nothing has moved to GitHub. The machine tries again by itself every two minutes. Someone who manages machines can read the program\'s output on the Machines page.',
+    log: failureLog(i.reason),
+    note: 'Nothing has moved to GitHub. The machine tries again by itself every two minutes. If the change needs no preview (a text change, a plan), you can approve without one.',
     options: START_FAILURE_OPTIONS,
     choice: null,
   };
@@ -211,5 +217,7 @@ export function startFailurePrompt(i: { slot: string | null; reason: string | nu
 export function startFailureHistory(choice: StartFailureChoice, hostName?: string): string {
   return choice === 'github'
     ? `The preview could not start on ${hostName ?? 'the preview machine'}. Chosen: build the preview on GitHub instead.`
-    : `The preview could not start on ${hostName ?? 'the preview machine'}. Chosen: keep trying on the machine.`;
+    : choice === 'approve'
+      ? `The preview could not start on ${hostName ?? 'the preview machine'}. The owner chose to approve without a preview.`
+      : `The preview could not start on ${hostName ?? 'the preview machine'}. Chosen: keep trying on the machine.`;
 }
