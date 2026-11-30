@@ -1352,6 +1352,7 @@ admin.get('/features/:id', async (req, res) => {
 });
 admin.post('/features/:id/tasks', act(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
 admin.post('/features/:id/move', act(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
+admin.put('/features/:id/runs-with', act(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
 admin.post('/features/:id/revert', act(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
 admin.post('/features/:id/comments', act(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.

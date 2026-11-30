@@ -73,6 +73,10 @@
       "states": [
         "list",
         "feature",
+        "task-table",
+        "runs-with",
+        "feature-filter",
+        "task-in-feature",
         "reason-sheet",
         "new-feature"
       ]

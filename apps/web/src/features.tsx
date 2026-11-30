@@ -1,12 +1,49 @@
 // Features UI (OP #558, plan #554 part 4): the Features tab, the feature screen, the reason sheet, New feature, Add task, and the
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type TaskFeature } from './api';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
+import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
+import { ago, featureStage } from './tasks';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import './features.css';
 
 export const NEW_FEATURE = -1;
+
+/** Where the feature page and the task window send you: the one task window lives on the Tasks tab, a feature page on the Features tab. */
+export const FeatureNav = createContext<{ openTask: (id: number) => void; openFeature: (id: number) => void }>({ openTask: () => undefined, openFeature: () => undefined });
+
+/** The Feature filter above the task table: a multi-select, nothing ticked = every feature (and tasks in none). */
+export function FeatureFilter({ project, value, onChange }: { project: number; value: number[]; onChange: (v: number[]) => void }) {
+  const [items, setItems] = useState<FeatureView[]>([]);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { void api.features(project || undefined).then(setItems, () => setItems([])); }, [project]);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const picked = items.filter((f) => value.includes(f.id));
+  const label = picked.length === 0 ? 'All' : picked.length === 1 ? picked[0]!.title : `${picked.length} selected`;
+  const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (
+    <div className="ft-filter" ref={box}>
+      <button type="button" className={`ft-fbtn${picked.length ? ' act' : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>Feature: {label} <Icon n="chev" size={12} /></button>
+      {open && (
+        <div className="ft-panel" role="listbox" aria-label="Feature" aria-multiselectable="true">
+          {items.length === 0 && <p className="ft-note">No features yet.</p>}
+          {items.map((f) => (
+            <label key={f.id} className="ft-po"><input type="checkbox" checked={value.includes(f.id)} onChange={() => toggle(f.id)} /><span><b>{f.title}</b><small>{f.projectName} · {f.runsMachine === 'github' ? 'GitHub' : f.runsMachine === 'cloud' ? 'Cloud' : 'Local machine'}</small></span></label>
+          ))}
+          <div className="ft-pfoot"><button type="button" className="linkbtn" onClick={() => onChange(value.length ? [] : items.map((f) => f.id))}>{value.length ? 'Clear all' : 'Select all'}</button><button type="button" className="linkbtn" onClick={() => setOpen(false)}>Done</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** The reason sheet: every approve, reject, take out, Next and revert opens it. The reason is optional but always offered. */
 export function ReasonSheet({ title, intro, confirm, danger, onConfirm, onClose }: {
@@ -41,24 +78,70 @@ export function ReasonSheet({ title, intro, confirm, danger, onConfirm, onClose 
 
 const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting for you', in_feature: 'In feature', rejected: 'Rejected', taken_out: 'Taken out' };
 
-function TaskRow({ t, onAct }: { t: FeatureTaskView; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
-  const grey = t.state === 'rejected' || t.state === 'taken_out';
+function TaskTable({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | null; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
+  const nav = useContext(FeatureNav);
+  const [stage, setStage] = useState<FeatureStageKey | 'all'>('all');
+  const byId = new Map((tasks ?? []).map((t) => [t.id, t]));
+  const rows = f.tasks.map((rt) => ({ rt, task: byId.get(rt.taskId), stage: byId.get(rt.taskId) ? featureStage(byId.get(rt.taskId)!, rt.state) : (rt.state === 'in_feature' ? 'in_feature' : 'waiting') as FeatureStageKey }));
+  const shown = rows.filter((r) => stage === 'all' || r.stage === stage);
+  const count = (k: FeatureStageKey | 'all') => rows.filter((r) => k === 'all' || r.stage === k).length;
   return (
-    <li className={`ft-task${grey ? ' grey' : ''}`}>
-      <div className="ft-task-l">
-        <b>{t.ref}</b> <span>{t.title}</span>
-        <div className="ft-chips">
-          <Chip>{STATE_TEXT[t.state]}</Chip>
-          {t.kind && <Chip>{t.kind}</Chip>}
-        </div>
+    <>
+      <div className="ft-stages" role="group" aria-label="Stage">
+        {([{ key: 'all', label: 'All' }, ...FEATURE_STAGES] as { key: FeatureStageKey | 'all'; label: string }[]).map((s) => (
+          <button key={s.key} type="button" className={`ft-stage${stage === s.key ? ' on' : ''}`} aria-pressed={stage === s.key} onClick={() => setStage(s.key)}>{s.label} <i>{count(s.key)}</i></button>
+        ))}
       </div>
-      <div className="ft-task-a">
-        {t.actions.includes('approve') && <Btn primary onClick={() => onAct(t, 'approve')}>Approve into feature</Btn>}
-        {t.actions.includes('reject') && <Btn onClick={() => onAct(t, 'reject')}>Reject</Btn>}
-        {t.actions.includes('take_out') && <Btn danger onClick={() => onAct(t, 'take_out')}>Take out</Btn>}
-        {t.actions.includes('put_back') && <Btn onClick={() => onAct(t, 'put_back')}>Put back in</Btn>}
+      {shown.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : (
+        <table className="ft-table">
+          <thead><tr><th>Task</th><th>Status</th><th>Updated</th><th>Where</th></tr></thead>
+          <tbody>
+            {shown.map(({ rt, task, stage: sk }) => {
+              const grey = rt.state === 'rejected' || rt.state === 'taken_out';
+              return (
+                <tr key={rt.taskId} className={`ft-trow${grey ? ' grey' : ''}`} tabIndex={0} onClick={() => nav.openTask(rt.taskId)} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) nav.openTask(rt.taskId); }}>
+                  <td className="ft-tcell"><b>{rt.ref}</b> {rt.title}<div className="ft-sub">{f.projectName}{rt.kind ? ` · ${rt.kind}` : ''}</div>
+                    <div className="ft-task-a" onClick={(e) => e.stopPropagation()}>
+                      {rt.actions.includes('approve') && <Btn primary small onClick={() => onAct(rt, 'approve')}>Approve into feature</Btn>}
+                      {rt.actions.includes('reject') && <Btn small onClick={() => onAct(rt, 'reject')}>Reject</Btn>}
+                      {rt.actions.includes('take_out') && <Btn small danger onClick={() => onAct(rt, 'take_out')}>Take out</Btn>}
+                      {rt.actions.includes('put_back') && <Btn small onClick={() => onAct(rt, 'put_back')}>Put back in</Btn>}
+                    </div>
+                  </td>
+                  <td className="ft-tcell"><Chip>{grey ? STATE_TEXT[rt.state] : FEATURE_STAGES.find((x) => x.key === sk)!.label}</Chip></td>
+                  <td className="ft-tcell ft-sub">{ago(rt.updatedAt)}</td>
+                  <td className="ft-tcell ft-sub">{f.runsWith.machineLabel}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+/** Runs with: one machine and one agent for the whole feature. Changing the agent never moves the machine. */
+function RunsWithBox({ f, onChanged, onError }: { f: FeatureDetail; onChanged: () => void; onError: (m: string) => void }) {
+  const r = f.runsWith;
+  const set = (patch: { machine?: string; agent?: string }) => void api.setRunsWith(f.id, patch).then(onChanged, (e: Error) => onError(e.message));
+  return (
+    <section className="ft-box" aria-label="Runs with">
+      <h3>Runs with</h3>
+      <div className="ft-sec">Machine</div>
+      <div className="ft-seg" role="radiogroup" aria-label="Machine">
+        {r.machines.map((m) => (
+          <button key={m.key} type="button" role="radio" aria-checked={r.machine === m.key} className={`ft-opt${r.machine === m.key ? ' on' : ''}`} disabled={!!r.locked || !m.available} onClick={() => r.machine !== m.key && set({ machine: m.key })}>
+            <span className="ft-rd" aria-hidden="true" /><span><b>{m.label}</b><small>{m.sub}</small></span>
+          </button>
+        ))}
       </div>
-    </li>
+      <div className="ft-sec">Agent</div>
+      <select className="ft-agent" aria-label="Agent" value={r.agent} disabled={!!r.locked} onChange={(e) => set({ agent: e.target.value })}>
+        {r.agents.map((a) => <option key={a.id} value={a.id} disabled={!a.connected}>{a.label}{a.connected ? '' : ' (not connected yet)'}</option>)}
+      </select>
+      <p className="ft-note">One machine and one agent for the whole feature. Every task, its checks and the feature preview run here.{r.locked && <> <b className="ft-lock">{r.locked}</b></>}</p>
+    </section>
   );
 }
 
@@ -177,7 +260,8 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
-  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); }, (e: Error) => setErr(e.message)); }, [id]);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); }, (e: Error) => setErr(e.message)); void api.tasks().then(setTasks, () => setTasks([])); }, [id]);
   useEffect(load, [load]);
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
@@ -196,7 +280,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
         <div><span className="ft-eyebrow">#{f.number} · {f.projectName}</span><h1 className="tm-large">{f.title}</h1></div>
-        <div className="ft-chips"><Chip>{f.stageLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
+        <div className="ft-chips"><Chip>{f.stageLabel}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
       {f.queueNote && <p className="ft-note">{f.queueNote}</p>}
@@ -207,6 +291,10 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             <ol className="ft-path">
               {f.path.map((s) => <li key={s.id} className={s.current ? 'cur' : s.done ? 'done' : ''} aria-current={s.current ? 'step' : undefined}><b>{s.label}</b><span>{s.note}</span></li>)}
             </ol>
+            <div className="ft-prev"><span className={`ft-dot${f.previewUrl ? ' ok' : ''}`} aria-hidden="true" />
+              <div><b>Feature preview <span className="ft-sub">· built on {f.runsWith.machineLabel}</span></b>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer">{f.previewUrl}</a> : <span className="ft-sub">Not ready yet. It updates each time a task is approved in.</span>}</div>
+              {f.previewUrl && <a className="tm-btn sm" href={f.previewUrl} target="_blank" rel="noreferrer">Open preview</a>}
+            </div>
             <div className="ft-actions">
               <Btn disabled={!f.canBack} onClick={() => void run(() => api.featureMove(f.id, 'back')).catch((e: Error) => setErr(e.message))}>Back</Btn>
               {f.next && <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>}
@@ -217,11 +305,12 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           </section>
           <section className="ft-box" aria-label="Tasks in this feature">
             <div className="ft-row"><h3>Tasks in this feature</h3>{waiting > 0 && <Chip>{waiting} waiting</Chip>}{open && <Btn icon="plus" onClick={() => setAdding(true)}>Add task</Btn>}</div>
-            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <ul className="ft-tasks">{f.tasks.map((t) => <TaskRow key={t.taskId} t={t} onAct={act} />)}</ul>}
+            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <TaskTable f={f} tasks={tasks} onAct={act} />}
           </section>
           <History f={f} onChanged={load} />
         </div>
         <aside className="ft-side">
+          <RunsWithBox f={f} onChanged={load} onError={setErr} />
           <section className="ft-box" aria-label="Project rules">
             <h3>Project rules</h3>
             <Setting label="Use staging" help="Features go to staging first, then to prod."><Toggle label="Use staging" on={f.rules.useStaging} onChange={(v) => rules({ useStaging: v })} /></Setting>
@@ -327,6 +416,19 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
         {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature: it goes to prod on its own, recorded as a one-task feature deploy.'}
       </p>
       {err && <p className="ft-err" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+/** The "Part of feature" strip at the top of the task window: the feature and its status, and where it runs (set by the feature). */
+export function PartOfFeature({ task }: { task: Task }) {
+  const nav = useContext(FeatureNav);
+  const ft = task.feature;
+  if (!ft) return null;
+  return (
+    <div className="ft-ctx" data-testid="part-of-feature">
+      <div className="ft-ctx-r"><span className="ft-sub">Part of feature</span><button type="button" className="linkbtn" onClick={() => nav.openFeature(ft.id)}>#{ft.number} {ft.title} ›</button><span className="ft-sub ft-ctx-s">{ft.stageLabel}</span></div>
+      <div className="ft-ctx-r"><span className="ft-sub">Runs with</span><span>Machine <b>{ft.machine}</b></span><span>Agent <b>{ft.agent}</b></span><span className="ft-sub">(set by the feature)</span></div>
     </div>
   );
 }

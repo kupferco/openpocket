@@ -1716,3 +1716,7 @@ CREATE INDEX IF NOT EXISTS webhook_log_open ON webhook_log (id) WHERE status IN 
 
 -- OP #652: repositories a project lived in before it was moved ('owner/name'), so old PR links and titles keep resolving.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEFAULT '{}';
+
+-- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;

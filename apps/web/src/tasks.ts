@@ -1,4 +1,5 @@
 import type { Kind, Round, Task } from './api';
+import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
 import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
@@ -897,4 +898,9 @@ export function testCostLine(r: Pick<Round, 'testSeconds' | 'testsSelected' | 't
   if (r.testsSelected != null) parts.push(r.testsTotal != null ? `${r.testsSelected} of ${r.testsTotal} selected` : `${r.testsSelected} selected`);
   if (r.testSeconds != null) parts.push(`${r.testSeconds} s`);
   return parts.length ? `Tests: ${parts.join(', ')}` : '';
+}
+
+// OP #672: the stage chip of a task inside a feature (Needs action ... Awaiting, Paused, In feature). Live, To staging and Going live are the feature's.
+export function featureStage(t: Task, rtState: string | null, now = Date.now()): FeatureStageKey {
+  return featureStageOf(rtState, viewOf(t, now));
 }

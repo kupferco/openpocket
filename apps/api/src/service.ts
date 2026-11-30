@@ -79,6 +79,7 @@ import { defaultSettings } from './settings.js';
 import { judgeRun, limitsFromHistory } from './stuckrun.js';
 import { autopilotCounts, autopilotRunsToday, recentRunDurations, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
 import { chooseRunModel, runModelId, type RunModel } from './models.js';
+import { featureModel } from './featureruns.js';
 import { aiSyncNote, trimHunks, conflictWithNote } from './conflicts.js';
 import { addRequest, dropQueued, markNotStarted, markRan, markStarting, refreshDescription, removeRequest, saveBrief } from './repos/requests.js';
 import { markApproved, openWait, openWaits, recordWait, resolveWaits, type SchemaWait } from './repos/waits.js';
@@ -202,7 +203,10 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
   if (coder.fallback && (task.coder === 'grok')) await updateTask(task.id, { lastNote: coder.fallback });
   // Which model (models.ts, OP #536): the machine's choice if it has one, else the project's; Sonnet unless Opus was picked.
   const settings = (await getSettings(project.id)) ?? defaultSettings();
-  const modelFor = (machine: { model?: RunModel | null } | null | undefined): RunModel => chooseRunModel({ machine: machine?.model ?? null, projectOpus: settings.run_on_opus === true });
+  // OP #672: a feature's agent (Claude Sonnet or Opus) decides the model of every task in it, before the machine's and the project's choice.
+  const inFeature = await releaseOfTask(task.id).catch(() => null);
+  const featurePick = inFeature && !inFeature.solo ? featureModel(inFeature.runsAgent) : null;
+  const modelFor = (machine: { model?: RunModel | null } | null | undefined): RunModel => featurePick ?? chooseRunModel({ machine: machine?.model ?? null, projectOpus: settings.run_on_opus === true });
   let model = modelFor(null);
   let checks: ChecksMode = 'full';
   // Where does this run go (machines.ts, placement.ts)? A local machine takes it as a leased job; GitHub is today's dispatch.
