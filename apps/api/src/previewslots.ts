@@ -26,9 +26,8 @@ export async function hostFor(projectId: number): Promise<{ machineId: number; n
 // The tasks of a project as the rules see them.
 export async function versionTasks(projectId: number): Promise<VersionTask[]> {
   const tasks = await taskVersions(projectId);
-  // OP #557: with features on, each open feature with tasks merged in is one more version (the whole feature), listed first.
-  const settings = await getSettings(projectId);
-  return settings?.features_enabled === true ? [...featureVersions(await featuresForHost(projectId)), ...tasks] : tasks;
+  // OP #557: each open feature with tasks merged in is one more version (the whole feature), listed first. Always on (OP #669).
+  return [...featureVersions(await featuresForHost(projectId)), ...tasks];
 }
 
 // The project's open features as the host rules see them: how many tasks are merged in, whether any of them is visual.

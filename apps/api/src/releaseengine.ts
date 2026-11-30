@@ -1,13 +1,13 @@
 // Features engine (OP #555, plan #554 part 1): the work. Pure rules are in releases.ts, storage in repos/releases.ts.
 // Everything that touches GitHub goes through `GitOps`, so the flows are tested with a fake and the real one is `githubOps`.
-// Nothing here runs unless the project's setting `features_enabled` is on, so existing projects do not change.
+// Features are always on for every project (OP #669): there is no switch.
 import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
 import * as gh from './github.js';
 import { getProject } from './repos/projects.js';
 import {
-  addReleaseEvent, addTaskToRelease, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
+  addReleaseEvent, addTaskToRelease, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
   releaseOfTask, removeTaskFromRelease, setReleaseTaskState, updateRelease, type Release,
 } from './repos/releases.js';
 import { getLayeredSettings } from './repos/settings.js';
@@ -72,12 +72,12 @@ export interface Actor { userId: number | null; member: Member }
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 
-export interface FeatureSettings { enabled: boolean; useStaging: boolean; requireQa: boolean; checksMode: ChecksMode }
+export interface FeatureSettings { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode }
 
 export async function featureSettings(projectId: number): Promise<FeatureSettings> {
   const s = (await getLayeredSettings(projectId))?.settings ?? {};
   const useStaging = s.use_staging === true;
-  return { enabled: s.features_enabled === true, useStaging, requireQa: useStaging && s.require_qa === true, checksMode: (s.checks_mode as ChecksMode) ?? 'full' };
+  return { useStaging, requireQa: useStaging && s.require_qa === true, checksMode: (s.checks_mode as ChecksMode) ?? 'full' };
 }
 
 // ---- Making features and solo features ----------------------------------------------------------------------------
@@ -88,7 +88,6 @@ export async function createFeature(projectId: number, title: string, actor: Act
   if (!name) throw new Error('A feature needs a name.');
   const project = await getProject(projectId);
   if (!project) throw new Error('No such project.');
-  if (!(await featureSettings(projectId)).enabled) throw new Error('Features are not switched on for this project.');
   const r = await createRelease(projectId, name, { userId: actor.userId, branchFor: (n) => releaseBranch(n, name), targetBranch: project.defaultBranch });
   for (const id of taskIds) {
     const res = await addTask(r.id, id, actor);
@@ -99,18 +98,29 @@ export async function createFeature(projectId: number, title: string, actor: Act
 
 /**
  * Every task of a project that uses features has a feature: one made without a choice gets a solo one (a feature of one),
- * hidden in the Features list and shown in History as a one-task feature deploy. Does nothing when features are off.
+ * hidden in the Features list and shown in History as a one-task feature deploy.
  */
 export async function ensureSoloRelease(taskId: number, userId: number | null = null): Promise<Release | null> {
   const task = await getTask(taskId);
   if (!task) return null;
-  if (!(await featureSettings(task.projectId)).enabled) return null;
   const existing = await releaseOfTask(taskId);
   if (existing) return existing;
   const project = await getProject(task.projectId);
   const r = await createRelease(task.projectId, soloTitle(task.title), { solo: true, userId, branchFor: (n) => releaseBranch(n, task.title), targetBranch: project?.defaultBranch ?? null });
   await addTaskToRelease(r.id, task.projectId, taskId);
   return r;
+}
+
+/** OP #669: every open task made while the switch was off gets its solo feature. Safe to run twice (and on two instances). */
+export async function backfillSoloReleases(): Promise<number> {
+  const made = await withBackfillLock(async () => {
+    let n = 0;
+    for (const id of await openTasksWithoutRelease()) {
+      try { if (await ensureSoloRelease(id)) n++; } catch (err) { console.error(`solo feature backfill failed for task ${id}`, err); }
+    }
+    return n;
+  });
+  return made ?? 0;
 }
 
 // ---- Joining and leaving --------------------------------------------------------------------------------------------
@@ -454,7 +464,6 @@ export async function requestStaging(releaseId: number, actor: Actor, deps: Engi
   const project = await getProject(r.projectId);
   if (!project) return fail('No such project.');
   const fs = await featureSettings(r.projectId);
-  if (!fs.enabled) return fail('Features are not switched on for this project.');
   if (!fs.useStaging) return fail('This project does not use staging. Next goes straight to prod.');
   if (r.stagingState === 'queued') return fail('This feature already waits for staging.');
   if (r.state !== 'open' || r.stage !== 'building') return fail(r.stagingState === 'on_staging' ? 'This feature is already on staging.' : 'This feature is not building any more.');

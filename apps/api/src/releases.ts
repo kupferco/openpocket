@@ -2,7 +2,7 @@
 // "release" in code and tables. Storage is repos/releases.ts, the work on GitHub is releaseengine.ts.
 //
 // Decisions this file carries (owner's answers, plan #554):
-//  - a task with no feature is a solo feature (one kind of deploy); only for projects with `features_enabled`;
+//  - a task with no feature is a solo feature (one kind of deploy); for every project (OP #669);
 //  - approving a task into a feature merges its branch with a merge commit, never a squash;
 //  - a rejected or taken-out task stays listed ("Put back in");
 //  - several open features per project, but they go out one after another;

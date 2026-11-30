@@ -21,7 +21,6 @@ test('features engine: solo features, approve, reject, put back, take out, one a
   const { pool } = await import('./db.js');
   const eng = await import('./releaseengine.js');
   const repo = await import('./repos/releases.js');
-  const { setLayerValue } = await import('./repos/settings.js');
   try {
     await pool.query(sql);
     await pool.query(`INSERT INTO projects (slug, name, repo_owner, repo_name, user_id) VALUES ('p','P','o','r',1)`);
@@ -31,12 +30,7 @@ test('features engine: solo features, approve, reject, put back, take out, one a
     };
     const [t1, t2, t3, t4] = [await mk('one'), await mk('two'), await mk('three'), await mk('four')] as [number, number, number, number];
 
-    // ---- features off: nothing changes
-    assert.equal(await eng.ensureSoloRelease(t4), null);
-    assert.equal((await pool.query('SELECT count(*)::int AS n FROM releases')).rows[0].n, 0);
-    await assert.rejects(eng.createFeature(1, 'Nope', actor), /not switched on/);
-
-    await setLayerValue('project', 1, 1, 'features_enabled', true, 'test');
+    // ---- no switch: features work for a project that never set anything (OP #669)
 
     // ---- a task with no feature is a solo feature, hidden in the Features list
     const solo = (await eng.ensureSoloRelease(t4))!;

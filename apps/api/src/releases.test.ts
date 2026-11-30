@@ -18,15 +18,16 @@ const base: ApproveIntoInput = {
   risk: 0.1, kind: 'preview', files: ['src/a.ts'], creatorId: 1, projectRiskLimit: 0.5,
 };
 
-test('the settings exist with off defaults, so existing projects do not change', () => {
+test('the staging and QA settings exist with off defaults; there is no features switch (OP #669)', () => {
   const s = resolveSettings({});
-  assert.equal(s.features_enabled, false);
+  assert.equal('features_enabled' in s, false);
   assert.equal(s.use_staging, false);
   assert.equal(s.require_qa, false);
   assert.equal(s.checks_mode, 'full');
   assert.equal(parseSetting('checks_mode', 'cheap'), 'cheap');
   assert.equal(parseSetting('checks_mode', 'fast'), undefined);
-  assert.equal(getDef('features_enabled')?.group, 'Features');
+  assert.equal(getDef('features_enabled'), undefined);
+  assert.equal(getDef('use_staging')?.group, 'Features');
 });
 
 test('branch names are release/<n>-<slug>', () => {
