@@ -60,7 +60,7 @@ function queueOf(r: { train_view: { status: string; closesAt: string | null; wai
   const closes = v.status === 'open' && v.closesAt ? Date.parse(v.closesAt) : null;
   const window = closes !== null && closes > Date.now();
   const blockedByTask = v.status === 'open' && r.queued_after ? Number(r.queued_after) : null;
-  const blockedByFeature = v.status === 'open' && r.going_out_feature ? Number(r.going_out_feature) : null;
+  const blockedByFeature = null; // a feature going out no longer holds the train (OP #669)
   const why = whyItWaits({ batchStatus: v.status, windowClosesAt: closes, now: Date.now(), waitingForChecks: !!v.waitingChecks, blockedByTask, blockedByFeature });
   const phase = v.status !== 'open' ? 'running' : window && blockedByTask === null && blockedByFeature === null ? 'window' : 'waiting';
   return { phase, closesAt: window ? new Date(closes!).toISOString() : null, why: v.status !== 'open' ? 'Its batch is merging now' : why, mates: v.mates };
@@ -377,7 +377,6 @@ interface Row {
   round_count: string | number;
   job_open?: boolean;
   train_view: { status: string; closesAt: string | null; waitingChecks?: boolean; mates: { id: number; title: string }[] } | null;
-  going_out_feature?: string | number | null;
   schema_wait: 'prod' | 'staging' | null;
   queued_after: string | number | null;
   created_at: Date;
@@ -394,7 +393,6 @@ const select = `
          (SELECT count(*) FROM task_rounds r WHERE r.task_id = t.id) AS round_count,
          EXISTS (SELECT 1 FROM runner_jobs rj WHERE rj.task_id = t.id AND rj.status IN ('queued', 'leased')) AS job_open,
          (SELECT d.id FROM tasks d WHERE t.state = 'prod_queued' AND d.project_id = t.project_id AND d.id <> t.id AND d.state = 'merged' AND d.prod_state IN ('deploying', 'approval', 'schema') ORDER BY d.id LIMIT 1) AS queued_after,
-         (SELECT r.number FROM releases r WHERE t.state = 'prod_queued' AND r.project_id = t.project_id AND r.state = 'going_out' ORDER BY r.number LIMIT 1) AS going_out_feature,
          CASE WHEN t.state = 'merged' AND t.prod_state = 'schema' THEN 'prod'
               WHEN t.state = 'on_staging' AND EXISTS (SELECT 1 FROM schema_waits w WHERE w.project_id = t.project_id AND w.env = 'prod' AND w.sha = t.deploy_sha AND w.resolved_at IS NULL AND w.approved_at IS NULL) THEN 'prod'
               WHEN t.state = 'on_staging' AND EXISTS (SELECT 1 FROM schema_waits w WHERE w.project_id = t.project_id AND w.env = 'staging' AND w.resolved_at IS NULL AND w.approved_at IS NULL) THEN 'staging'

@@ -238,12 +238,12 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   that asks for a key or token; `guides.test.ts` fails when one has no guide, a guide is unlisted, or a `GuideLink` points at nothing. The Dockerfile copies `docs/guides`.
   Terms: org > workspace > project. Not yet: the Codex tick box and key field in the first run (guide written), screenshots inside the guides.
 - **Features engine** (OP #555, part 1 of plan #554; `releases.ts` pure rules, `releaseengine.ts`, `releasewire.ts`, `repos/releases.ts`, tables `releases`, `release_tasks`, `release_events`,
-  `tasks.release_id`). The UI says Feature, code and tables say release. Everything sits behind the project setting `features_enabled` (default off: no solo features, no change). With it on, every
+  `tasks.release_id`). The UI says Feature, code and tables say release. **Always on for every project, no switch (OP #669, `backfillSoloReleases`).** Every
   task is in a feature; one made without a choice is a solo feature (a feature of one, hidden in the list, one kind of deploy). Approving a task into a feature merges its branch into
   `release/<n>-<slug>` with a merge commit (a real PR task branch to feature branch, never squash); reject keeps the task listed (greyed, Put back in); Take out reverts the merge commit
   (exact only when it is the branch head, else the conflict resolver, then the owner); the whole-feature revert adds a revert commit and reopens the feature as Building. Several features
   may be open, one goes out at a time (`claimGoingOut`, queue in request order, `releaseLive` starts the next). Every approve/reject takes an optional reason; a comment is one history row and
-  one `feature.comment` event into `announce`, the existing dispatch. Settings: `features_enabled`, `use_staging`, `require_qa`, `checks_mode` (choice type). `can(role, 'feature.comment')`
+  one `feature.comment` event into `announce`, the existing dispatch. Settings: `use_staging`, `require_qa`, `checks_mode` (choice type). `can(role, 'feature.comment')`
   is every role. Not yet (parts 2 to 4): staging and QA stages (going out refuses with staging on), fast mode, warm-host versions, UI, MCP tools, the train carrying the feature PR.
 - **Fewer tests per change** (OP #637, part 2 of plan #633; `scripts/affected-tests.mjs`, `scripts/always-run-tests.mjs`, `nightly.ts`, `deploy.yml` jobs `unit` / `browser` / `check` / `nightly`).
   One selector: a test is affected when it imports a changed file (directly or through others) or names it as a path; the always-run list (guards, one file, a test fails when a
@@ -260,8 +260,14 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   until someone picks GitHub (`fastHostVariable`). A feature branch is a version on the host (slot id `1e9 + release id`, number `1e8 + feature number`, address `f<n>--<label>`),
   listed first, warmed from its second merged task, evicted when Live. Not yet: the Features tab, feature screen and "Preview whole feature" chip (part 4), staging and QA (part 2).
 
+- **Features always on, no deploy lock of ours** (OP #669; `featurechecks.ts`, `prodlock.ts` `goingOutDecision`, `releaseengine.ts` `startWaitingFeatures`, `prodconcurrency.test.ts`).
+  `features_enabled` is gone. A feature goes to `main` after its branch's checks passed (`prod_state` `checking` while it waits; the sweep sends it on); a conflict merges `main` into
+  the feature branch once. There is no going-out lock, queue or supersede/cancel path any more: GitHub's `deploy-production` concurrency group (`cancel-in-progress: false`) is the only
+  serialiser, and the test fails if either workflow changes that. A going-out feature frees itself (no sha after 3 min, no run after 20 min and nothing active), a run cancelled by a newer
+  push follows the later run, a failed run gets its failed jobs re-run once. The opt-in train (`train_enabled`, off) and its batch tables stay until its soak is over. The older entries below that talk
+  about one feature going out at a time, `claimGoingOut` as a project lock, direct deploy waiting or replacing a deploy, or `features_enabled` are superseded by this one.
 - **Staging, QA and approvals** (OP #556, part 2 of plan #554; `staging.ts` pure rules, `releaseengine.ts` `requestStaging` / `qaApprove` / `qaSendBack` / `moveBack`,
-  `repos/releases.ts` `claimStagingSlot`, role `qa` in `permissions.ts`). Only with `features_enabled`; settings `use_staging` and `require_qa` (QA needs staging, both default off).
+  `repos/releases.ts` `claimStagingSlot`, role `qa` in `permissions.ts`). Settings `use_staging` and `require_qa` (QA needs staging, both default off).
   Staging off: Building, Live, `staging` is not maintained. Staging holds ONE feature (`releases.staging_state` `on_staging`, partial unique index); others queue
   (`queued`, request order, "Staging is busy with feature #n"). Slot frees on QA approve, send back, Back, or when the feature goes to prod; the next goes in. Send back and Back
   revert the feature's merge off `staging` (exact only when it is the head, else the owner is told). Prod is locked until QA approves; staging on and QA off may skip

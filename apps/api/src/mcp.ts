@@ -1300,7 +1300,7 @@ function build(sc: Scope): McpServer {
   featureTool(
     'create_feature',
     'Create a feature',
-    'Makes a feature in a project (features must be switched on for it). Optionally include existing active tasks by id. The UI says feature, the data says release.',
+    'Makes a feature in a project. Optionally include existing active tasks by id or ref. The UI says feature, the data says release.',
     { project: z.string(), title: z.string(), task_ids: z.array(taskIdArg()).optional() },
     async ({ project, title, task_ids }) => {
       const p = await sc.projects.find(project);
@@ -1373,20 +1373,20 @@ function build(sc: Scope): McpServer {
   featureTool(
     'set_project_rules',
     'Set the feature rules of a project',
-    'Use staging and Require QA approval (turning staging off turns QA off), and whether features are used at all. Solo with both off: Next goes straight to prod.',
-    { project: z.string(), use_staging: z.boolean().optional(), require_qa: z.boolean().optional(), features: z.boolean().optional().describe('Switch the features feature on or off for the project') },
-    async ({ project, use_staging, require_qa, features }) => {
+    'Use staging and Require QA approval (turning staging off turns QA off). Features are always on. Solo with both off: Next goes straight to prod.',
+    { project: z.string(), use_staging: z.boolean().optional(), require_qa: z.boolean().optional() },
+    async ({ project, use_staging, require_qa }) => {
       const p = await sc.projects.find(project);
       if (!p) return `I don't know a project called "${project}".`;
-      const r = await sc.features.setRules(p.id, { useStaging: use_staging, requireQa: require_qa, enabled: features });
-      return `${p.name}: features ${r.enabled ? 'on' : 'off'}, staging ${r.useStaging ? 'on' : 'off'}, QA approval ${r.requireQa ? 'required' : 'not required'}.`;
+      const r = await sc.features.setRules(p.id, { useStaging: use_staging, requireQa: require_qa });
+      return `${p.name}: staging ${r.useStaging ? 'on' : 'off'}, QA approval ${r.requireQa ? 'required' : 'not required'}.`;
     },
   );
 
   featureTool(
     'set_project_train',
     'Switch the prod train on or off for a project',
-    'Off (the default for every project): an approved task goes to prod by itself, one deploy each, in turn; a newer code deploy replaces a running one, a database or workflow deploy always finishes first. On: the old train batches approved tasks. Refused while a batch is in flight.',
+    'Off (the default for every project): an approved task goes to prod by itself as a feature of one; GitHub queues the deploys and none is cancelled. On: the old train batches approved tasks. Refused while a batch is in flight.',
     { project: z.string(), train: z.boolean().describe('true = batch approved tasks on the train, false = each task deploys by itself') },
     async ({ project, train }) => {
       const p = await sc.projects.find(project);

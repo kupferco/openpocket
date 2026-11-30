@@ -1367,6 +1367,5 @@ admin.put('/projects/:id/feature-rules', act(async (id, body, sc) => ({
     useStaging: typeof body.useStaging === 'boolean' ? body.useStaging : undefined,
     requireQa: typeof body.requireQa === 'boolean' ? body.requireQa : undefined,
     checksMode: body.checksMode as 'full' | 'cheap' | 'none' | undefined,
-    enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
   }),
 })));

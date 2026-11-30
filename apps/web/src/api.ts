@@ -415,7 +415,7 @@ export interface HistoryItem { at: string; kind: 'transition' | 'comment' | 'aud
 
 export type { FeatureView, FeatureDetail, FeatureTaskView } from '../../api/src/featureapi';
 export interface TaskFeature { feature: { id: number; number: number; title: string; state: string | null } | null; solo: boolean; live: boolean; locked: string | null }
-export type FeatureRules = { useStaging?: boolean; requireQa?: boolean; checksMode?: 'full' | 'cheap' | 'none'; enabled?: boolean };
+export type FeatureRules = { useStaging?: boolean; requireQa?: boolean; checksMode?: 'full' | 'cheap' | 'none' };
 type Txt = { text: string };
 const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(path, { method: 'POST', body: JSON.stringify(body) });
 
@@ -431,7 +431,7 @@ export const api = {
   featureComment: (id: number, text: string) => post(`/features/${id}/comments`, { text }),
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
   featureTaskAction: (taskId: number, action: 'approve' | 'reject' | 'take-out' | 'put-back' | 'leave', reason?: string) => post(`/tasks/${taskId}/feature/${action}`, { reason }),
-  setFeatureRules: (projectId: number, rules: FeatureRules) => call<{ rules: { enabled: boolean; useStaging: boolean; requireQa: boolean; checksMode: string } }>(`/projects/${projectId}/feature-rules`, { method: 'PUT', body: JSON.stringify(rules) }),
+  setFeatureRules: (projectId: number, rules: FeatureRules) => call<{ rules: { useStaging: boolean; requireQa: boolean; checksMode: string } }>(`/projects/${projectId}/feature-rules`, { method: 'PUT', body: JSON.stringify(rules) }),
   orgPolicies: () => call<PolicyState[]>('/orgs/current/policies'),
   setOrgPolicy: (key: string, choice: string) => call(`/orgs/current/policies/${key}`, { method: 'PUT', body: JSON.stringify({ choice }) }),
   setMemberRole: (userId: number, role: string) => call(`/orgs/current/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),

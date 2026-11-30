@@ -71,3 +71,56 @@ export function stalledReleasable(o: { mergedAt: number | null; deadlineMs: numb
   if (o.activeRuns > 0 || o.mergedAt === null) return false;
   return o.now - o.mergedAt >= o.deadlineMs + STALLED_GRACE_MS;
 }
+
+// OP #669 step 1: a going-out feature always frees itself. What the sweep does with one, from facts only.
+//  - no deploy sha after a short grace (the server died between the claim and recording the merge): released with a note;
+//  - no run after NO_RUN_MS and nothing active on GitHub (paths-ignore, other workflow, outage): released with a note;
+//  - a run cancelled by a newer push is never a failure: the later run that contains the commit decides (`later`);
+//  - otherwise the run's own verdict.
+export const NO_SHA_GRACE_MS = 3 * 60_000;
+export const NO_RUN_MS = 20 * 60_000;
+
+export interface RunFact { status: string; conclusion: string | null }
+export interface GoingOutFacts {
+  deploySha: string | null;
+  goingOutAt: number | null;
+  now: number;
+  run: RunFact | null;
+  /** Newest later run of the production workflow on the default branch that contains the commit (null if none). */
+  later: RunFact | null;
+  activeRuns: number;
+}
+export type GoingOutDecision =
+  | { action: 'wait' }
+  | { action: 'live' }
+  | { action: 'failed'; note: string }
+  | { action: 'release'; note: string };
+
+export function goingOutDecision(f: GoingOutFacts): GoingOutDecision {
+  const age = f.goingOutAt === null ? Infinity : f.now - f.goingOutAt;
+  if (!f.deploySha) {
+    return age >= NO_SHA_GRACE_MS
+      ? { action: 'release', note: 'The feature was never merged (no commit was recorded, the server probably restarted). It is back to Building; send it on again.' }
+      : { action: 'wait' };
+  }
+  if (!f.run) {
+    if (f.later) return decide(f.later, 'later');
+    return f.activeRuns === 0 && age >= NO_RUN_MS
+      ? { action: 'release', note: 'No production run for the merge commit was found after 20 minutes and none is active on GitHub (check that the workflow runs for this commit). The feature is back to Building.' }
+      : { action: 'wait' };
+  }
+  if (f.run.status === 'completed' && f.run.conclusion === 'cancelled') {
+    if (f.later) return decide(f.later, 'later');
+    return f.activeRuns > 0 ? { action: 'wait' } : { action: 'failed', note: 'The production run was cancelled and no later run took over its commit.' };
+  }
+  return decide(f.run, 'own');
+}
+
+function decide(run: RunFact, from: 'own' | 'later'): GoingOutDecision {
+  const v = featureRunVerdict(run);
+  if (v === 'live') return { action: 'live' };
+  if (v === 'wait') return { action: 'wait' };
+  // A later run that is itself cancelled does not decide: wait for the one after it.
+  if (from === 'later' && run.conclusion === 'cancelled') return { action: 'wait' };
+  return { action: 'failed', note: from === 'later' ? 'A later production run that carried this commit failed.' : 'The production deploy failed.' };
+}
