@@ -612,6 +612,7 @@ export function scope(userId: number, orgId?: number) {
         return service.releaseProdLock(projectId, userId);
       },
       closeTask: byTask(service.closeTask),
+      mergeAndCloseTask: byTask(service.mergeAndCloseTask),
       archiveTask: byTask(service.archiveTask),
       unarchiveTask: byTask(service.unarchiveTask),
       rerunPreview: byTask(service.rerunPreview),

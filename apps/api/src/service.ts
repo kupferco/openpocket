@@ -96,6 +96,7 @@ import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, p
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
+import { mergeCloseBlocker, openQuestions } from './mergeclose.js';
 import { diffTrain } from './prodinvariant.js';
 import { batchHandler, batchJobKey, boardTask, enqueueTick, finishDeploy as finishTrainDeploy, leaveTrain, LIVE_MEMBER, type Batch, type CheckRead, type Member, type TrainEvent } from './prodtrain.js';
 import { pgTrainRepo } from './repos/prodtrain.js';
@@ -3504,6 +3505,29 @@ export async function checkProdInvariant(): Promise<number> {
   const diffs = diffTrain({ queuedTasks: queued.map((t) => ({ id: t.id, projectId: t.projectId })), rows: rows.map((r) => ({ taskId: r.taskId, batchId: r.batchId })) });
   for (const d of diffs) console.warn(`prod train invariant: ${d}`);
   return diffs.length;
+}
+
+// OP #660: one action for a finished plan or diagnosis: squash-merge its pull request (a document only, nothing deploys)
+// and mark the task done right here, not through a webhook. Open plan questions need `confirmOpen`.
+export async function mergeAndCloseTask(taskId: number, confirmOpen = false): Promise<string> {
+  const { task, project } = await loadTask(taskId);
+  const repo = repoOf(project);
+  const pr = task.prNumber || task.branch ? await github.findTaskPull(repo, task.branch, task.prNumber) : null;
+  const blocked = mergeCloseBlocker(task, pr, confirmOpen);
+  if (blocked) throw new Error(blocked);
+  const open = task.taskType === 'planning' ? openQuestions(task) : 0;
+  const m = await github.squashMergePull(repo, pr!.number, mergeSubject([task.id], task.title, pr!.number), await mergeTrailers(task.id, 'prod'));
+  if (!m.ok) throw new Error(m.conflict ? 'The pull request has a merge conflict with main. Send it back to fix.' : `GitHub would not merge it: ${m.message}`);
+  await takeFollowups(task.id);
+  await dropQueued(task.id);
+  await updateTask(task.id, { state: 'merged', prodQueuedAt: null, prodRunUrl: null, codeChanged: false, ...(m.sha ? { prodMergeSha: m.sha } : {}) });
+  await setProdState({ ...task, state: 'merged', prodState: null }, project, 'live', null, { reset: true, quiet: true });
+  const what = task.taskType === 'planning' ? 'plan' : 'findings';
+  await updateTask(task.id, { lastNote: `The ${what} ${task.taskType === 'planning' ? 'is' : 'are'} on ${project.defaultBranch}${task.planPath ? ` at ${task.planPath}` : ''}. Nothing to put live.${open ? ` Merged with ${open} open question${open === 1 ? '' : 's'}: the assumed defaults stand.` : ''}` });
+  await github.deleteBranch(repo, task.branch).catch(() => undefined);
+  await addRound({ taskId: task.id, kind: 'prod', brief: `Merge ${what} to main and close`, outcome: 'deployed', detail: open ? `Merged with ${open} open question${open === 1 ? '' : 's'} (confirmed)` : undefined });
+  await announce({ projectId: project.id, taskId: task.id, kind: 'live', status: task.taskType === 'planning' ? 'Plan added' : 'Findings added', title: `${project.name}: ${task.title} is done`, summary: `The ${what} is on main.`, action: 'Nothing to do.', body: `The ${what} is on ${project.defaultBranch}. Nothing to put live.`, link: task.prUrl ?? undefined, quietByDefault: true }, true);
+  return `Merged pull request #${pr!.number} into ${project.defaultBranch} and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing was deployed.`;
 }
 
 // Closes the task's pull request WITHOUT merging, whatever it contains. A

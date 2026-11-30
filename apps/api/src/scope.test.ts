@@ -139,6 +139,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/unschedule': ['svc.unscheduleTask'],
   'POST /tasks/chain': ['svc.chainTasks'],
   'POST /tasks/:id/close': ['svc.closeTask'],
+  'POST /tasks/:id/merge-and-close': ['svc.mergeAndCloseTask'],
   // OP #582: pull requests opened outside OpenPocket, only in projects the caller sees.
   'GET /untracked': ['untracked.list'], 'POST /untracked/:id/track': ['untracked.track'], 'POST /untracked/:id/close': ['untracked.close'], 'GET /untracked/:id/preview': ['untracked.preview'],
   'mcp:track_pull_request': ['projects.find', 'untracked.list', 'untracked.track'], 'mcp:close_untracked_pull_request': ['projects.find', 'untracked.list', 'untracked.close'],
@@ -177,6 +178,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'mcp:continue_task': ['tasks.get', 'svc.continueTask'],
   'mcp:stop_task': ['tasks.get', 'svc.stopTask'],
   'mcp:close_task': ['tasks.get', 'svc.closeTask'],
+  'mcp:merge_and_close_task': ['tasks.get', 'svc.mergeAndCloseTask'],
   'mcp:archive_task': ['svc.archiveTask'],
   'mcp:mark_task_live': ['svc.markLive'],
   'mcp:retry_stuck_task': ['svc.retryStuck'],
@@ -430,7 +432,7 @@ test('every scope function the matrix names is probed against another user', { s
     // Functions that take (taskId, ...rest): B with A's task id is NotFound, before anything runs.
     const BY_TASK = [
       'startBacklogTask', 'moveToBacklog', 'startAwaitingNow', 'continueTask', 'stopTask', 'steerTask', 'reconcileRun', 'refresh', 'deployToStaging', 'putOnStaging',
-      'deployToProd', 'removeFromProdBatch', 'closeTask', 'archiveTask', 'unarchiveTask', 'rerunPreview', 'markLive', 'stopDeploy', 'retryStuck', 'manualDone',
+      'deployToProd', 'removeFromProdBatch', 'closeTask', 'mergeAndCloseTask', 'archiveTask', 'unarchiveTask', 'rerunPreview', 'markLive', 'stopDeploy', 'retryStuck', 'manualDone',
       'schemaApprovalView', 'requestSchemaCode', 'approveSchemaWeb', 'planView', 'answerPlanQuestion', 'spawnTasksFromPlan', 'computerPushed',
     ];
     for (const n of BY_TASK) {

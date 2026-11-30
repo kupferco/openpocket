@@ -1456,6 +1456,22 @@ function FollowupsSection({ request }: { request: TaskRequestInfo | null }) {
   );
 }
 
+// OP #660: one press merges the plan's or findings' pull request (squash) and finishes the task. Open plan questions are counted and need a confirm.
+function MergeCloseButton({ task, open, onDone }: { task: Task; open: number; onDone: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (task.runActive || !task.prUrl || ['merged', 'closed', 'backlog'].includes(task.state)) return null;
+  const what = task.taskType === 'diagnosis' ? 'findings' : 'plan';
+  const press = async () => {
+    const q = open > 0
+      ? `${open} plan question${open === 1 ? ' is' : 's are'} still open. Merging records the assumed defaults as the answers. Merge #${task.number} anyway and close it?`
+      : `Merge the ${what} of #${task.number} into main and close the task? Nothing is deployed.`;
+    if (!confirm(q)) return;
+    setBusy(true);
+    try { onDone((await api.mergeAndClose(task.id, open > 0)).text); } catch (e) { onDone((e as Error).message); } finally { setBusy(false); }
+  };
+  return <p><button type="button" className="primary" disabled={busy} onClick={() => void press()}>{busy ? 'Merging…' : open > 0 ? `Merge and close (${open} open)` : 'Merge and close'}</button></p>;
+}
+
 // A planning task has no preview: its plan document and open questions are what is reviewed.
 function PlanPanel({ task, onDone }: { task: Task; onDone: (message: string) => void }) {
   const [view, setView] = useState<PlanView | null>(null);
@@ -1488,13 +1504,14 @@ function PlanPanel({ task, onDone }: { task: Task; onDone: (message: string) => 
           } catch (e) { onDone((e as Error).message); }
         }} />
       ))}
+      {!locked && <MergeCloseButton task={task} open={left} onDone={onDone} />}
       {view.total > 0 && left === 0 && !locked && (view.spawned?.length ? <p className="muted" role="status">Tasks created: {taskRange(view.spawned)}</p> : <SplitEditor task={task} view={view} onDone={onDone} />)}
     </div>
   );
 }
 
 // A diagnosis has no preview: its findings document is what is read. Summary, how sure, the suggested fixes, then the file.
-function DiagnosisPanel({ task }: { task: Task }) {
+function DiagnosisPanel({ task, onDone }: { task: Task; onDone: (message: string) => void }) {
   const [view, setView] = useState<DiagnosisView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -1521,6 +1538,7 @@ function DiagnosisPanel({ task }: { task: Task }) {
       {view.missing.length > 0 && <p className="muted small">The document is missing: {view.missing.join(', ')}.</p>}
       {view.spawned.length > 0 && <p className="muted" role="status">Fix task made: #{view.spawned[0]}</p>}
       {view.path && <p className="muted small plan-file"><code>{view.path}</code></p>}
+      <MergeCloseButton task={task} open={0} onDone={onDone} />
       <Accordion title="Full findings"><div className="plan-doc"><Markdown text={view.text} /></div></Accordion>
     </div>
   );
@@ -1958,7 +1976,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
       <div className="tm-accs">
       <PlainLines
         task={task}
-        before={isPlanning(task) && task.prUrl && task.state !== 'backlog' ? <Accordion title="Plan" defaultOpen><PlanPanel task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} /></Accordion> : isDiagnosis(task) && task.prUrl && task.state !== 'backlog' ? <Accordion title="Findings" defaultOpen><DiagnosisPanel task={task} /></Accordion> : null}
+        before={isPlanning(task) && task.prUrl && task.state !== 'backlog' ? <Accordion title="Plan" defaultOpen><PlanPanel task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} /></Accordion> : isDiagnosis(task) && task.prUrl && task.state !== 'backlog' ? <Accordion title="Findings" defaultOpen><DiagnosisPanel task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} /></Accordion> : null}
         happened={<>
           <RunsOnChip task={task} />
           <TaskProgress task={task} />

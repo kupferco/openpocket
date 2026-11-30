@@ -919,6 +919,28 @@ function build(sc: Scope): McpServer {
   );
 
   server.registerTool(
+    'merge_and_close_task',
+    {
+      title: 'Merge a finished plan or diagnosis and close the task',
+      description:
+        'For a PLANNING or DIAGNOSIS task only: squash-merges its pull request (it only adds a document, so nothing deploys) and marks the task done, in one call. ' +
+        'Refuses a task that changes code (those keep approve and go-live) and says why. Needs the run finished and the checks passed. ' +
+        'If plan questions are still open it refuses and says how many; ask the owner, then call again with confirm_open: true to merge with the assumed defaults. ' +
+        'Pass task_id, or the project when it has one open task.',
+      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional(), confirm_open: z.boolean().optional() },
+    },
+    async ({ task_id, project, confirm_open }) => {
+      const found = await resolveTask(sc, task_id, project, (t) => t.taskType === 'planning' || t.taskType === 'diagnosis', 'No open plan or diagnosis tasks');
+      if (typeof found === 'string') return text(found);
+      try {
+        return text(await sc.svc.mergeAndCloseTask(found.id, confirm_open === true));
+      } catch (err) {
+        return text(`Couldn't merge it: ${(err as Error).message}`);
+      }
+    },
+  );
+
+  server.registerTool(
     'archive_task',
     {
       title: 'Archive a task',
