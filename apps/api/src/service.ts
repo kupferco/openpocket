@@ -3,7 +3,7 @@ import type { ChecksMode } from './releases.js';
 import { joinAtCreation, ensureSoloRelease, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
 import { releaseOfTask, goingOutReleases, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
 import { releaseLive, startNextInQueue, addFeatureEvent } from './releasefacade.js';
-import { batchOutcome, featureRunVerdict, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
+import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { directPlan, SUPERSEDED_NOTE, WAITING_TURN_NOTE, type InFlightBatch, type DirectPlan } from './directdeploy.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
@@ -3434,14 +3434,34 @@ export async function healProdLocks(): Promise<number> {
   for (const r of await goingOutReleases()) {
     try {
       const project = await getProject(r.projectId);
-      if (!project || !r.deploySha) continue;
-      const runs = await github.prodRuns(repoOf(project), project.defaultBranch, r.deploySha, project.contract?.prodWorkflow ?? undefined);
-      const run = pickRun(runs, r.deploySha, new Set(), null, true);
-      const verdict = featureRunVerdict(run);
-      if (verdict === 'live') { await releaseLive(r.id); healed++; }
-      else if (verdict === 'failed') {
+      if (!project) continue;
+      const repo = repoOf(project);
+      const wf = project.contract?.prodWorkflow ?? undefined;
+      let run: Awaited<ReturnType<typeof pickRun>> = null;
+      let later: { status: string; conclusion: string | null } | null = null;
+      if (r.deploySha) {
+        const runs = await github.prodRuns(repo, project.defaultBranch, r.deploySha, wf);
+        run = pickRun(runs, r.deploySha, new Set(), null, true);
+        // A run cancelled by a newer push (or no run of its own) is followed to the newest later run that contains the commit.
+        if (!run || (run.status === 'completed' && run.conclusion === 'cancelled')) {
+          const after = runs.filter((x) => x.headSha !== r.deploySha && (!run || Date.parse(latestStart(x)) >= Date.parse(latestStart(run))))
+            .sort((a, b) => Date.parse(latestStart(b)) - Date.parse(latestStart(a)));
+          for (const x of after.slice(0, 5)) {
+            if (await github.contains(repo, r.deploySha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion }; break; }
+          }
+        }
+      }
+      const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
+      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active });
+      if (d.action === 'live') { await releaseLive(r.id); healed++; }
+      else if (d.action === 'failed') {
         await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
-        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `The production deploy failed${run?.url ? ` (${run.url})` : ''}, so the prod lock was released. Look at the run, then send the feature on again.` });
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note}${run?.url ? ` (${run.url})` : ''} The prod lock was released. Look at the run, then send the feature on again.` });
+        await startNextInQueue(r.projectId);
+        healed++;
+      } else if (d.action === 'release') {
+        await updateFeature(r.id, { state: 'open', goingOutAt: null, ...(r.deploySha ? {} : { prodState: null }) });
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
         await startNextInQueue(r.projectId);
         healed++;
       }
