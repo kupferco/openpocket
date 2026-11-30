@@ -86,7 +86,7 @@ Risks:
 Context: Plan #650 and `docs/move-to-openpocket.md` currently say the landing's Vercel Root Directory is `landing`; choosing `site/` changes them. The alternative (keep `landing/`, move the legal pages into it) means changing the Dockerfile and the app route.
 Assumed: Yes, `site/` is the one folder; the docs are updated and the Vercel Root Directory becomes `site`.
 Type: business
-Answer: _open_
+Answer: Yes, `site/` is the one folder; the docs are updated and the Vercel Root Directory becomes `site`. Owner accepted the recommendation (30 Nov 2026). Note: task #667 (landing page and signup) is paused and was building into `landing/`; it must move into `site/` when resumed.
 
 ### Q2. Should the app move to a subdomain of the OpenPocket domain, with the landing at the root?
 Context: This decides where the signup journey lives once the domain is pointed. Until then the app stays on its `*.vercel.app` name and nothing changes.
