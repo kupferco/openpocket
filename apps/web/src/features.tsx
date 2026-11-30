@@ -257,7 +257,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
     <div className="ft">
       <h1 className="tm-large">Features</h1>
       {err && <p className="ft-err" role="alert">{err}</p>}
-      {items && items.length === 0 && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Switch features on for a project under its rules, then start one." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
+      {items && items.length === 0 && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Start one and put tasks in it." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
       <ul className="ft-list">
         {(items ?? []).map((f) => (
           <li key={f.id}>
@@ -304,7 +304,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
     void api.features(projectId).then((l) => setItems(l.filter((x) => x.state === 'open')), () => setItems([]));
   }, [taskId, projectId]);
   useEffect(load, [load]);
-  if (!tf || (items.length === 0 && !tf.feature && !tf.solo)) return null; // features are not used on this project
+  if (!tf || (items.length === 0 && !tf.feature && !tf.solo)) return null; // no feature to show: the task has none and the project has no open one to join
   const inFeature = tf.feature;
   const change = async (v: number) => {
     setErr(null);

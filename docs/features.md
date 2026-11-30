@@ -1,9 +1,15 @@
 # Features
 
 A **feature** is a group of tasks that goes to prod together. The UI says Feature; code and tables say `release`
-(plan #554, OP #555 engine, OP #558 UI and tools). Per project, behind the setting `features_enabled` (default off:
-nothing changes). With it on, a task made without a feature is a feature of one (hidden in the list, recorded as a
-one-task feature deploy).
+(plan #554, OP #555 engine, OP #558 UI and tools). **Always on for every project, with no switch** (OP #669): a task
+made without a feature is a feature of one (hidden in the list, recorded as a one-task feature deploy). Open tasks
+that were made before this get their solo feature at start (`backfillSoloReleases`, safe to run twice).
+
+**No lock of ours.** Several features may go out close together. Each merges to `main` after its own branch's checks
+passed (it waits, and says so, until they do; a conflict with `main` merges `main` into the feature branch once and goes
+again). GitHub's `deploy-production` concurrency group (`cancel-in-progress: false`, checked by `prodconcurrency.test.ts`
+in `deploy.yml` and the app template) queues the production deploys; a run cancelled by a newer push is followed to the
+later run that carries the commit, never marked failed. A feature that never got a sha, or has no run, frees itself.
 
 ## Where it is in the app
 
@@ -36,7 +42,7 @@ one-task feature deploy).
 | `POST /features/:id/move` (`next` / `back`) | `move_feature` |
 | `POST /features/:id/revert` | `revert_feature` |
 | `POST /features/:id/comments` | `comment_on_feature` |
-| `PUT /projects/:id/feature-rules` | `set_project_rules`, `set_project_checks_mode` |
+| `PUT /projects/:id/feature-rules` (staging, QA, checks mode) | `set_project_rules`, `set_project_checks_mode` |
 
 `start_task` and `POST /tasks` take `feature_id` / `featureId`. `deploy_to_prod`, `put_on_staging` and
 `deploy_to_staging` on a task that is in a feature say that the feature goes out, not the task.

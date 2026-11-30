@@ -72,7 +72,6 @@ export const SETTING_DEFS: SettingDef[] = [
   // OP #541 (plan #475): how many versions of this project a preview host keeps running. Users may raise it; the machine's cap still applies.
   { key: 'preview_warm_slots', type: 'count', default: 3, label: 'Preview versions kept running on the preview host', group: 'Preview', min: 1, max: 20 },
   // OP #555 (plan #554 part 1, features.ts): groups of tasks that ship together. Off = today's flow, nothing changes.
-  { key: 'features_enabled', type: 'boolean', default: false, label: 'Group tasks into features that go out together', group: 'Features' },
   { key: 'use_staging', type: 'boolean', default: false, label: 'Use a staging branch: features go to staging first, then to production', group: 'Features' },
   { key: 'require_qa', type: 'boolean', default: false, label: 'Require QA approval on staging before production (needs staging)', group: 'Features' },
   { key: 'checks_mode', type: 'choice', default: 'full', choices: ['full', 'cheap', 'none'], label: 'Checks between rounds: full, cheap (typecheck, lint, changed tests) or none', group: 'Features' },
