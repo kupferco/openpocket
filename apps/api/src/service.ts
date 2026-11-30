@@ -40,7 +40,7 @@ import { screenshotBriefRules, wantsScreenshotRules } from './screenshots.js';
 import { pickVercel, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
 import { changedFileLinks, fallbackLines, firebaseChannelUrl } from './previewlink.js';
 import * as github from './github.js';
-import { checksValue, checksChanged, mayReadChecks, STALE_CHECKS_MS } from './checkstate.js';
+import { checksValue, checksChanged, mayReadChecks, STALE_CHECKS_MS, recheckAfterPreview } from './checkstate.js';
 import { promote as promoteFlow } from './promote.js';
 import { PRODUCTION_BRANCH } from './vercelapi.js';
 import { putOnStaging as putOnStagingFlow, resetStagingData as resetStagingDataFlow } from './putonstaging.js';
@@ -2173,6 +2173,8 @@ export async function followApproval(task: Pick<Task, 'id' | 'branch' | 'project
 
 /** A webhook for a new sha can arrive before GitHub lists its run; then one more read after a short wait. */
 export const CHECKS_RETRY_MS = 20_000;
+/** The preview callback comes 1-5 s before its own run ends; read the checks again after this. */
+export const PREVIEW_RECHECK_MS = 20_000;
 export function retryChecksIfNoRun(taskId: number, sha: string, delayMs = CHECKS_RETRY_MS): void {
   if (config.isPreview) return;
   void (async () => {
@@ -3687,7 +3689,12 @@ export async function previewReady(task: Task, url: string, sha?: string | null)
   await updateTask(task.id, { state: task.state === 'stopped' ? undefined : 'preview_ready', previewUrl: url, linkRev: rev, lastNote: 'Preview deployed', notifiedAt: new Date(), ...(builtFrom ? { previewSha: builtFrom } : {}) });
   await noteLatestWork(task.id, { previewUrl: url });
   // The preview is up: read the checks again now, so the stage never stays on Checking after the work is done.
-  if (task.checks === 'running' || task.previewDeploy === 'running') await reconcileChecks(task.id).catch((err) => console.error(`checks reconcile of task ${task.id} failed`, err));
+  // Always, not only when the in-memory copy says running: it can be stale. The callback is sent while its own run is
+  // still in progress, so this read can still say running; then one more read after the run has had time to end.
+  const read = await reconcileChecks(task.id).catch((err) => { console.error(`checks reconcile of task ${task.id} failed`, err); return 'skipped' as const; });
+  if (recheckAfterPreview(read)) {
+    setTimeout(() => { refresh(task.id).catch((err) => console.error(`delayed checks read of task ${task.id} failed`, err)); }, PREVIEW_RECHECK_MS).unref?.();
+  }
   await announce(
     {
       projectId: task.projectId,

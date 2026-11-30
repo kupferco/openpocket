@@ -36,3 +36,6 @@ export function checksStale(since: string | Date | null | undefined, now = Date.
 export function checksChanged(task: { checks: string | null; checksDetail: string | null; previewDeploy: string | null }, next: { checks: ChecksValue; detail: string | null; deploy: string | null }): boolean {
   return next.checks !== task.checks || next.detail !== task.checksDetail || next.deploy !== task.previewDeploy;
 }
+
+/** The preview callback arrives while its own run is still running: a read that says running is read again later. */
+export function recheckAfterPreview(read: string): boolean { return read === 'running'; }
