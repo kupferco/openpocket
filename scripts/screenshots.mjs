@@ -138,6 +138,14 @@ const STATES = {
   admin: { list: async () => {}, section: async () => {} },
   // #538: a project's Deploy tab with the Staging sync switch, its state and "Sync staging now".
   project: {
+    // OP #665: the General tab with the Task code field and its live preview.
+    general: async (p) => {
+      const gear = p.getByRole('button', { name: 'Project settings' });
+      if (await gear.count()) await gear.first().click();
+      else await p.getByRole('button', { name: /\// }).filter({ hasText: /\w+\/\w+/ }).first().click();
+      await p.getByRole('dialog').waitFor();
+      await p.getByLabel('Task code').first().waitFor();
+    },
     deploy: async (p) => {
       const gear = p.getByRole('button', { name: 'Project settings' });
       if (await gear.count()) await gear.first().click();
