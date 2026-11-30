@@ -1,10 +1,9 @@
-# Legal pages
+# Public site (landing page and legal pages)
 
-Static site (plan #481 part 3, OP #502). No dependencies. Pages: `/terms`, `/privacy`. The landing page is a separate Vite site in `landing/`
-(copied from the earlier public repo, `docs/deploy-landing-page.md`); do not invent another. The pages link to `<APP_URL>/signup`.
+Static site (plan #481 part 3, OP #502). One Vite site (OP #670): `index.html` is the landing page (`landing/style.css`), `src/` holds the legal pages `/terms`, `/privacy`, which the app and the Dockerfile also read. `build.mjs` runs Vite, then adds the legal pages. See `docs/deploy-landing-page.md`; do not invent another site. The pages link to `<APP_URL>/signup`.
 
 ```bash
-APP_URL=https://<hosted-app>.vercel.app CONTACT_EMAIL=you@example.com node site/build.mjs   # writes site/dist
+APP_URL=https://<hosted-app>.vercel.app CONTACT_EMAIL=you@example.com (cd site && npm ci && node build.mjs)   # writes site/dist
 ```
 
 ## Deploy (Vercel)

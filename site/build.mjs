@@ -1,6 +1,8 @@
-// Builds the static landing page: copies src/ to dist/ and fills {{PLACEHOLDERS}} from the environment.
+// Builds the public site: Vite builds the landing page (index.html) into dist/, then the legal pages in src/ are copied beside it
+// with {{PLACEHOLDERS}} filled from the environment. The app and the Dockerfile read src/ directly and are not affected.
 // APP_URL: the hosted OpenPocket app (a *.vercel.app address the owner claims). CONTACT_EMAIL: shown on the legal pages.
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { build } from 'vite';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +16,11 @@ const values = {
 };
 
 rmSync(out, { recursive: true, force: true });
+await build({ root: here, logLevel: 'warn' });
 mkdirSync(out, { recursive: true });
+for (const f of readdirSync(src)) {
+  if (existsSync(join(out, f))) throw new Error(`${f}: the legal page clashes with a landing build file`);
+}
 cpSync(src, out, { recursive: true });
 for (const f of readdirSync(out)) {
   if (!f.endsWith('.html')) continue;
@@ -25,4 +31,4 @@ for (const f of readdirSync(out)) {
   });
   writeFileSync(p, text);
 }
-console.log(`landing page built in ${out}`);
+console.log(`site built in ${out}`);
