@@ -2,7 +2,7 @@ import { ProjectsPage } from './adminprojects';
 import { PlanningPage, SetupPage } from './adminsetup';
 import { AdminShell, ProfileMenu, ProfilePage, type AdminSection } from './team';
 import { Btn, Chip, Drawer, Empty, Group, Icon, IconBtn, MenuItem, Modal, Page, Pop, Row, Tabs, Toggle, TopBar, Toast, useMaxWidth, useMobile } from './ui/ui';
-import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, PartOfFeature, TaskFeatureSelector } from './features';
+import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
 import { Fragment, createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ProjectApprovalsSection, AcceptInvite } from './teamproject';
 import { api, AUTOPILOT_CATEGORIES, type Milestone, type SpawnReply, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type ProjectSettings, type Activity, type Kind, type LivePreview, type PlanView, type DiagnosisView, type Project, type Round, type RunProgress, type SchemaApproval, type NotificationSettings, type NotifyChannels, type Setup, type DoctorCheck, type SketchCard, type Task, type UsageLimits, type TaskEvent, type TaskComment, type TaskRequestInfo, type TaskFileView } from './api';
@@ -478,28 +478,18 @@ function TaskSettingsSheet({ task, onDone, onClose }: { task: Task; onDone: (m: 
   const sw = previewSwitch(task);
   const [busy, setBusy] = useState(false);
   const mobile = useMobile();
+  if (!sw) return null;
   const set = (v: boolean | null) => {
     setBusy(true);
     api.setPreviewChoice(task.id, v).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
   };
-  // OP #672: the per-task Checks choice (Full, Cheap or None) uses the existing checks-mode setting; empty follows the project.
-  const setChecks = (m: 'full' | 'cheap' | 'none' | null) => {
-    setBusy(true);
-    api.setChecksMode(task.id, m).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
-  };
-  const checks = task.checksMode ?? 'full';
   const body = (
-    <div data-preview={sw ? (sw.on ? 'on' : 'off') : undefined} onClick={(e) => e.stopPropagation()}>
+    <div data-preview={sw.on ? 'on' : 'off'} onClick={(e) => e.stopPropagation()}>
       <Group title={mobile ? undefined : 'Task settings'} hint="When on, every code change builds a preview you can open and try before approving. When off, only the checks run.">
-        {sw && <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />}
-        <Row label="Checks" sub={task.checksChoice == null ? 'Follows the project setting. The full run before staging or prod always happens.' : 'Chosen for this task. The full run before staging or prod always happens.'} chevron={false} trail={
-          <span className="seg" role="group" aria-label="Checks">
-            {(['full', 'cheap', 'none'] as const).map((m) => <button key={m} type="button" className={checks === m ? 'active' : ''} aria-pressed={checks === m} disabled={busy} onClick={() => setChecks(m)}>{m === 'full' ? 'Full' : m === 'cheap' ? 'Cheap' : 'None'}</button>)}
-          </span>} />
+        <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />
       </Group>
       <div className="actions">
-        {task.checksChoice != null && <Btn disabled={busy} onClick={() => setChecks(null)}>Use the project setting</Btn>}
-        {sw && task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
+        {task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
         {!mobile && <Btn onClick={onClose}>Done</Btn>}
       </div>
     </div>
@@ -1972,7 +1962,6 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   const tone = task.status.stage === 'Live' ? 'active' : task.status.stage === 'Needs you' || task.status.stage === 'Preview' || task.status.stage === 'Review' ? 'invited' : 'disabled';
   return (
     <div className="tm-td expanded">
-      <PartOfFeature task={task} />
       {/* A failure is said once, in What happened (#527): here only "Failed". */}
       <div className="tm-td-s"><span className={`tm-pill ${tone}`}>{isFailedAny(task) ? 'Failed' : task.status.label}</span>{!isFailedAny(task) && <span>{task.status.reason ?? nextAction(task)}</span>}</div>
       <TaskActions task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />

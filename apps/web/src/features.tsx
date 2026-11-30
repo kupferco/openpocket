@@ -419,16 +419,3 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
     </div>
   );
 }
-
-/** The "Part of feature" strip at the top of the task window: the feature and its status, and where it runs (set by the feature). */
-export function PartOfFeature({ task }: { task: Task }) {
-  const nav = useContext(FeatureNav);
-  const ft = task.feature;
-  if (!ft) return null;
-  return (
-    <div className="ft-ctx" data-testid="part-of-feature">
-      <div className="ft-ctx-r"><span className="ft-sub">Part of feature</span><button type="button" className="linkbtn" onClick={() => nav.openFeature(ft.id)}>#{ft.number} {ft.title} ›</button><span className="ft-sub ft-ctx-s">{ft.stageLabel}</span></div>
-      <div className="ft-ctx-r"><span className="ft-sub">Runs with</span><span>Machine <b>{ft.machine}</b></span><span>Agent <b>{ft.agent}</b></span><span className="ft-sub">(set by the feature)</span></div>
-    </div>
-  );
-}

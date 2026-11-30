@@ -65,8 +65,6 @@
 .tm .ft-po { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; } .tm .ft-po:hover { background: var(--hover); }
 .tm .ft-po b, .tm .ft-po small { display: block; } .tm .ft-po small { color: var(--muted); font-size: 12px; }
 .tm .ft-pfoot { display: flex; justify-content: space-between; padding: 8px 8px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
-.tm .ft-ctx { display: grid; gap: 6px; background: var(--hover); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin: 0 0 10px; font-size: 13px; min-width: 0; }
-.tm .ft-ctx-r { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; } .tm .ft-ctx-s { margin-left: auto; }
 @media (max-width: 900px) { .tm .ft-cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .tm .ft-li { flex-wrap: wrap; }
