@@ -14,6 +14,7 @@ on:
       web_tools: { description: Let the session search and fetch web pages, required: false, default: 'true', type: string }
       big_steps: { description: Steps of a big task (one fresh session per step); 0 for an ordinary task, required: false, default: '0', type: string }
       big_max_minutes: { description: Cap for one big run in minutes, required: false, default: '300', type: string }
+      model: { description: Model for the sessions (Sonnet unless the project or machine picked Opus); a grok model makes it a Grok round with Claude as the fallback, required: false, default: 'claude-sonnet-5-5', type: string }
 
 permissions:
   contents: write
@@ -46,7 +47,6 @@ jobs:
         run the checks, commit with the subject "OpenPocket #<task>: step <n>: <title>", append a line to progress.md and print
         "OpenPocket-Step-Done: <n>/<total>". If the step cannot pass its checks after real effort, print "OpenPocket-Step-Failed: <n>: <reason>" and stop.
         Only if your context is nearly full, commit what you have, print "OpenPocket-Handover" and stop; do not stop between features for that.
-        Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
       NO_WEB_RULES: >-
         Web search and fetch are switched off for this project. Do not try to reach the web.
     steps:
@@ -125,6 +125,152 @@ jobs:
           BRIEF: ${{ inputs.brief }}
         run: printf '%s\n' "$BRIEF" > "$RUNNER_TEMP/openpocket-brief.md"
 
+      # A diagnosis (plan #510) reads and reports, it changes nothing. The brief says so with one marker line; a forged
+      # line can only make a run stricter. For a diagnosis the session gets no push credentials and a deny list of write
+      # commands, the read-only log wrapper, and the "Diagnosis changed app files" check below fails the run if it wrote anywhere else.
+      - name: Detect a diagnosis
+        id: kind
+        run: |
+          DENY=""
+          [ "${{ inputs.web_tools }}" != false ] || DENY="WebFetch,WebSearch"
+          if grep -qxF 'OpenPocket-Task-Type: diagnosis' "$RUNNER_TEMP/openpocket-brief.md"; then
+            echo "diagnosis=true" >> "$GITHUB_OUTPUT"
+            # No write credentials in the session: the push step supplies its own token.
+            git config --local --unset-all http.https://github.com/.extraheader || true
+            cat > "$RUNNER_TEMP/diag-logs.sh" <<'DIAGLOGS'
+          #!/usr/bin/env bash
+          # Read-only log wrapper for diagnosis tasks (plan #510). It can only READ: GitHub runs, Google Cloud logs and Cloud Run,
+          # Vercel deployment logs. There is no key file: GitHub uses the run's own token (GH_TOKEN), Google Cloud uses the
+          # already-signed-in gcloud (workload identity, read-only service account), Vercel uses a read-only token in
+          # VERCEL_READONLY_TOKEN. A source that is not set up says "NOT AVAILABLE: <why>" and exits 3, so the findings can
+          # list it under "Could not confirm". Every value is checked against a short allow-list pattern, nothing is run through a shell,
+          # and the output passes a redactor before it is printed.
+          #
+          #   diag-logs.sh github runs [--limit N]
+          #   diag-logs.sh github run <run-id> [--failed]
+          #   diag-logs.sh gcloud logs --project P [--service S] [--severity ERROR] [--since 2h] [--limit 100]
+          #   diag-logs.sh cloudrun logs --project P --service S [--region R] [--severity ERROR] [--since 2h] [--limit 100]
+          #   diag-logs.sh cloudrun status --project P --service S [--region R]
+          #   diag-logs.sh vercel deployments [--project NAME] [--limit N]
+          #   diag-logs.sh vercel logs --deployment <id-or-host> [--limit N]
+          set -euo pipefail
+          
+          redact() {
+            sed -E \
+              -e 's/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/[redacted key]/' \
+              -e 's/\bgh[pousr]_[A-Za-z0-9]{20,}/[redacted]/g' \
+              -e 's/\bgithub_pat_[A-Za-z0-9_]{20,}/[redacted]/g' \
+              -e 's/\bvc[piarkt]_[A-Za-z0-9]{20,}/[redacted]/g' \
+              -e 's/\bnapi_[A-Za-z0-9]{20,}/[redacted]/g' \
+              -e 's/\bsk-[A-Za-z0-9_-]{16,}/[redacted]/g' \
+              -e 's/\bAKIA[0-9A-Z]{16}\b/[redacted]/g' \
+              -e 's/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/[redacted jwt]/g' \
+              -e 's/\b(Bearer|Basic) +[A-Za-z0-9._~+\/=-]{8,}/\1 [redacted]/gI' \
+              -e 's/([A-Za-z0-9_.-]*(password|passwd|secret|token|api[_-]?key)[A-Za-z0-9_.-]*[=:] *)[^ ",;]+/\1[redacted]/gI'
+          }
+          unavailable() { echo "NOT AVAILABLE: $1"; exit 3; }
+          die() { echo "diag-logs: $1" >&2; exit 2; }
+          need() { command -v "$1" >/dev/null 2>&1 || unavailable "$1 is not installed on this machine"; }
+          # Only plain words: letters, digits, dot, dash, underscore, colon (for a region or a project) and slash-free.
+          safe() { [[ "$2" =~ ^[A-Za-z0-9._:-]{1,100}$ ]] || die "$1 has characters that are not allowed"; }
+          num() { [[ "$2" =~ ^[0-9]{1,4}$ ]] || die "$1 must be a number"; }
+          
+          SRC="${1:-}"; CMD="${2:-}"
+          [ -n "$SRC" ] && [ -n "$CMD" ] || die "usage: diag-logs.sh <github|gcloud|cloudrun|vercel> <command> [options]; see the top of this file"
+          shift 2
+          
+          PROJECT=""; SERVICE=""; REGION=""; SEVERITY=""; SINCE="2h"; LIMIT="100"; DEPLOYMENT=""; FAILED=""; ARG=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --project) PROJECT="${2:-}"; shift 2;;
+              --service) SERVICE="${2:-}"; shift 2;;
+              --region) REGION="${2:-}"; shift 2;;
+              --severity) SEVERITY="${2:-}"; shift 2;;
+              --since) SINCE="${2:-}"; shift 2;;
+              --limit) LIMIT="${2:-}"; shift 2;;
+              --deployment) DEPLOYMENT="${2:-}"; shift 2;;
+              --failed) FAILED=1; shift;;
+              --*) die "unknown option $1";;
+              *) ARG="$1"; shift;;
+            esac
+          done
+          num limit "$LIMIT"
+          [ "$LIMIT" -le 1000 ] || LIMIT=1000
+          [ -z "$PROJECT" ] || safe project "$PROJECT"
+          [ -z "$SERVICE" ] || safe service "$SERVICE"
+          [ -z "$REGION" ] || safe region "$REGION"
+          [ -z "$DEPLOYMENT" ] || safe deployment "$DEPLOYMENT"
+          [ -z "$ARG" ] || safe argument "$ARG"
+          [[ "$SINCE" =~ ^[0-9]{1,3}[smhd]$ ]] || die "since is a number and s, m, h or d, like 2h"
+          if [ -n "$SEVERITY" ]; then
+            case "$SEVERITY" in DEFAULT|DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY) ;; *) die "severity is one of DEFAULT DEBUG INFO NOTICE WARNING ERROR CRITICAL ALERT EMERGENCY";; esac
+          fi
+          
+          gcloud_ready() {
+            need gcloud
+            [ -n "$PROJECT" ] || die "--project is required"
+            gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | grep -q . \
+              || unavailable "gcloud is not signed in. Set up the read-only service account (logging.viewer, run.viewer) with workload identity, then repeat"
+          }
+          
+          read_logs() { # $1 = filter built below from allow-listed values only
+            gcloud logging read "$1" --project "$PROJECT" --freshness "$SINCE" --limit "$LIMIT" --order desc \
+              --format='value(timestamp,severity,resource.labels.service_name,textPayload,jsonPayload.message,httpRequest.status)' 2>&1
+          }
+          
+          case "$SRC $CMD" in
+            "github runs")
+              need gh
+              gh run list --limit "$LIMIT" --json databaseId,displayTitle,headBranch,event,status,conclusion,createdAt,url 2>&1 | redact;;
+            "github run")
+              need gh
+              [ -n "$ARG" ] || die "give the run id"
+              num run "$ARG"
+              if [ -n "$FAILED" ]; then gh run view "$ARG" --log-failed 2>&1 | tail -n 400 | redact
+              else gh run view "$ARG" 2>&1 | redact; fi;;
+            "gcloud logs")
+              gcloud_ready
+              F='severity>=DEFAULT'
+              [ -z "$SEVERITY" ] || F="severity>=$SEVERITY"
+              [ -z "$SERVICE" ] || F="$F AND resource.labels.service_name=\"$SERVICE\""
+              read_logs "$F" | redact;;
+            "cloudrun logs")
+              gcloud_ready
+              [ -n "$SERVICE" ] || die "--service is required"
+              F="resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"$SERVICE\""
+              [ -z "$SEVERITY" ] || F="$F AND severity>=$SEVERITY"
+              read_logs "$F" | redact;;
+            "cloudrun status")
+              gcloud_ready
+              [ -n "$SERVICE" ] || die "--service is required"
+              [ -n "$REGION" ] || die "--region is required"
+              gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+                --format='yaml(metadata.name,status.conditions,status.latestReadyRevisionName,status.traffic,status.url)' 2>&1 | redact;;
+            "vercel deployments")
+              need curl; need jq
+              [ -n "${VERCEL_READONLY_TOKEN:-}" ] || unavailable "VERCEL_READONLY_TOKEN is not set, so Vercel logs cannot be read. Add a read-only Vercel token as that secret"
+              Q="limit=$LIMIT"; [ -z "$PROJECT" ] || Q="$Q&projectId=$PROJECT"
+              curl -fsS --max-time 30 -X GET -H "Authorization: Bearer $VERCEL_READONLY_TOKEN" "https://api.vercel.com/v6/deployments?$Q" 2>&1 \
+                | jq -r '.deployments[]? | [.uid, .url, .state, (.created/1000|todate), (.meta.githubCommitRef // "")] | @tsv' | redact;;
+            "vercel logs")
+              need curl; need jq
+              [ -n "${VERCEL_READONLY_TOKEN:-}" ] || unavailable "VERCEL_READONLY_TOKEN is not set, so Vercel logs cannot be read. Add a read-only Vercel token as that secret"
+              [ -n "$DEPLOYMENT" ] || die "--deployment is required (id or host name)"
+              curl -fsS --max-time 30 -X GET -H "Authorization: Bearer $VERCEL_READONLY_TOKEN" "https://api.vercel.com/v3/deployments/$DEPLOYMENT/events?limit=$LIMIT&direction=backward" 2>&1 \
+                | jq -r '.[]? | [((.created // 0)/1000|todate), (.type // ""), (.payload.text // .text // "")] | @tsv' | redact;;
+            *) die "unknown command: $SRC $CMD";;
+          esac
+          
+          DIAGLOGS
+            chmod +x "$RUNNER_TEMP/diag-logs.sh"
+            echo "DIAG_LOGS=$RUNNER_TEMP/diag-logs.sh" >> "$GITHUB_ENV"
+            D='Bash(git push:*),Bash(git remote:*),Bash(gh pr merge:*),Bash(gh pr close:*),Bash(gh pr edit:*),Bash(gh pr create:*),Bash(gh api:*),Bash(gh run rerun:*),Bash(gh run cancel:*),Bash(gh workflow run:*),Bash(gh secret:*),Bash(gh variable:*),Bash(gh release:*),Bash(gcloud run deploy:*),Bash(gcloud run services update:*),Bash(gcloud run services delete:*),Bash(gcloud functions deploy:*),Bash(gcloud app deploy:*),Bash(gcloud sql:*),Bash(gcloud secrets:*),Bash(gcloud iam:*),Bash(gcloud auth:*),Bash(vercel deploy:*),Bash(vercel env:*),Bash(vercel rm:*),Bash(vercel remove:*),Bash(vercel promote:*),Bash(vercel rollback:*),Bash(vercel login:*),Bash(psql:*),Bash(npm publish:*)'
+            DENY="${DENY:+$DENY,}$D"
+          else
+            echo "diagnosis=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "deny=$DENY" >> "$GITHUB_OUTPUT"
+
       # Claude Code hooks report each step to OpenPocket, so it can say how the run
       # is going when asked. Fire and forget: short timeouts, always exit 0,
       # and nothing here can fail or slow the run if OpenPocket is unreachable.
@@ -180,24 +326,71 @@ jobs:
           exit 0
           REPORT
           chmod +x "$D/report.sh"
+          # Live file tracking (OP #634): each file the session edits is reported, repo-relative path only, never contents.
+          cat > "$D/files.sh" <<'FILES'
+          #!/bin/bash
+          # Never fail, never wait. Only the path goes out.
+          D="$(dirname "$0")"
+          . "$D/env" 2>/dev/null || exit 0
+          [ -n "$OPENPOCKET_URL" ] || exit 0
+          BODY="$(jq -c --arg repo "$OPENPOCKET_REPO" --arg task "$OPENPOCKET_TASK_ID" '
+            (.cwd // "" | rtrimstr("/")) as $root
+            | (.tool_input.file_path // .tool_input.notebook_path // "") as $f
+            | select($f != "")
+            | (if ($root != "" and ($f | startswith($root + "/"))) then ($f | ltrimstr($root + "/")) else $f end) as $p
+            | {repo: $repo, taskId: ($task | tonumber), files: [$p], mode: "add", source: "edit"}
+          ' 2>/dev/null)" || exit 0
+          [ -n "$BODY" ] || exit 0
+          printf '%s' "$BODY" | nohup curl -sS --connect-timeout 2 -m 4 -X POST "$OPENPOCKET_URL/hooks/files" \
+            -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" -H "Content-Type: application/json" \
+            --data-binary @- >/dev/null 2>&1 &
+          exit 0
+          FILES
+          chmod +x "$D/files.sh"
+          # The session declares the files it plans to touch with this, before editing and again when it needs another one.
+          cat > "$D/openpocket-files" <<'DECLARE'
+          #!/bin/bash
+          # openpocket-files [--set] <repo-relative path>...   Information only, never blocks, always exits 0.
+          D="$(dirname "$0")"
+          . "$D/env" 2>/dev/null || exit 0
+          [ -n "$OPENPOCKET_URL" ] || exit 0
+          MODE=add
+          if [ "$1" = "--set" ]; then MODE=set; shift; fi
+          [ $# -gt 0 ] || exit 0
+          BODY="$(printf '%s\n' "$@" | jq -R . | jq -sc --arg repo "$OPENPOCKET_REPO" --arg task "$OPENPOCKET_TASK_ID" --arg mode "$MODE" '{repo: $repo, taskId: ($task | tonumber), files: ., mode: $mode, source: "declared"}' 2>/dev/null)" || exit 0
+          [ -n "$BODY" ] || exit 0
+          printf '%s' "$BODY" | curl -sS --connect-timeout 2 -m 4 -X POST "$OPENPOCKET_URL/hooks/files" \
+            -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" -H "Content-Type: application/json" \
+            --data-binary @- >/dev/null 2>&1
+          exit 0
+          DECLARE
+          chmod +x "$D/openpocket-files"
           HOOK="{\"type\":\"command\",\"command\":\"$D/report.sh\",\"timeout\":5}"
-          jq -n --argjson h "$HOOK" '{hooks: {
+          FHOOK="{\"type\":\"command\",\"command\":\"$D/files.sh\",\"timeout\":5}"
+          jq -n --argjson h "$HOOK" --argjson f "$FHOOK" '{hooks: {
             SessionStart: [{hooks: [$h]}],
+            PreToolUse: [{matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [$f]}],
             PostToolUse: [{matcher: "*", hooks: [$h]}],
             PostToolUseFailure: [{matcher: "*", hooks: [$h]}],
             Stop: [{hooks: [$h]}]
           }}' > "$D/settings.json"
 
-      - name: Claude Code
-        id: claude
-        uses: anthropics/claude-code-action@v1
+      # Grok rounds (OP #535): the opencode CLI drives xAI's Grok with the same prompt and rules as
+      # Claude Code. Anything that goes wrong (no key, install, API error, a failed session) leaves
+      # ok=false and the Claude Code step below does the round instead, in this same run.
+      - name: Grok (opencode)
+        id: grok
+        if: startsWith(inputs.model, 'grok')
+        continue-on-error: true
+        timeout-minutes: 90
         env:
-          # So the session can use gh to comment on or edit the PR (permissions above).
           GH_TOKEN: ${{ github.token }}
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          prompt: |
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OP_MODEL: ${{ inputs.model }}
+          OP_WEB: ${{ inputs.web_tools }}
+          OP_RULES: ${{ inputs.web_tools != 'false' && env.WEB_RULES || env.NO_WEB_RULES }}
+          OP_START: ${{ steps.merge.outputs.start }}
+          OP_PROMPT: |
             This task comes from OpenPocket. Read the brief in ${{ runner.temp }}/openpocket-brief.md and do it,
             following CLAUDE.md, in particular its section on sessions started by OpenPocket.
             If the brief is a follow-up, the earlier work is already on this branch: read it with
@@ -206,7 +399,95 @@ jobs:
             You are already on the branch ${{ inputs.branch }}. Commit your work to it. Do not push,
             do not open a pull request, do not merge: the workflow does that after you finish.
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: " followed by what the commit does.
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
+            Before you edit anything, tell OpenPocket which files you plan to touch: run
+            `${{ runner.temp }}/openpocket-progress/openpocket-files <repo-relative path>...` (directories as "dir/").
+            If you later need another file, run it again with that file. It is information only: it never blocks,
+            and if it fails, carry on. Do not put file contents in it.
+            When done, write to ${{ runner.temp }}/openpocket-pr.md: for a new task, a pull request
+            description (what changed, how to check it, anything left open); for a follow-up, a short
+            note of what this round changed.
+            If the change is to something that runs in a browser, end your final message with a line
+            "OpenPocket-Preview-Path: /route" naming the route or screen that changed (path only, like
+            /settings/billing), so the preview opens right there and not on the home page. Leave it out
+            when nothing has a route.
+            If your final answer has something the person must do or know (hard refresh, a thing to check
+            in the preview, something untested, an open question), add one line per item,
+            "OpenPocket-Todo: <short plain sentence>", at the end. OpenPocket shows it at the top of the task.
+            If the person has to do something outside the browser (run a script on a device, a manual
+            setup, a spike), add lines, in order, "OpenPocket-Step: <one short instruction>", with every
+            command in `backticks` (for example "OpenPocket-Step: On your Pi, run `git checkout feat/x`").
+            Take them from your work and the README. Also add one line
+            If the task can't work until the owner does something by hand (add a repo secret, run a
+            one-time script), also add "OpenPocket-Manual: <one step>" lines, and "OpenPocket-Secret: <NAME>"
+            for each missing secret: the task then shows under "Do it" until they tap Done.
+            Do not list a step the merge and deploy do not need; put it in the pull request description.
+            "OpenPocket-Safe: <plain sentence>" saying whether merging is safe (for example "Spike only,
+            doesn't touch the app, safe to merge.").
+            ${{ inputs.big_steps != '0' && env.BIG_RULES || '' }}
+        run: |
+          D="$RUNNER_TEMP/openpocket-grok"
+          mkdir -p "$D"
+          echo "tried=true" >> "$GITHUB_OUTPUT"
+          give_up() { echo "ok=false" >> "$GITHUB_OUTPUT"; echo "why=$(printf '%s' "$1" | tr '\n\r' '  ' | head -c 300)" >> "$GITHUB_OUTPUT"; echo "::warning::Grok did not finish: $1. Claude Code does this round."; exit 0; }
+          [ -n "$XAI_API_KEY" ] || give_up "no XAI_API_KEY secret in the repo"
+          npm i -g --no-audit --no-fund opencode-ai >"$D/install.log" 2>&1 || give_up "opencode could not be installed"
+          WEBPERM=allow; [ "$OP_WEB" != false ] || WEBPERM=deny
+          jq -n --arg web "$WEBPERM" '{"$schema": "https://opencode.ai/config.json", autoupdate: false, share: "disabled", permission: {edit: "allow", bash: "allow", webfetch: $web}}' > "$D/opencode.json"
+          export OPENCODE_CONFIG="$D/opencode.json"
+          REPORT="$RUNNER_TEMP/openpocket-progress/report.sh"
+          [ -x "$REPORT" ] && echo '{"hook_event_name":"SessionStart"}' | "$REPORT" || true
+          T0=$(date +%s)
+          set +e
+          opencode run --model "xai/$OP_MODEL" --format json "$(printf '%s\n\n%s' "$OP_PROMPT" "$OP_RULES")" 2>"$D/stderr.log" | tee "$D/events.jsonl" | while IFS= read -r L; do
+            # Each tool call goes to the same progress feed as Claude's hooks. Never fails the run.
+            [ -x "$REPORT" ] || continue
+            printf '%s' "$L" | jq -c 'select(.type == "tool_use") | .part as $p | {hook_event_name: (if $p.state.status == "error" then "PostToolUseFailure" else "PostToolUse" end), tool_name: ($p.tool // ""), tool_input: ($p.state.input // {}), tool_response: (($p.state.output // "") | tostring), error: (($p.state.error // "") | tostring)}' 2>/dev/null | grep . | "$REPORT" >/dev/null 2>&1 || true
+          done
+          CODE=${PIPESTATUS[0]}
+          set -e
+          [ -x "$REPORT" ] && echo '{"hook_event_name":"Stop"}' | "$REPORT" || true
+          DUR=$(( ($(date +%s) - T0) * 1000 ))
+          tail -c 4000 "$D/stderr.log" || true
+          # The session's final message: its last text part.
+          jq -rs '[.[] | select(.type == "text") | (.part.text // "")] | map(select(. != "")) | last // ""' "$D/events.jsonl" 2>/dev/null | head -c 8000 > "$D/final.txt" || true
+          # Tokens and dollars from each step of the session, for the usage record.
+          USAGE="$(jq -cs --arg model "$OP_MODEL" --argjson dur "$DUR" '[.[] | select(.type == "step_finish") | .part] as $s
+            | ([$s[].cost // 0] | add // 0) as $cost
+            | {kind: "session", coder: "grok", model: $model, durationMs: $dur, turns: ($s | length),
+               inputTokens: ([$s[].tokens.input // 0] | add // 0), outputTokens: ([$s[] | ((.tokens.output // 0) + (.tokens.reasoning // 0))] | add // 0),
+               cacheReadTokens: ([$s[].tokens.cache.read // 0] | add // 0), cacheWriteTokens: ([$s[].tokens.cache.write // 0] | add // 0),
+               costUsd: (if $cost > 0 then $cost else null end)}' "$D/events.jsonl" 2>/dev/null || true)"
+          echo "usage=$USAGE" >> "$GITHUB_OUTPUT"
+          ERR="$(jq -rs '[.[] | select(.type == "error") | (.error.data.message // .error.message // .error.name // (.error | tostring))] | last // ""' "$D/events.jsonl" 2>/dev/null || true)"
+          [ "$CODE" = 0 ] || give_up "opencode stopped with exit code $CODE $ERR"
+          [ -z "$ERR" ] || give_up "$ERR"
+          if [ ! -s "$D/final.txt" ] && [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$OP_START" ]; then give_up "the session ended without an answer or a change"; fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code
+        id: claude
+        if: "!startsWith(inputs.model, 'grok') || steps.grok.outputs.ok != 'true'"
+        uses: anthropics/claude-code-action@v1
+        env:
+          # So the session can use gh to comment on or edit the PR (permissions above).
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            ${{ steps.grok.outputs.tried == 'true' && 'Grok tried this round first and did not finish. Look at git status and git log for anything it left, keep what is right, and finish the brief.' || '' }}
+            This task comes from OpenPocket. Read the brief in ${{ runner.temp }}/openpocket-brief.md and do it,
+            following CLAUDE.md, in particular its section on sessions started by OpenPocket.
+            If the brief is a follow-up, the earlier work is already on this branch: read it with
+            git log and git diff ${{ github.event.repository.default_branch }}... before changing anything.
+            ${{ steps.merge.outputs.conflict == 'true' && format('FIRST, before anything else: the branch is in the middle of merging {0} and these files conflict: see git status. Resolve every conflict keeping both sides behaviour, run the repo checks, and commit the merge with the subject "OpenPocket #{1}: merge {0} into {2}". Then do the brief.', github.event.repository.default_branch, inputs.task_id, inputs.branch) || '' }}
+            You are already on the branch ${{ inputs.branch }}. Commit your work to it. Do not push,
+            do not open a pull request, do not merge: the workflow does that after you finish.
+            Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: " followed by what the commit does.
+            Before you edit anything, tell OpenPocket which files you plan to touch: run
+            `${{ runner.temp }}/openpocket-progress/openpocket-files <repo-relative path>...` (directories as "dir/").
+            If you later need another file, run it again with that file. It is information only: it never blocks,
+            and if it fails, carry on. Do not put file contents in it.
             When done, write to ${{ runner.temp }}/openpocket-pr.md: for a new task, a pull request
             description (what changed, how to check it, anything left open); for a follow-up, a short
             note of what this round changed.
@@ -231,9 +512,10 @@ jobs:
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite${{ inputs.web_tools != 'false' && ',WebFetch,WebSearch' || '' }}"
-            ${{ inputs.web_tools == 'false' && '--disallowedTools "WebFetch,WebSearch"' || '' }}
+            ${{ steps.kind.outputs.deny != '' && format('--disallowedTools "{0}"', steps.kind.outputs.deny) || '' }}
             --append-system-prompt "${{ inputs.web_tools != 'false' && env.WEB_RULES || env.NO_WEB_RULES }}"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 2
         id: gate_2
@@ -269,12 +551,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 3
         id: gate_3
@@ -310,12 +592,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 4
         id: gate_4
@@ -351,12 +633,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 5
         id: gate_5
@@ -392,12 +674,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 6
         id: gate_6
@@ -433,12 +715,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 7
         id: gate_7
@@ -474,12 +756,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 8
         id: gate_8
@@ -515,12 +797,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 9
         id: gate_9
@@ -556,12 +838,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 10
         id: gate_10
@@ -597,12 +879,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 11
         id: gate_11
@@ -638,12 +920,12 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Big task, gate for feature session 12
         id: gate_12
@@ -679,12 +961,27 @@ jobs:
             You are on the branch ${{ inputs.branch }}. Commit your work to it. Do not push, do not open a pull request, do not merge.
             ${{ env.BIG_RULES }}
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: ". Finish with the same closing lines as the first session
-            Commit messages state what changed in plain words; never quote or paste the brief, the plan or the owner's wording into a commit subject or body.
             (OpenPocket-Todo, OpenPocket-Step, OpenPocket-Safe) only if they changed.
           claude_args: >-
             --settings "${{ runner.temp }}/openpocket-progress/settings.json"
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite"
             --max-turns 300
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
+
+      # Who did the round: Grok when its session finished, otherwise Claude Code (the fallback or the default).
+      - name: Session result
+        id: session
+        if: always()
+        env:
+          GROK_OK: ${{ steps.grok.outputs.ok }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          OP_MODEL: ${{ inputs.model }}
+        run: |
+          if [ "$GROK_OK" = true ]; then
+            { echo "outcome=success"; echo "coder=grok"; echo "model=$OP_MODEL"; } >> "$GITHUB_OUTPUT"
+          else
+            { echo "outcome=$CLAUDE_OUTCOME"; echo "coder=claude"; } >> "$GITHUB_OUTPUT"
+          fi
 
       # Every page and search the session consulted, for the run log and the PR.
       - name: List web lookups
@@ -709,7 +1006,7 @@ jobs:
       # was: OpenPocket shows the note and the owner decides.
       - name: Sync with main before Ready
         id: sync
-        if: steps.claude.outcome == 'success'
+        if: steps.session.outputs.outcome == 'success'
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP"
@@ -895,6 +1192,7 @@ jobs:
           claude_args: >-
             --allowedTools "Bash,Read,Write,Edit,MultiEdit,Glob,Grep"
             --max-turns 40
+            --model "${{ !startsWith(inputs.model, 'grok') && inputs.model || 'claude-sonnet-5-5' }}"
 
       - name: Check the AI resolution
         id: aifinish
@@ -912,7 +1210,7 @@ jobs:
           if [ -n "$EXEC" ] && [ -f "$EXEC" ]; then
             echo "tokens=$(jq -r '[.. | objects | select(.type? == "result")] | last | ((.usage.input_tokens // 0) + (.usage.output_tokens // 0) + (.usage.cache_creation_input_tokens // 0) + (.usage.cache_read_input_tokens // 0))' "$EXEC" 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
             # What the session reported, for the usage record (missing values stay null).
-            echo "usage=$(jq -c --arg kind resolve '[.. | objects | select(.type? == "result")] | last | select(. != null) | {kind:$kind, inputTokens:.usage.input_tokens, outputTokens:.usage.output_tokens, cacheReadTokens:.usage.cache_read_input_tokens, cacheWriteTokens:.usage.cache_creation_input_tokens, costUsd:.total_cost_usd, durationMs:.duration_ms, apiMs:.duration_api_ms, turns:.num_turns, model:((.modelUsage // {}) | keys | first)}' "$EXEC" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+            echo "usage=$(jq -c --arg kind resolve '[.. | objects | select(.type? == "result")] | last | select(. != null) | {kind:$kind, inputTokens:.usage.input_tokens, outputTokens:.usage.output_tokens, cacheReadTokens:.usage.cache_read_input_tokens, cacheWriteTokens:.usage.cache_creation_input_tokens, costUsd:.total_cost_usd, durationMs:.duration_ms, apiMs:.duration_api_ms, turns:.num_turns, model:((.modelUsage // {}) | to_entries | max_by(.value.costUSD // 0) | .key?)}' "$EXEC" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
           fi
           [ "${{ steps.airesolve.outcome }}" = success ] || { drop "the session failed"; exit 0; }
           # Bounded: only files that were in conflict may differ from the merge result, none may be risky or still conflicted.
@@ -937,6 +1235,35 @@ jobs:
           out resolved "Resolved by AI, look at it: fixed a conflict in $FILES"
           DELIM="openpocket_$RANDOM$RANDOM"
           { echo "hunks<<$DELIM"; cat "$RUNNER_TEMP/openpocket-hunks.txt" 2>/dev/null; echo; echo "$DELIM"; } >> "$GITHUB_OUTPUT"
+
+      # A diagnosis may only write its own findings folder, docs/diagnoses/<task>-<slug>/. Anything else (also uncommitted files)
+      # fails the run: the branch is put back as it started, nothing is pushed, and OpenPocket is told in one sentence.
+      # The same rule is diagnosisPaths in diagnosis.ts.
+      - name: Diagnosis changed app files
+        id: diag
+        if: always() && steps.kind.outputs.diagnosis == 'true'
+        run: |
+          git fetch origin "$BASE" >/dev/null 2>&1 || true
+          {
+            git log --no-merges --name-only --format= "origin/$BASE..HEAD" 2>/dev/null
+            git status --porcelain -uall | sed -E 's/^.{3}//; s/^.* -> //'
+          } | sed '/^$/d' | sort -u > "$RUNNER_TEMP/diag-changed.txt"
+          ID="${{ inputs.task_id }}"
+          BAD="$(grep -vE "^docs/diagnoses/$ID-[^/]+/[^/].*$" "$RUNNER_TEMP/diag-changed.txt" || true)"
+          BAD="$(printf '%s\n' "$BAD" "$(grep -E '(^|/)\.\.(/|$)' "$RUNNER_TEMP/diag-changed.txt" || true)" | sed '/^$/d' | sort -u)"
+          if [ -n "$BAD" ]; then
+            LIST="$(printf '%s\n' "$BAD" | head -n 10 | paste -sd, - | sed 's/,/, /g')"
+            MORE=$(( $(printf '%s\n' "$BAD" | wc -l) - 10 ))
+            [ "$MORE" -le 0 ] || LIST="$LIST, and $MORE more"
+            MSG="Diagnosis changed app files: $LIST. A diagnosis may only write docs/diagnoses/$ID-<slug>/, so nothing was pushed."
+            echo "$MSG"
+            git merge --abort 2>/dev/null || true
+            git reset --hard "${{ steps.branch.outputs.start }}" >/dev/null
+            git clean -fdq
+            DELIM="openpocket_$RANDOM$RANDOM"
+            { echo "error<<$DELIM"; echo "$MSG"; echo "$DELIM"; } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
 
       - name: Push the branch
         id: push
@@ -980,10 +1307,16 @@ jobs:
         env:
           OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
           OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
-          OUTCOME: ${{ steps.claude.outcome }}
+          OUTCOME: ${{ steps.session.outputs.outcome || steps.claude.outcome }}
+          AGENT: ${{ startsWith(inputs.model, 'grok') && 'grok' || 'claude' }}
+          CODER: ${{ steps.session.outputs.coder }}
+          CODER_MODEL: ${{ steps.session.outputs.model }}
+          GROK_OK: ${{ steps.grok.outputs.ok }}
+          GROK_WHY: ${{ steps.grok.outputs.why }}
+          GROK_USAGE: ${{ steps.grok.outputs.usage }}
           PUSHED: ${{ steps.push.outputs.pushed }}
           MERGE_ONLY: ${{ steps.push.outputs.merge_only }}
-          PUSH_ERROR: ${{ steps.push.outputs.error }}
+          PUSH_ERROR: ${{ steps.push.outputs.error || steps.diag.outputs.error }}
           PUSH_OUTCOME: ${{ steps.push.outcome }}
           SYNC_STATUS: ${{ steps.sync.outputs.status }}
           SYNC_NOTE: ${{ steps.sync.outputs.note }}
@@ -1014,6 +1347,13 @@ jobs:
           if [ -n "$EXEC_FILE" ] && [ -f "$EXEC_FILE" ]; then
             FINAL="$(jq -r '[.. | objects | select(.type? == "result")] | last | (.result // "") | tostring | .[0:8000]' "$EXEC_FILE" 2>/dev/null || true)"
           fi
+          # A Grok round's answer is its own; when Grok fell back, Claude's (above) counts and the reason is reported.
+          CODER_FALLBACK=""
+          if [ "$GROK_OK" = true ]; then
+            FINAL="$(head -c 8000 "$RUNNER_TEMP/openpocket-grok/final.txt" 2>/dev/null || true)"
+          elif [ "$AGENT" = grok ]; then
+            CODER_FALLBACK="${GROK_WHY:-the Grok step failed}"
+          fi
           # A big task has one session per feature: every session's answer counts (the Step-Done lines), newest last.
           if [ -n "$BIG_EXEC_FILES" ]; then
             for F in $BIG_EXEC_FILES; do
@@ -1025,18 +1365,24 @@ jobs:
           # What each session reported (tokens, API-equivalent cost, time, model), for the usage record. Never fails the report.
           SESSION_USAGE=""
           if [ -n "$EXEC_FILE" ] && [ -f "$EXEC_FILE" ]; then
-            SESSION_USAGE="$(jq -c --arg kind session '[.. | objects | select(.type? == "result")] | last | select(. != null) | {kind:$kind, inputTokens:.usage.input_tokens, outputTokens:.usage.output_tokens, cacheReadTokens:.usage.cache_read_input_tokens, cacheWriteTokens:.usage.cache_creation_input_tokens, costUsd:.total_cost_usd, durationMs:.duration_ms, apiMs:.duration_api_ms, turns:.num_turns, model:((.modelUsage // {}) | keys | first)}' "$EXEC_FILE" 2>/dev/null || true)"
+            SESSION_USAGE="$(jq -c --arg kind session '[.. | objects | select(.type? == "result")] | last | select(. != null) | {kind:$kind, inputTokens:.usage.input_tokens, outputTokens:.usage.output_tokens, cacheReadTokens:.usage.cache_read_input_tokens, cacheWriteTokens:.usage.cache_creation_input_tokens, costUsd:.total_cost_usd, durationMs:.duration_ms, apiMs:.duration_api_ms, turns:.num_turns, model:((.modelUsage // {}) | to_entries | max_by(.value.costUSD // 0) | .key?)}' "$EXEC_FILE" 2>/dev/null || true)"
           fi
-          USAGE="$(printf '%s\n%s\n' "$SESSION_USAGE" "$AI_USAGE" | jq -cs '.' 2>/dev/null || echo '[]')"
+          # Grok's session counts as the session; a Grok attempt that fell back is kept as an "attempt" (its tokens cost money too).
+          ATTEMPT_USAGE=""
+          if [ -n "$GROK_USAGE" ]; then
+            if [ "$GROK_OK" = true ]; then SESSION_USAGE="$GROK_USAGE"; else ATTEMPT_USAGE="$(printf '%s' "$GROK_USAGE" | jq -c '.kind = "attempt"' 2>/dev/null || true)"; fi
+          fi
+          USAGE="$(printf '%s\n%s\n%s\n' "$SESSION_USAGE" "$ATTEMPT_USAGE" "$AI_USAGE" | jq -cs '.' 2>/dev/null || echo '[]')"
           jq -n \
             --argjson usage "$USAGE" \
             --arg repo "${{ github.repository }}" --arg branch "$BRANCH" \
             --arg task "${{ inputs.task_id }}" --arg outcome "$OUTCOME" \
             --arg pushed "${PUSHED:-false}" --arg run "$RUN_URL" --arg summary "$SUMMARY" \
             --arg pushError "$PUSH_ERROR" --arg final "$FINAL" \
+            --arg coder "${CODER:-claude}" --arg coderModel "$CODER_MODEL" --arg coderFallback "$CODER_FALLBACK" \
             --arg syncStatus "${AI_STATUS:-$SYNC_STATUS}" --arg syncNote "${AI_NOTE:-$SYNC_NOTE}" --arg syncRisky "$SYNC_RISKY" --arg syncFiles "$SYNC_FILES" \
             --arg aiHunks "$AI_HUNKS" --arg aiTokens "${AI_TOKENS:-0}" --arg aiRound "${AI_ROUND:-0}" --arg aiUsed "$([ -n "$AI_STATUS" ] && echo true || echo false)" \
-            '{usage:$usage, aiResolved:($aiUsed=="true"), aiHunks:$aiHunks, aiTokens:($aiTokens|tonumber? // 0), aiRound:($aiRound|tonumber? // 0), syncStatus:$syncStatus, syncNote:$syncNote, syncRisky:($syncRisky=="true"), syncFiles:($syncFiles | split(", ") | map(select(. != "")))} + {repo:$repo, branch:$branch, taskId:($task|tonumber), outcome:$outcome, pushed:($pushed=="true"), pushError:$pushError, runUrl:$run, summary:$summary, finalAnswer:$final}' \
+            '{usage:$usage, aiResolved:($aiUsed=="true"), aiHunks:$aiHunks, aiTokens:($aiTokens|tonumber? // 0), aiRound:($aiRound|tonumber? // 0), syncStatus:$syncStatus, syncNote:$syncNote, syncRisky:($syncRisky=="true"), syncFiles:($syncFiles | split(", ") | map(select(. != "")))} + {repo:$repo, branch:$branch, taskId:($task|tonumber), outcome:$outcome, pushed:($pushed=="true"), pushError:$pushError, runUrl:$run, summary:$summary, finalAnswer:$final, coder:$coder, coderModel:$coderModel, coderFallback:$coderFallback}' \
           > "$RUNNER_TEMP/openpocket-report.json"
           # The server finishes its work before it replies, so allow it time; retry a few times if it is waking up or busy.
           curl -fsS --max-time 120 --retry 3 --retry-delay 5 --retry-all-errors -X POST "$OPENPOCKET_URL/hooks/run" \
