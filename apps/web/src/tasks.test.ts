@@ -571,6 +571,10 @@ test('a diagnosis card: Turn into fix task first, then Ask more, Close and Appro
   assert.equal(ACTION_LABEL.fix_task, 'Turn into fix task');
   assert.equal(taskKind(d), 'diagnosis');
   assert.equal(kindText(d), 'Diagnosis');
+  const { typeLabel } = await import('./tasks.ts');
+  assert.equal(typeLabel(d), 'Diagnosis');
+  assert.equal(typeLabel({ ...d, kind: 'review' } as never), 'Diagnosis');
+  assert.equal(typeLabel(task('ready', { taskType: 'change' } as never)), 'Code change');
   assert.ok(matchesKind(d, ['diagnosis']));
   assert.ok(!matchesKind(d, ['planning']));
   assert.match(plainSummary(d).todo, /turn them into a fix task/);
