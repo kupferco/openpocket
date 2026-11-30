@@ -120,7 +120,7 @@
 .ob-land .explain b { display: block; }
 .ob-land .explain span { color: var(--mute); font-size: .95rem; }
 .ob-land .lbl { color: var(--mute); font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; margin: 22px 0 0; }
-.ob-land .next { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.ob-land .next { color: var(--mute); font-size: inherit; list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
 .ob-land .next li { display: flex; gap: 12px; align-items: flex-start; color: var(--mute); font-size: .95rem; }
 .ob-land .next li b { color: var(--fg); }
 .ob-land .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--acc); color: #10101a; font-weight: 700; font-size: .8rem; margin-top: 1px; flex: none; }
