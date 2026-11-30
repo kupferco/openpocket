@@ -22,8 +22,10 @@ export const WORKTREE_KEEP_MS = 7 * 24 * 3600_000;
 // What the host needs to know about a task of a served project.
 export interface VersionTask {
   taskId: number;
-  // The task number shown to people (`projects.code` + number), used in the version's address.
+  // The real OpenPocket task number (tasks.id), the one on the board: label, ?task= and the version's address.
   number: number;
+  // The old per-project counter (tasks.project_number) that dropdowns used to show; old ?task= links still resolve through it.
+  legacyNumber?: number;
   title: string;
   branch: string;
   headSha: string | null;

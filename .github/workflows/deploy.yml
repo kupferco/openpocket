@@ -675,6 +675,23 @@ jobs:
           fi
           git push origin staging
 
+      # OP #659: tell OpenPocket how the production deploy ended, so the project's prod lock is released at once
+      # (it also reads this run from GitHub; this is the direct signal). Never fails the job.
+      - name: Report deploy to OpenPocket
+        if: always() && github.ref_name == 'main' && (success() || failure())
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          OUTCOME: ${{ job.status == 'success' && 'deployed' || 'failed' }}
+        run: |
+          [ -n "$OPENPOCKET_URL" ] && [ -n "$OPENPOCKET_HOOK_SECRET" ] || { echo "OpenPocket secrets not set; skipping."; exit 0; }
+          jq -n --arg repo "${{ github.repository }}" --arg sha "${{ github.sha }}" --arg outcome "$OUTCOME" \
+            --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            '{repo:$repo, env:"prod", sha:$sha, outcome:$outcome, runUrl:$run}' \
+          | curl -sS -X POST "$OPENPOCKET_URL/hooks/deploy" \
+              -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+              -H "Content-Type: application/json" --data-binary @- || true
+
   # One preview per OpenPocket task: Cloud Run service viber-preview-<task number>
   # (min 0, max 1 instances), with its own database viber_preview_<n> on the
   # viber-staging server, filled with fake sample data on every deploy. It

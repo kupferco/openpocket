@@ -91,3 +91,51 @@ test('the release always happens in setProdState and refresh follows the approva
   assert.match(src, /followApproval\(task, headBefore\)/, 'refresh moves the approval when OpenPocket merges main');
   assert.match(src, /!approvedForProd\(task\)/, 'refresh does not sync approved tasks on file overlap');
 });
+
+// OP #659
+import { lockHolderLine, stalledReleasable, STALLED_GRACE_MS } from './prodlock.js';
+
+test('the waiting line names the batch, its tasks and how long it has held the lock', () => {
+  const line = lockHolderLine({ batchId: 7, taskIds: [3, 4], status: 'deploying', since: 0 }, 14 * 60_000 + 5000);
+  assert.equal(line, 'Waiting for the prod lock: batch #7 (#3, #4) is deploying, held for 14 min');
+  assert.match(lockHolderLine({ batchId: 7, taskIds: [], status: 'stalled', since: null }, 1), /has not reported$/);
+});
+
+test('a blocked batch says who holds the lock, in the event reason', async () => {
+  const repo = memoryTrainRepo();
+  let t = 1_000_000;
+  const events: TrainEvent[] = [];
+  const deps: TrainDeps = { now: () => t, checks: async (m) => ({ state: 'pass', sha: m.approvedSha }), merge: async (m) => ({ ok: true, sha: `s${m.taskId}` }), onEvents: (_b, e) => void events.push(...e) };
+  const first = await boardTask(repo, { projectId: 1, taskId: 1, prNumber: 101, approvedSha: 'h1', checksPending: false, now: t });
+  t += 20_000;
+  await tickBatch(repo, deps, (first as { batchId: number }).batchId, 'i');
+  const second = await boardTask(repo, { projectId: 1, taskId: 2, prNumber: 102, approvedSha: 'h2', checksPending: false, now: t });
+  t += 20_000;
+  await tickBatch(repo, deps, (second as { batchId: number }).batchId, 'i');
+  const w = events.find((e) => e.type === 'waiting_lock') as Extract<TrainEvent, { type: 'waiting_lock' }>;
+  assert.match(w.reason, /batch #\d+ \(#1\) is deploying, held for 0 min/);
+});
+
+test('a stalled batch is released only with no active run and after the grace period', () => {
+  const base = { mergedAt: 0, deadlineMs: 20 * 60_000, now: 20 * 60_000 + STALLED_GRACE_MS, activeRuns: 0 };
+  assert.equal(stalledReleasable(base), true);
+  assert.equal(stalledReleasable({ ...base, activeRuns: 1 }), false);
+  assert.equal(stalledReleasable({ ...base, now: base.now - 1 }), false);
+  assert.equal(stalledReleasable({ ...base, mergedAt: null }), false);
+});
+
+test('a green run frees the lock from deploying and from stalled, and the next batch can leave', async () => {
+  for (const stall of [false, true]) {
+    const repo = memoryTrainRepo();
+    const t = 1_000_000;
+    const deps: TrainDeps = { now: () => t + 60_000, checks: async (m) => ({ state: 'pass', sha: m.approvedSha }), merge: async (m) => ({ ok: true, sha: `s${m.taskId}` }) };
+    const f = await boardTask(repo, { projectId: 1, taskId: 1, prNumber: 101, approvedSha: 'h1', checksPending: false, now: t });
+    const id = (f as { batchId: number }).batchId;
+    await tickBatch(repo, deps, id, 'i');
+    if (stall) assert.equal(await repo.transition(id, ['deploying'], 'stalled'), 'ok');
+    assert.equal(featureRunVerdict({ status: 'completed', conclusion: 'success' }), 'live');
+    assert.ok(await finishDeploy(repo, id, 'live', t));
+    const next = await boardTask(repo, { projectId: 1, taskId: 2, prNumber: 102, approvedSha: 'h2', checksPending: false, now: t });
+    assert.equal(await repo.transition((next as { batchId: number }).batchId, ['open'], 'departing'), 'ok');
+  }
+});
