@@ -104,4 +104,4 @@ Answer: No, leave the name; mention it in the docs.
 Context: Guides already have public pages in the app at `/guides`; anything more is extra build and upkeep.
 Assumed: No, the landing links to `/guides` on the app and nothing else for now.
 Type: business
-Answer: _open_
+Answer: No, the landing links to `/guides` on the app and nothing else for now.
