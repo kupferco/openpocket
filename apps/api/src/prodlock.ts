@@ -53,3 +53,21 @@ export function releaseLockBlocker(o: { held: boolean; activeRuns: number }): st
 }
 
 export const lockReleasedLine = (who: string): string => `${who} released the prod lock by hand: no production run was active on GitHub.`;
+
+// OP #659: what holds the lock, said in the waiting line: which batch, which tasks, how long, in what state.
+export function lockHolderLine(h: { batchId: number; taskIds: number[]; status: string; since: number | null }, now: number): string {
+  const tasks = h.taskIds.length ? ` (${h.taskIds.map((id) => `#${id}`).join(', ')})` : '';
+  const mins = h.since === null ? null : Math.max(0, Math.floor((now - h.since) / 60_000));
+  const how = h.status === 'stalled' ? 'has not reported' : h.status;
+  return `Waiting for the prod lock: batch #${h.batchId}${tasks} is ${how}${mins === null ? '' : `, held for ${mins} min`}`;
+}
+
+// A stalled batch (no report by the deadline) is released by itself when GitHub shows no production run active and
+// it has been stalled for a grace period. Safe because it is the same guard as the hand release (releaseLockBlocker):
+// nothing is running, so a second deploy cannot overlap; its tasks stay merged (never marked live without a run), and
+// a later successful run still marks them Live.
+export const STALLED_GRACE_MS = 30 * 60_000;
+export function stalledReleasable(o: { mergedAt: number | null; deadlineMs: number; now: number; activeRuns: number }): boolean {
+  if (o.activeRuns > 0 || o.mergedAt === null) return false;
+  return o.now - o.mergedAt >= o.deadlineMs + STALLED_GRACE_MS;
+}

@@ -3,7 +3,7 @@
 - Task: #657
 - Title: Per-project task codes like OP-2
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=657
+- Link: example link
 
 ## Summary
 
@@ -23,7 +23,7 @@ Recommendation: keep the default, add a "Task code" field to Create project, the
 
 Today `project_number = COALESCE(user_task_number, id)`, so existing tasks already have refs, but they are the old global numbers with a prefix: this task would be `VIB-657`, not `OP-1`. Two options:
 
-- **A. Keep the old numbers as the ref (recommended).** OpenPocket's tasks become `OP-1`... only for new ones? No: after the code switch OpenPocket's history is `OP-1` to `OP-656` (same numbers, new prefix) and the next task is `OP-657`. Nothing is renumbered, so every `#461`, "OpenPocket #461: ...", branch name, trailer, commit subject and `?task=461` still points at the same number. Other projects (Pond, TeraPay) start their codes at their old global numbers too (`PD-23`, `TP-450`), so numbers are unique and no longer short for old tasks but are short from here on only if counters restart, which they do not. Honest downside: the owner's stated goal (short numbers for voice) is met by the prefix and by new projects, not by OpenPocket's own `656`.
+- **A. Keep the old numbers as the ref (recommended).** OpenPocket's tasks become `OP-1`... only for new ones? No: after the code switch OpenPocket's history is `OP-1` to `OP-656` (same numbers, new prefix) and the next task is `OP-657`. Nothing is renumbered, so every `#461`, "OpenPocket #461: ...", branch name, trailer, commit subject and `?task=461` still points at the same number. Other projects start their codes at their old global numbers too (`PD-23`, `TP-450`), so numbers are unique and no longer short for old tasks but are short from here on only if counters restart, which they do not. Honest downside: the owner's stated goal (short numbers for voice) is met by the prefix and by new projects, not by OpenPocket's own `656`.
 - **B. Renumber each project from 1 in creation order.** `OP-1` to `OP-N`; keep the global number as a permanent alias (`tasks.id` stays the key and is already unique). Short numbers everywhere, but every old PR title, commit subject, branch name and note says a different number than the board, which is exactly the confusion this task wants to remove (the `#450` mix-up) turned around. Needs a one-time mapping table and a "was #461" line on each old task.
 - **C. Hybrid:** A for tasks that exist, but start the counter of any project with fewer than 100 tasks over from 1 (small projects are cheap to renumber).
 
