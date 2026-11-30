@@ -1,3 +1,4 @@
+import { refOrId } from './taskref.js';
 import { ownerCommands } from './manual.js';
 import { config } from './config.js';
 import { WORKFLOW_FILE } from './onboard.js';
@@ -369,7 +370,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
       : 'No failed jobs, so no logs to show. Pass `job` to read the log of a specific job or step.';
 
   const text = [
-    `Task #${task.id}, ${task.title}: ${summary}`,
+    `Task ${refOrId(task)} (id ${task.id}), ${task.title}: ${summary}`,
     '',
     prText,
     '',

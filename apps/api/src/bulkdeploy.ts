@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 import type { Kind } from './kind.js';
 import { GATES, bulkBlock, isAgentBusyState } from './gates.js';
 
@@ -55,4 +56,4 @@ export const bulkKey = (projectId: number, eligible: { id: number; headSha: stri
   `prod-bulk:${projectId}:${[...eligible].sort((a, b) => a.id - b.id).map((c) => `${c.id}@${c.headSha ?? ''}`).join(',')}`;
 
 export const skippedLines = (skipped: BulkPlan['skipped']): string =>
-  skipped.map((s) => `#${s.id} ${s.title}: ${s.reason}`).join('; ');
+  skipped.map((s) => `${idRef(s.id)} ${s.title}: ${s.reason}`).join('; ');

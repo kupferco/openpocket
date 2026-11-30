@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Fast mode, the database and notification side (OP #557, plan #554 part 3). The rules are in fastmode.ts.
 // Per-task checks choice, the offline-machine prompt and its answer, and the sweep that asks once and lets a waiting task go on.
 import { pool } from './db.js';
@@ -27,7 +28,7 @@ export async function checksFor(task: Pick<Task, 'projectId' | 'checksChoice' | 
 /** The per-task choice (web chip, MCP `set_checks_mode`): full, cheap or none; null goes back to the project's mode. */
 export async function setChecksChoice(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task #${taskId}.`);
+  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
   if (choice !== null && !isChecksMode(choice)) throw new Error('Pick full, cheap or none (or auto to follow the project).');
   if (['merged', 'closed'].includes(task.state)) throw new Error('That task is finished, so its checks can not change.');
   const next = choice as ChecksMode | null;
@@ -36,7 +37,7 @@ export async function setChecksChoice(taskId: number, choice: unknown): Promise<
   const text = next === null ? 'follows the project setting for checks' : next === 'none' ? 'runs no checks between rounds' : next === 'cheap' ? 'runs cheap checks between rounds (typecheck, lint, tests of changed files)' : 'runs the full checks';
   await addRound({ taskId: task.id, kind: 'kind', brief: `Checks: this task ${text}.`, outcome: 'done' });
   const tail = now.note ? ` ${now.note}` : now.mode === 'none' ? ' The full run on the feature before staging or prod still happens.' : '';
-  return `#${task.number} ${text}.${tail}`;
+  return `${task.ref} ${text}.${tail}`;
 }
 
 /** The prompt a card shows while the machine is offline in fast mode, or null. Never answered silently. */
@@ -52,7 +53,7 @@ export async function offlinePrompt(task: Task): Promise<{ prompt: string; optio
 /** The answer to the prompt: for this round only (a new round asks again). Recorded in History. */
 export async function answerHostOffline(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task #${taskId}.`);
+  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
   if (choice !== 'github' && choice !== 'wait') throw new Error('Answer "github" (use GitHub now) or "wait" (wait for the machine).');
   const h = await hostState(task.projectId);
   if (!h.served) throw new Error('No preview machine serves this project, so there is nothing to wait for.');
@@ -64,9 +65,9 @@ export async function answerHostOffline(taskId: number, choice: unknown): Promis
     await syncPreviewHostVariables().catch(() => 0);
     const { rerunPreview } = await import('./service.js');
     await rerunPreview(task.id).catch((err: Error) => console.error(`GitHub preview of task ${task.id}`, err.message));
-    return `#${task.number}: using GitHub now. The preview is being built there.`;
+    return `${task.ref}: using GitHub now. The preview is being built there.`;
   }
-  return `#${task.number}: waiting for the preview machine. It goes on by itself when the machine is back.`;
+  return `${task.ref}: waiting for the preview machine. It goes on by itself when the machine is back.`;
 }
 
 /** Fast-mode tasks of a project that are open (not finished, not archived): what fastHostVariable looks at. */
@@ -156,13 +157,13 @@ export async function startFailureView(tasks: Task[]): Promise<Map<number, Start
 /** The answer to the warning. Only a yes to GitHub moves the preview there: the PR gets the label and the pipeline builds it. */
 export async function answerStartFailure(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task #${taskId}.`);
+  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
   if (choice !== 'github' && choice !== 'machine') throw new Error('Answer "github" (build the preview on GitHub instead) or "machine" (keep trying on the machine).');
   const h = await hostState(task.projectId);
   if (!h.served) throw new Error('No preview machine serves this project, so there is nothing to choose.');
   await updateTask(task.id, { startFailureChoice: choice, startFailureRound: task.followups.length });
   await addRound({ taskId: task.id, kind: 'machine', brief: startFailureHistory(choice, h.name ?? undefined), outcome: 'done' });
-  if (choice === 'machine') return `#${task.number}: the machine keeps trying. It tells you again if the next round fails too.`;
+  if (choice === 'machine') return `${task.ref}: the machine keeps trying. It tells you again if the next round fails too.`;
   const { requestGithubPreview } = await import('./service.js');
-  return `#${task.number}: ${await requestGithubPreview(task.id)}`;
+  return `${task.ref}: ${await requestGithubPreview(task.id)}`;
 }

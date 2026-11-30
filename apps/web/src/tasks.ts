@@ -1,3 +1,4 @@
+import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
 import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
@@ -176,7 +177,10 @@ export function matchesView(t: Task, view: View, now = Date.now()): boolean {
 export function matchesSearch(t: Task, q: string): boolean {
   const needle = q.trim().toLowerCase().replace(/^#/, '');
   if (!needle) return true;
-  return String(t.id) === needle || t.title.toLowerCase().includes(needle) || t.branch.toLowerCase().includes(needle);
+  // "OP-12", "op12" and "op 12" all find OP-12; a bare number finds the global id or that number in any project.
+  const squash = (x: string) => x.replace(/[\s-]+/g, '');
+  const byRef = /^\d+$/.test(needle) ? !!t.ref && t.ref.endsWith(`-${needle}`) : !!t.ref && squash(t.ref.toLowerCase()).includes(squash(needle));
+  return String(t.id) === needle || byRef || t.title.toLowerCase().includes(needle) || t.branch.toLowerCase().includes(needle);
 }
 
 // Stable order: the task number, never activity. Reading or updating a task can't move it.
@@ -409,7 +413,7 @@ export const canSchedule = (t: Task): boolean => SCHEDULABLE.includes(t.state) &
 export const CRIT_WORD = { after_ready: 'ready', after_merged: 'merged', after_live: 'live' } as const;
 // "after #124 is live", "after #124 is live and #125 is ready"
 export function chainText(deps: NonNullable<Task['dependsOn']>): string {
-  const parts = deps.map((d) => `#${d.taskId} is ${CRIT_WORD[d.criterion]}`);
+  const parts = deps.map((d) => `${idRef(d.taskId)} is ${CRIT_WORD[d.criterion]}`);
   return 'after ' + (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '');
 }
 
@@ -601,7 +605,7 @@ export function duration(r: Round): string | null {
 
 // "#47 (live)" for a card.
 export const depsLabel = (deps: NonNullable<Task['dependsOn']>): string =>
-  deps.map((d) => `${d.project ? `${d.project} ` : ''}#${d.taskId} (${CRIT_WORD[d.criterion]})`).join(', ');
+  deps.map((d) => `${d.project ? `${d.project} ` : ''}${idRef(d.taskId)} (${CRIT_WORD[d.criterion]})`).join(', ');
 
 // The two points a dependency can wait for, as the form words them.
 export const CRITERIA = [
@@ -799,8 +803,8 @@ export function bulkDeployProgress(
   const queued = of.filter((t) => t?.state === 'prod_queued').length;
   const out = ids.filter((id, i) => of[i] && !['prod_queued', 'merged'].includes(of[i]!.state) && !failed.includes(id));
   const left = skipped.length ? ` ${noun(skipped.length)} left out.` : '';
-  if (failed.length) return { tone: 'bad', headline: `${failed.length === n ? 'Going live failed' : `${failed.length} of ${n} failed`}`, detail: `Failed: ${failed.map((i) => `#${i}`).join(', ')}.${left}`, failed };
-  if (out.length && !queued) return { tone: 'bad', headline: `${noun(out.length)} not deployed`, detail: `Left out: ${out.map((i) => `#${i}`).join(', ')}. Open them to send back to fix.`, failed: out };
+  if (failed.length) return { tone: 'bad', headline: `${failed.length === n ? 'Going live failed' : `${failed.length} of ${n} failed`}`, detail: `Failed: ${failed.map((i) => idRef(i)).join(', ')}.${left}`, failed };
+  if (out.length && !queued) return { tone: 'bad', headline: `${noun(out.length)} not deployed`, detail: `Left out: ${out.map((i) => idRef(i)).join(', ')}. Open them to send back to fix.`, failed: out };
   if (live === n) return { tone: 'ok', headline: `${noun(n)} live`, detail: `All in production.${left}`, failed };
   if (merged > 0 && queued === 0) return { tone: 'work', headline: `${noun(n)} deploying to prod`, detail: `${merged} of ${n} merged, waiting for production to go live.${left}`, failed };
   if (merged > 0) return { tone: 'work', headline: `${noun(n)} deploying to prod`, detail: `${merged} of ${n} merged.${left}`, failed };
@@ -812,7 +816,7 @@ export interface SpawnResult { ok: boolean; text: string }
 export async function runSpawn(call: () => Promise<{ text: string; ids: number[] }>, titles: string[]): Promise<SpawnResult> {
   try {
     const r = await call();
-    const list = r.ids.map((id, i) => `#${id} ${titles[i] ?? ''}`.trim()).join('; ');
+    const list = r.ids.map((id, i) => `${idRef(id)} ${titles[i] ?? ''}`.trim()).join('; ');
     return { ok: true, text: `${r.text}${list ? ` ${list}.` : ''}` };
   } catch (e) {
     return { ok: false, text: `Could not create the tasks: ${(e as Error).message}` };

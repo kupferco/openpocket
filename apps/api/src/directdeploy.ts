@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Direct deploy, train off (OP #648, part 2 of plan #645). Pure rules, no I/O.
 //
 // With the project setting `train_enabled` off (the default) an approved task merges straight to prod through the same merge
@@ -50,4 +51,4 @@ export function switchBlock(batches: { id: number; status: string; members: numb
 }
 
 export const SUPERSEDED_NOTE = (byTask: number): string => `A newer deploy (task #${byTask}) replaced this one; it goes live with it.`;
-export const WAITING_TURN_NOTE = (ids: number[]): string => `Waiting for ${ids.map((i) => `#${i}`).join(', ')} to go live; deploys go one at a time.`;
+export const WAITING_TURN_NOTE = (ids: number[]): string => `Waiting for ${ids.map((i) => `${idRef(i)}`).join(', ')} to go live; deploys go one at a time.`;

@@ -10,7 +10,7 @@ Plan #650, phases 2 to 5. Tools: `scripts/export-fresh.sh`, `scripts/cutover-che
 - The existing public repo `NEW` is deleted and re-created **private**; it becomes public as the very last step, after the scans pass.
 - Before deleting it, everything the owner uses is copied: its landing page is already in `landing/`, `LICENSE` and `CONTRIBUTING.md` are in the tree.
   Check the old repo once more for anything else (`gh api repos/NEW/contents`, its Vercel project and its settings) before the delete.
-- Screenshots are not copied and not stored in any repo. The project code becomes `OP` at the cut-over, no alias.
+- Screenshots are not copied and not stored in any repo. The project code is already `OP` (OP #665: switched once by `codeswitch.ts` when the server started, no alias kept, recorded as an activity entry "Task code changed from VIB to OP"). Nothing to do at the cut-over; the old `VIB-n` refs no longer resolve.
 - `OLD` is renamed `viber-archive`, made private and archived, and kept forever.
 
 ## Phase 1: before you start

@@ -1,3 +1,4 @@
+import { refOrId } from './taskref.js';
 // Features engine (OP #555, plan #554 part 1): the pure rules. A feature is a group of tasks that ship together;
 // "release" in code and tables. Storage is repos/releases.ts, the work on GitHub is releaseengine.ts.
 //
@@ -180,7 +181,7 @@ export interface QueueView { id: number; number: number; state: ReleaseState; so
 /** Why this feature must wait to go out; null when it may start. Going out = from Next until Live or taken back. */
 export function goingOutBlocker(all: QueueView[], id: number): string | null {
   const other = all.find((r) => r.id !== id && r.state === 'going_out');
-  return other ? `Feature #${other.number} is going out. This one starts when it is live.` : null;
+  return other ? `Feature ${refOrId(other)} is going out. This one starts when it is live.` : null;
 }
 
 /** The feature that goes next when the one going out is done: the earliest request (solo features included). */

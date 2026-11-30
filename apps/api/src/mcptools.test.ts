@@ -11,3 +11,13 @@ test('every MCP tool name is registered once', () => {
   const dupes = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(dupes, []);
 });
+
+// OP #665: every tool that takes a task accepts a ref ("OP-12") as well as the number; none keeps a raw numeric task id.
+test('no MCP tool keeps a raw numeric task id', () => {
+  const src = readFileSync(new URL('./mcp.ts', import.meta.url), 'utf8');
+  const raw = [...src.matchAll(/\b(task_id|fix_task_id|task_ids|chain|after|after_merged|goes_live_with)\s*:\s*z\.(?:array\(z\.)?number\(\)/g)];
+  // The plan splitter's `after` is the position of another new task in the same plan, not a task id.
+  const bad = raw.filter((m) => !/tasks: z\.array\(z\.object\(\{ title/.test(src.slice(Math.max(0, m.index! - 120), m.index! + 10)));
+  assert.deepEqual(bad.map((m) => m[0]), []);
+  assert.match(src, /taskIdArg\(\)/);
+});

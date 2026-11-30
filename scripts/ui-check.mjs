@@ -206,7 +206,7 @@ async function run() {
         await route.fulfill({ response: res, json: list });
       });
       const list = await (await dl.request.get(`${BASE}/api/tasks`)).json().catch(() => []);
-      const ids = [list[0]?.id, list[1]?.id, 999999].filter((x) => x);
+      const ids = [list[0]?.id, list[0]?.ref, list[1]?.id, 999999].filter((x) => x);
       for (const id of ids) {
         await dl.goto(`${BASE}/?task=${id}`);
         await dl.locator('.tm-avbtn').waitFor().catch(() => {});
@@ -432,7 +432,7 @@ async function run() {
       // A Coding card: title, number and only the where / type / link chips (no stage chip, no status sentence).
       const card = page.locator('.bd-card', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
       await card.waitFor();
-      if (!/#\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its number`);
+      if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
       if (!/^(Agent|Actions): /.test(await card.locator('.bd-where').innerText())) fail(`${tag}: running card does not say where it runs`);
       if (await card.locator('button:not(.ttitle), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
@@ -710,7 +710,7 @@ async function firstRun(browser, p, theme, tag, file) {
   await page.mouse.move(0, 0);
   await page.getByPlaceholder('e.g. Bakery orders').fill('Bakery orders');
   if (await page.getByLabel('Repo name').inputValue() !== 'bakery-orders') fail(`${tag} first run: repo name not suggested from the project name`);
-  if (await page.getByLabel('Task key').inputValue() !== 'BO') fail(`${tag} first run: task key not suggested from the project name`);
+  if (await page.getByLabel('Task code').inputValue() !== 'BO') fail(`${tag} first run: task code not suggested from the project name`);
   // Kind: square checkboxes, website ticked by default, both can be ticked, the last one cannot be unticked. Hosting: round radios, nothing selected by default.
   const site = page.getByRole('checkbox', { name: /^A website/ }); const mobile = page.getByRole('checkbox', { name: /^A mobile app/ });
   if (!(await site.isChecked()) || (await mobile.isChecked())) fail(`${tag} first run: only "A website" should be ticked at first`);

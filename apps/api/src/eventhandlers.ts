@@ -1,3 +1,4 @@
+import { refOrId } from './taskref.js';
 import type { Handlers } from './eventintake.js';
 
 // The dispatcher's handlers, one small one per event type. Each calls today's state-update code
@@ -76,7 +77,7 @@ export const handlers: Handlers<EventActions> = {
     const why: string[] = [];
     for (const t of ts) {
       const r = await a.reconcileProd(t.id);
-      if (r) why.push(`#${t.id}: ${r}`);
+      if (r) why.push(`${refOrId(t)}: ${r}`);
     }
     return `reconciled ${ts.length}${why.length ? ` (${why.join('; ')})` : ''}`;
   },

@@ -4,6 +4,7 @@ import { pool } from './db.js';
 import { testPassword } from './testuser.js';
 import { clampHostSlots, dropdown, isServed, listedVersions, parseSlotReport, planHost, previewLink, type Plan, type Slot, type VersionTask } from './previewhost.js';
 import { config } from './config.js';
+import { formatRef } from './taskref.js';
 import { PREVIEW_TOKEN_MS, projectLabel, signPreviewToken, switcherUrl } from './previewaddress.js';
 import { needsOwnDatabase } from './sharedpreview.js';
 import { previewDbUrl, queuePreviewDatabase } from './sharedpreviewwire.js';
@@ -42,13 +43,13 @@ export async function featuresForHost(projectId: number): Promise<FeatureForHost
 }
 
 async function taskVersions(projectId: number): Promise<VersionTask[]> {
-  const { rows } = await pool.query<{ id: string; project_number: string | null; title: string; branch: string; head_sha: string | null; needs_preview: boolean | null; state: string; prod_state: string | null; archived: boolean; task_type: string | null; pr_number: string | null }>(
-    `SELECT id, project_number, title, branch, head_sha, needs_preview, state, prod_state, (archive_override = 'archived') AS archived, task_type, pr_number
-       FROM tasks WHERE project_id = $1 AND state NOT IN ('closed') ORDER BY id DESC LIMIT 200`, [projectId]);
+  const { rows } = await pool.query<{ id: string; project_number: string | null; code: string | null; title: string; branch: string; head_sha: string | null; needs_preview: boolean | null; state: string; prod_state: string | null; archived: boolean; task_type: string | null; pr_number: string | null }>(
+    `SELECT t.id, t.project_number, p.code, t.title, t.branch, t.head_sha, t.needs_preview, t.state, t.prod_state, (t.archive_override = 'archived') AS archived, t.task_type, t.pr_number
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.project_id = $1 AND t.state NOT IN ('closed') ORDER BY t.id DESC LIMIT 200`, [projectId]);
   return rows.map((t) => {
     const ended = t.archived || t.prod_state === 'live' || t.state === 'merged' || t.state === 'closed';
     const stage = ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'stopped'].includes(t.state) ? 'ready' : ['queued', 'working', 'awaiting_push', 'prod_queued'].includes(t.state) ? 'in_progress' : 'other';
-    return { taskId: Number(t.id), number: Number(t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
+    return { taskId: Number(t.id), number: Number(t.id), ref: formatRef(t.code, t.project_number ?? t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
   });
 }
 
@@ -179,7 +180,7 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
       const code = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [pid])).rows[0]?.code ?? null;
       (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, projects: [] }).projects.push({
         projectId: pid, repo, label: projectLabel(code, pid, codes),
-        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^#\d+ /, '').replace(/^Whole feature #\d+ /, ''), ...(v.kind === 'feature' ? { feature: true } : {}) })),
+        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^Whole feature #\d+ /, '').replace(/^[A-Za-z][A-Za-z0-9]{1,7}-\d+ /, '').replace(/^#\d+ /, ''), ...(tasks.find((t) => t.taskId === v.taskId)?.ref && v.kind !== 'feature' ? { ref: tasks.find((t) => t.taskId === v.taskId)!.ref } : {}), ...(v.kind === 'feature' ? { feature: true } : {}) })),
       });
     }
     if (m.preview_key) await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb);
