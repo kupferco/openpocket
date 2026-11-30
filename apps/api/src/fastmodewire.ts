@@ -139,7 +139,7 @@ export async function fastView(tasks: Task[]): Promise<Map<number, { checksMode:
 /** The warning per task whose version is failed on the machine of its project. One query per call; the program's output is not in it. */
 export async function startFailureView(tasks: Task[]): Promise<Map<number, StartFailurePrompt>> {
   const out = new Map<number, StartFailurePrompt>();
-  const open = tasks.filter((t) => !['merged', 'closed'].includes(t.state) && t.startFailureChoice !== 'github');
+  const open = tasks.filter((t) => !['merged', 'closed'].includes(t.state) && t.startFailureChoice !== 'github' && !t.approveWithoutPreview);
   if (!open.length) return out;
   const { rows } = await pool.query<{ task_id: string; error: string | null; name: string }>(
     `SELECT s.task_id, s.error, r.name FROM preview_slots s JOIN runners r ON r.id = s.runner_id
@@ -158,8 +158,16 @@ export async function startFailureView(tasks: Task[]): Promise<Map<number, Start
 export async function answerStartFailure(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
   if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
-  if (choice !== 'github' && choice !== 'machine') throw new Error('Answer "github" (build the preview on GitHub instead) or "machine" (keep trying on the machine).');
+  if (choice !== 'github' && choice !== 'machine' && choice !== 'approve') throw new Error('Answer "github" (build the preview on GitHub instead), "machine" (keep trying on the machine) or "approve" (approve without a preview).');
   const h = await hostState(task.projectId);
+  if (choice === 'approve') {
+    // OP #666: only the owner's explicit choice. History records it; the normal Approve and go-live options follow.
+    await updateTask(task.id, { approveWithoutPreviewRound: task.followups.length });
+    await addRound({ taskId: task.id, kind: 'machine', brief: startFailureHistory('approve', h.name ?? undefined), outcome: 'done' });
+    const { refresh } = await import('./service.js');
+    await refresh(task.id).catch(() => undefined);
+    return `#${task.number}: your choice to approve without a preview is recorded in History. The normal Approve and go-live options are available now.`;
+  }
   if (!h.served) throw new Error('No preview machine serves this project, so there is nothing to choose.');
   await updateTask(task.id, { startFailureChoice: choice, startFailureRound: task.followups.length });
   await addRound({ taskId: task.id, kind: 'machine', brief: startFailureHistory(choice, h.name ?? undefined), outcome: 'done' });

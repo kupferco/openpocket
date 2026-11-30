@@ -18,7 +18,7 @@ import { connect } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync, copyFileSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { homedir, platform, arch, uptime, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -128,7 +128,7 @@ header b{font-weight:600}select{min-width:0;flex:1 1 260px;max-width:520px;paddi
 a,button{color:inherit;font:inherit}button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
 iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
-#msg{text-align:center;padding:24px;max-width:520px}
+#msg{text-align:center;padding:24px;max-width:720px;width:100%}
 </style></head><body>
 <header><b>${esc(i.label)}</b><select id="pick" aria-label="Version"></select><span id="state" role="status" aria-live="polite"></span><button id="retry" hidden>Try again</button><a id="tab" target="_blank" rel="noopener" hidden>Open alone</a></header>
 <main><div id="msg">Loading versions…</div><iframe id="frame" title="Preview" hidden></iframe></main>
@@ -145,7 +145,7 @@ document.title=nm(v)+' '+v.title+' · '+'${esc(i.label)}';st.className=v.state;s
 var url='https://'+v.host+path;
 if(v.state==='warm'){msg.hidden=true;frame.hidden=false;if(shown!==v.number){shown=v.number;frame.src=url;}tab.href=url;tab.hidden=false;return;}
 frame.hidden=true;tab.hidden=true;shown=null;msg.hidden=false;
-if(v.state==='failed'){msg.textContent=nm(v)+' did not start'+(v.reason?': '+v.reason:'.');return;}
+if(v.state==='failed'){var parts=String(v.reason||'').split('\n'),head=parts.shift(),log=parts.join('\n').trim();msg.textContent='';var h=document.createElement('p');h.textContent=nm(v)+' did not start'+(head?': '+head:'.');msg.appendChild(h);if(log){var pre=document.createElement('pre');pre.textContent=log;pre.style.cssText='text-align:left;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;padding:8px;background:var(--bar);border:1px solid var(--line);border-radius:6px;font-size:12px';msg.appendChild(pre);var cp=document.createElement('button');cp.textContent='Copy log';cp.onclick=function(){var t=log;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){cp.textContent='Copied';});}else{var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();cp.textContent='Copied';}};msg.appendChild(cp);}return;}
 msg.textContent='Starting '+nm(v)+', about 40 seconds. This page switches when it is ready.';
 if(!asked[v.number]){asked[v.number]=1;fetch('/__op/open?task='+v.number,{method:'POST'}).catch(function(){});}}
 function poll(){fetch('/__op/state').then(function(r){if(r.status===401){location.reload();throw 0;}return r.json();}).then(function(j){versions=j.versions;build();show();}).catch(function(){}).then(function(){setTimeout(poll,2000);});}
@@ -187,10 +187,29 @@ export function startScriptCommand(dir, port) {
 export function startCommand(dir, port) {
   const script = startScriptCommand(dir, port);
   if (script) return script;
-  if (!existsSync(join(dir, 'package.json'))) throw new Error(`This project has no ${START_SCRIPT} and no package.json to run.`);
+  if (!existsSync(join(dir, 'package.json'))) throw new Error(`Nothing to start: this version has no ${START_SCRIPT} (and its project's default branch has none either), and no package.json. Add ${START_SCRIPT} to the repository's default branch (see docs/guides/local-preview.md).`);
   const cmd = devCommand(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')), port);
-  if (!cmd) throw new Error(`This project has no ${START_SCRIPT}, and no dev or start script.`);
+  if (!cmd) throw new Error(`Nothing to start: no ${START_SCRIPT} (this version or the default branch), and package.json has no "dev" or "start" script. Add ${START_SCRIPT} to the repository's default branch (see docs/guides/local-preview.md).`);
   return cmd;
+}
+
+// OP #666: a version older than the start script has no .openpocket/dev.sh. Use the one on the project's default branch: copied
+// in at start time, kept out of git (never committed), replaced by the version's own when it has one. `readDefault` returns the
+// file's text from the default branch, or null. Returns true when it copied one in.
+export async function provideStartScript(dir, readDefault, excludeFile = null) {
+  const file = join(dir, START_SCRIPT);
+  if (existsSync(file)) return false;
+  const text = await readDefault().catch(() => null);
+  if (!text) return false;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { mode: 0o755 });
+  try { if (excludeFile) { mkdirSync(dirname(excludeFile), { recursive: true }); appendFileSync(excludeFile, `\n${START_SCRIPT}\n`); } } catch { /* the file is only untracked */ }
+  return true;
+}
+// OP #666: a version folder that is not a working git checkout (files, no .git, or a broken one) is deleted so it is cloned again.
+export async function checkoutIsValid(dir, git) {
+  if (!existsSync(dir)) return false;
+  try { await git(dir, ['rev-parse', '--git-dir']); await git(dir, ['rev-parse', 'HEAD']); return true; } catch { return false; }
 }
 
 // What cloudflared prints for a quick tunnel.
@@ -428,6 +447,8 @@ export const previewDir = (repo, taskId, home = HOME) => join(home, 'preview', s
 export const previewLog = (repo, taskId, home = HOME) => join(home, 'preview', safeName(repo), `${taskId}.log`);
 export const LOG_KEEP = 100 * 1024;
 export const LOG_DAYS = 7;
+export const LOG_LINES = 30;
+export const LOG_CHARS = 6000;
 export function trimLog(file, keep = LOG_KEEP) {
   const b = readFileSync(file);
   if (b.length > keep) writeFileSync(file, b.subarray(b.length - keep));
@@ -594,14 +615,33 @@ class PreviewSlots {
       const ref = `refs/remotes/origin/${o.branch}`;
       if (!(await this.agent.git(mirror, ['rev-parse', '--verify', '--quiet', ref]).catch(() => ''))) throw new Error(`The branch ${o.branch} is not on GitHub yet.`);
       // Detached: a version is read-only code, never a branch anyone commits on, so it cannot clash with a coding worktree.
+      // OP #666: a folder that is not a valid checkout is deleted and made again, never a failure.
+      if (existsSync(dir) && !(await checkoutIsValid(dir, (d, a) => this.agent.git(d, a)))) {
+        rmSync(dir, { recursive: true, force: true });
+        await this.agent.git(mirror, ['worktree', 'prune']).catch(() => '');
+      }
       if (!existsSync(dir)) { mkdirSync(dirname(dir), { recursive: true }); await this.agent.git(mirror, ['worktree', 'add', '--detach', dir, ref]); }
       else await this.agent.git(dir, ['reset', '--hard', await this.agent.git(mirror, ['rev-parse', ref])]);
       s.sha = await this.agent.git(dir, ['rev-parse', 'HEAD']);
       await this.install(s);
       await this.launch(s);
     } catch (err) {
-      s.state = 'failed'; s.failedAt = Date.now(); s.reason = String(err.message ?? err).slice(0, 200);
+      s.state = 'failed'; s.failedAt = Date.now(); s.reason = this.failure(s, err);
     }
+  }
+
+  // The reason shown for a failed version: one plain line, then the last 30 lines of its log (OP #666).
+  failure(s, err) {
+    const first = String(err?.message ?? err).split('\n')[0].slice(0, 300);
+    const tail = logTail(previewLog(s.repo, s.taskId), Object.values(readSecrets(s.projectId) ?? {}), LOG_LINES, LOG_CHARS);
+    return tail ? `${first}\n${tail}` : first;
+  }
+
+  // The start script of the default branch, for a version that has none of its own.
+  async defaultStartScript(s) {
+    const mirror = mirrorDir(s.repo);
+    const head = (await this.agent.git(mirror, ['symbolic-ref', '--short', 'HEAD'])).trim();
+    return await this.agent.git(mirror, ['show', `refs/remotes/origin/${head}:${START_SCRIPT}`]);
   }
 
   // Dependencies come from the project's shared cache (installDeps): one install per lockfile change, not per version.
@@ -611,6 +651,9 @@ class PreviewSlots {
   }
 
   async launch(s) {
+    let exclude = null;
+    try { exclude = resolvePath(s.dir, (await this.agent.git(s.dir, ['rev-parse', '--git-path', 'info/exclude'])).trim()); } catch { /* no git here */ }
+    await provideStartScript(s.dir, () => this.defaultStartScript(s), exclude);
     const cmd = startCommand(s.dir, s.port);
     s.state = 'starting'; s.reason = null;
     const db = this.dbs.get(s.taskId);
@@ -624,8 +667,8 @@ class PreviewSlots {
     const secretValues = Object.values(readSecrets(s.projectId) ?? {});
     const keep = (chunk) => { try { appendLog(logFile, chunk); } catch { /* the log is a help, not a need */ } };
     proc.stdout.on('data', keep); proc.stderr.on('data', keep);
-    const why = (first) => { const tail = logTail(logFile, secretValues); return tail ? `${first}\n${tail}` : first; };
-    proc.on('exit', () => { if (s.proc === proc && s.state !== 'evicted') { s.state = 'failed'; s.failedAt = Date.now(); s.reason = why('The dev server stopped.'); } });
+    const why = (first) => { const tail = logTail(logFile, secretValues, LOG_LINES, LOG_CHARS); return tail ? `${first}\n${tail}` : first; };
+    proc.on('exit', () => { if (s.proc === proc && s.state !== 'evicted') { s.state = 'failed'; s.failedAt = Date.now(); s.reason = why(!db && /DATABASE_URL/.test(logTail(logFile, [], 40, 4000)) ? 'The preview database for this version is not ready yet: OpenPocket makes it before the server starts. It is tried again in two minutes, or press Try again.' : 'The dev server stopped.'); } });
     for (let i = 0; i < 90 && s.state === 'starting' && s.proc === proc; i++) {
       await sleep(1000);
       if (await portOpen(s.port)) { s.state = 'warm'; s.lastRequestAt = s.lastRequestAt ?? null; return; }
@@ -639,7 +682,7 @@ class PreviewSlots {
     if (!s || s.state !== 'warm') return;
     killTree(s.proc);
     s.proc = null;
-    await this.launch(s).catch((err) => { s.state = 'failed'; s.failedAt = Date.now(); s.reason = String(err.message ?? err).slice(0, 200); });
+    await this.launch(s).catch((err) => { s.state = 'failed'; s.failedAt = Date.now(); s.reason = this.failure(s, err); });
   }
 
   // The branch moved: fetch, reset the worktree, reinstall only when the lockfile changed. The dev server reloads by itself;

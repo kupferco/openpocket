@@ -130,6 +130,8 @@ export interface Task {
   hostOfflineChoice: 'github' | 'wait' | null;
   startFailureChoice: 'github' | 'machine' | null;
   startFailureRound: number | null;
+  /** OP #666: the owner chose to approve this round without a preview. */
+  approveWithoutPreview: boolean;
   hostOfflineRound: number | null;
   hostOfflineAskedAt: string | null;
   // What the automatic guess says, shown next to the switch.
@@ -279,6 +281,7 @@ interface Row {
   host_offline_choice: 'github' | 'wait' | null;
   start_failure_choice: 'github' | 'machine' | null;
   start_failure_round: number | null;
+  approve_without_preview_round: number | null;
   host_offline_round: number | null;
   host_offline_asked_at: Date | null;
   preview_guess: boolean | null;
@@ -460,6 +463,7 @@ function map(raw: Row): Task {
     hostOfflineChoice: r.host_offline_choice ?? null,
     startFailureChoice: r.start_failure_choice ?? null,
     startFailureRound: r.start_failure_round ?? null,
+    approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length,
     hostOfflineRound: r.host_offline_round ?? null,
     hostOfflineAskedAt: r.host_offline_asked_at ? r.host_offline_asked_at.toISOString() : null,
     previewGuess: r.preview_guess ?? null,
@@ -538,7 +542,7 @@ function map(raw: Row): Task {
     status: taskStatus({
       state: r.state, runActive: r.run_active, jobOpen: !!r.job_open, lastNote: r.last_note, summary: r.summary, followups: followups.length,
       previewUrl: r.preview_url, checks: r.checks, checksDetail: r.checks_detail, conflicts: r.conflicts,
-      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
+      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
       manual: r.manual ? r.manual.reason : null,
       parked: !!r.backlog_prev_state, backlogReason: r.backlog_reason,
       failure: r.failure,
@@ -819,6 +823,7 @@ export interface TaskPatch {
   hostOfflineChoice?: 'github' | 'wait' | null;
   startFailureChoice?: 'github' | 'machine' | null;
   startFailureRound?: number | null;
+  approveWithoutPreviewRound?: number | null;
   hostOfflineRound?: number | null;
   hostOfflineAskedAt?: string | null;
   previewGuessed?: boolean | null;
@@ -926,6 +931,7 @@ export async function updateTask(id: number, patch: TaskPatch, why: TransitionWh
     hostOfflineChoice: 'host_offline_choice',
     startFailureChoice: 'start_failure_choice',
     startFailureRound: 'start_failure_round',
+    approveWithoutPreviewRound: 'approve_without_preview_round',
     hostOfflineRound: 'host_offline_round',
     hostOfflineAskedAt: 'host_offline_asked_at',
     previewGuessed: 'preview_guess',
