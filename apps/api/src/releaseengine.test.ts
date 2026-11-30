@@ -114,23 +114,23 @@ test('features engine: solo features, approve, reject, put back, take out, one a
     assert.ok((await eng.removeTask(t3, actor)).ok);
     assert.equal((await repo.releaseOfTask(t3))?.solo, true, 'back to a feature of one');
 
-    // ---- one feature goes out at a time; the second waits and starts when the first is live
+    // ---- no lock of ours (OP #669): a second feature goes out right after the first; GitHub queues the deploys
     const B = await eng.createFeature(1, 'Second', actor, [t3]);
     assert.ok((await eng.approveIntoFeature(t3, actor, deps)).ok);
     const out = await eng.goOut(A.id, actor, deps);
     assert.ok(out.ok && !('queued' in out && out.queued));
     assert.equal((await repo.getRelease(A.id))!.state, 'going_out');
-    const queued = await eng.goOut(B.id, actor, deps);
-    assert.ok(queued.ok && 'queued' in queued && queued.queued);
-    assert.equal((await repo.getRelease(B.id))!.state, 'open');
+    const second = await eng.goOut(B.id, actor, deps);
+    assert.ok(second.ok && !('queued' in second && second.queued), 'not held back by the first');
+    assert.equal((await repo.getRelease(B.id))!.state, 'going_out');
     assert.equal((await eng.addTask(A.id, t4, actor)).ok, false, 'a feature going out takes no new task');
 
-    // the deploy of the feature's merge: its merged tasks go live together, the next feature starts
+    // the deploy of the feature's merge: its merged tasks go live together
     const deploySha = (await repo.getRelease(A.id))!.deploySha!;
     assert.ok(deploySha);
     assert.equal((await repo.releaseByDeploySha(1, deploySha))!.id, A.id);
     const live = await eng.releaseLive(A.id, deps);
-    assert.equal(live.next, B.id);
+    assert.equal(live.next, null);
     assert.deepEqual(lives, [t1]);
     assert.equal((await repo.getRelease(A.id))!.state, 'live');
     assert.equal((await repo.getRelease(B.id))!.state, 'going_out');

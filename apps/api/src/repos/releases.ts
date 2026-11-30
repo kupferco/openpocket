@@ -140,12 +140,14 @@ export async function releaseComments(releaseId: number): Promise<{ body: string
   return rows.map((r: Row) => ({ body: r.body as string, createdAt: (r.created_at as Date).toISOString() }));
 }
 
-/** Claims the going-out slot in one statement: only when no other feature of the project is going out. */
-export async function claimGoingOut(releaseId: number, projectId: number): Promise<boolean> {
+/**
+ * Marks one feature as going out, in one statement, so a double tap or two instances start it once. It is not a lock on the
+ * project: GitHub's production concurrency group serialises the deploys (OP #669).
+ */
+export async function claimGoingOut(releaseId: number): Promise<boolean> {
   const { rowCount } = await pool.query(
-    `UPDATE releases SET state = 'going_out', going_out_at = now(), updated_at = now()
-     WHERE id = $1 AND state = 'open' AND NOT EXISTS (SELECT 1 FROM releases WHERE project_id = $2 AND state = 'going_out')`,
-    [releaseId, projectId],
+    `UPDATE releases SET state = 'going_out', going_out_at = now(), updated_at = now() WHERE id = $1 AND state = 'open'`,
+    [releaseId],
   );
   return (rowCount ?? 0) > 0;
 }

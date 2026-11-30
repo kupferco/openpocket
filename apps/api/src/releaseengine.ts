@@ -18,7 +18,7 @@ import {
 } from './staging.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanFeatureComment, cleanReason, featureCommentEvent, featureRevertPlan,
-  featureRevertTitle, goingOutBlocker, mergeMessage, nextHeldBy, nextToGoOut, releaseBranch, revertTitle, soloTitle, takeOutPlan,
+  featureRevertTitle, mergeMessage, nextHeldBy, releaseBranch, revertTitle, soloTitle, takeOutPlan,
   type ChecksMode, type ChecksResult, type FeatureCommentEvent,
 } from './releases.js';
 
@@ -266,7 +266,7 @@ export async function takeOut(taskId: number, actor: Actor, deps: EngineDeps, re
 
 /**
  * Next to prod: the feature PR merges into the target branch (a merge commit) and the normal pipeline deploys it.
- * Only one feature of a project goes out at a time; a second one is queued and starts when the first is live.
+ * Several features may go out close together: they merge one after the other and GitHub queues their deploys (OP #669).
  * With staging on the stage chain decides (`prodBlocker`): QA-required features need QA's approval first; with QA off the
  * feature may skip staging (`skipStaging`: prod first, then staging catches up). Going out frees the staging slot.
  */
@@ -295,13 +295,9 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
     return { ok: true, queued: true };
   }
 
-  const all = await listReleases(r.projectId, { includeSolo: true });
-  const blocker = goingOutBlocker(all.map(view), r.id);
-  if (blocker || !(await claimGoingOut(r.id, r.projectId))) {
-    await updateRelease(r.id, { goOutRequestedAt: new Date(), stagingState: r.stagingState === 'queued' ? null : r.stagingState, stagingRequestedAt: null });
-    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor.userId, reason, body: blocker ?? 'Waiting for the feature that is going out.' });
-    return { ok: true, queued: true };
-  }
+  // No lock of ours: GitHub's `deploy-production` concurrency group queues the deploys of one project (OP #669).
+  // The claim is per feature only: a second tap on the same feature cannot start it twice.
+  if (!(await claimGoingOut(r.id))) return fail('This feature is already going out.');
   return startGoingOut(r, project, actor, deps, reason);
 }
 
@@ -365,30 +361,33 @@ export async function releaseLive(releaseId: number, deps: EngineDeps): Promise<
     const t = rt.state === 'in_feature' ? await getTask(rt.taskId) : null;
     if (t) await deps.taskLive(t, r, r.deploySha ?? '');
   }
-  return { next: await startNextInQueue(r.projectId, deps) };
+  return { next: (await startWaitingFeatures(r.projectId, deps))[0] ?? null };
 }
 
-/** The earliest feature that asked to go out starts, when none is going out. Called after Live and by the sweep. */
-export async function startNextInQueue(projectId: number, deps: EngineDeps): Promise<number | null> {
+/**
+ * Features that asked to go out and wait only for their checks start, oldest request first. Called by the sweep and after a
+ * feature is live. Nothing else holds them: several features go out one after the other and GitHub queues their deploys.
+ */
+export async function startWaitingFeatures(projectId: number, deps: EngineDeps): Promise<number[]> {
   const project = await getProject(projectId);
-  if (!project) return null;
-  const next = nextToGoOut((await listReleases(projectId, { includeSolo: true })).map(view));
-  if (!next) return null;
-  const queued = (await getRelease(next.id))!;
-  const gate = await checksGate(queued, project, deps);
-  if (gate?.action === 'failed') {
-    await updateRelease(queued.id, { goOutRequestedAt: null, prodState: null });
-    await addReleaseEvent({ releaseId: queued.id, projectId, kind: 'moved', body: gate.line });
-    return null;
+  if (!project) return [];
+  const waiting = (await listReleases(projectId, { includeSolo: true })).filter((x) => x.state === 'open' && x.goOutRequestedAt)
+    .sort((a, b) => Date.parse(a.goOutRequestedAt!) - Date.parse(b.goOutRequestedAt!) || a.id - b.id);
+  const started: number[] = [];
+  for (const queued of waiting) {
+    const gate = await checksGate(queued, project, deps);
+    if (gate?.action === 'failed') {
+      await updateRelease(queued.id, { goOutRequestedAt: null, prodState: null });
+      await addReleaseEvent({ releaseId: queued.id, projectId, kind: 'moved', body: gate.line });
+      continue;
+    }
+    if (gate?.action === 'wait') { await markWaitingForChecks(queued, null, null, gate.line); continue; }
+    if (!(await claimGoingOut(queued.id))) continue;
+    const res = await startGoingOut((await getRelease(queued.id))!, project, null, deps, null);
+    if (res.ok) started.push(queued.id);
   }
-  if (gate?.action === 'wait') { await markWaitingForChecks(queued, null, null, gate.line); return null; }
-  if (!(await claimGoingOut(next.id, projectId))) return null;
-  const r = (await getRelease(next.id))!;
-  const res = await startGoingOut(r, project, null, deps, null);
-  return res.ok ? next.id : null;
+  return started;
 }
-
-const view = (r: Release) => ({ id: r.id, number: r.number, state: r.state, solo: r.solo, goOutRequestedAt: r.goOutRequestedAt });
 
 // ---- Whole-feature revert --------------------------------------------------------------------------------------------
 

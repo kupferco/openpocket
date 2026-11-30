@@ -6,8 +6,8 @@ import { can } from './permissions.js';
 import { getDef, parseSetting, resolveSettings } from './settings.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanReason, featureCommentEvent, featureCommentsBrief, featureRevertPlan,
-  goingOutBlocker, mergeMessage, nextHeldBy, nextStage, nextToGoOut, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan,
-  type ApproveIntoInput, type QueueView,
+  mergeMessage, nextHeldBy, nextStage, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan,
+  type ApproveIntoInput,
 } from './releases.js';
 
 const read = (f: string) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
@@ -86,16 +86,6 @@ test('Next is held while tasks wait; rejected and taken-out tasks never block it
   assert.match(nextHeldBy([{ state: 'waiting' }, { state: 'waiting' }]) ?? '', /2 tasks still waiting/);
   assert.equal(nextHeldBy([{ state: 'in_feature' }, { state: 'rejected' }, { state: 'taken_out' }]), null);
   assert.match(nextHeldBy([{ state: 'rejected' }]) ?? '', /No task is in this feature/);
-});
-
-test('several features can be open, but they go out one after another, in request order', () => {
-  const q = (id: number, state: QueueView['state'], at: string | null): QueueView => ({ id, number: id, state, solo: false, goOutRequestedAt: at });
-  assert.equal(goingOutBlocker([q(1, 'open', null), q(2, 'open', null)], 2), null);
-  assert.match(goingOutBlocker([q(1, 'going_out', null), q(2, 'open', null)], 2) ?? '', /Feature #1 is going out/);
-  assert.equal(goingOutBlocker([q(1, 'going_out', null)], 1), null);
-  assert.equal(nextToGoOut([q(1, 'going_out', null), q(2, 'open', '2026-11-27T10:00:00Z')]), null);
-  const next = nextToGoOut([q(1, 'live', null), q(2, 'open', '2026-11-27T11:00:00Z'), q(3, 'open', '2026-11-27T10:00:00Z'), q(4, 'open', null)]);
-  assert.equal(next?.id, 3);
 });
 
 test('merge commits carry the task, the reason when given, and Approved-by', () => {

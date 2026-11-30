@@ -173,24 +173,6 @@ export function nextHeldBy(tasks: { state: ReleaseTaskState }[]): string | null 
   return null;
 }
 
-// ---- One feature going out at a time --------------------------------------------------------------------------------
-
-export interface QueueView { id: number; number: number; state: ReleaseState; solo: boolean; goOutRequestedAt: string | null }
-
-/** Why this feature must wait to go out; null when it may start. Going out = from Next until Live or taken back. */
-export function goingOutBlocker(all: QueueView[], id: number): string | null {
-  const other = all.find((r) => r.id !== id && r.state === 'going_out');
-  return other ? `Feature #${other.number} is going out. This one starts when it is live.` : null;
-}
-
-/** The feature that goes next when the one going out is done: the earliest request (solo features included). */
-export function nextToGoOut(all: QueueView[]): QueueView | null {
-  if (all.some((r) => r.state === 'going_out')) return null;
-  const waiting = all.filter((r) => r.state === 'open' && r.goOutRequestedAt);
-  waiting.sort((a, b) => Date.parse(a.goOutRequestedAt!) - Date.parse(b.goOutRequestedAt!) || a.id - b.id);
-  return waiting[0] ?? null;
-}
-
 // ---- Merges and reverts -----------------------------------------------------------------------------------------------
 
 /** A merge commit message: never a squash. The title carries the task's ref, the reason (when given) follows, trailers last. */
