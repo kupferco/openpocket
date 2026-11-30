@@ -49,7 +49,6 @@ test('staging and QA: one feature at a time, queue, QA approve and send back, pr
     const stages: string[] = [];
     const deps = { git, raiseComment: async () => undefined, raiseStage: async (e: { stage: string; releaseId: number }) => void stages.push(`${e.stage}:${e.releaseId}`), sendBackConflict: async () => undefined, taskLive: async () => undefined };
 
-    await setLayerValue('project', 1, 1, 'features_enabled', true, 'test');
     const feature = async (title: string) => {
       const t = await mk(title);
       const f = await eng.createFeature(1, title, owner, [t]);

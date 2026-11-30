@@ -3,7 +3,7 @@
 - Task: #668
 - Title: Why features are not switched on
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=668
+- Link: service host
 
 ## Summary
 Creating a feature fails because the per-project setting `features_enabled` defaults to off and nothing in the web app can turn it on; only the MCP tool `set_project_rules` (argument `features`) and `PUT /projects/:id/feature-rules` can. Removing the switch is a small change in four code places plus one data step, but the feature deploy lock has a few paths that hold it silently, so features should not be made the default for every project until those are closed (confidence: proven for the switch, likely for the lock paths).
@@ -47,7 +47,7 @@ The model: a feature is a branch; each task merges into it (approval 1); the fea
 - **9 (deploy-after): not a lock**, it is the owner's own ordering. Keep.
 - **6 (staging slot): keep while staging is a single shared environment.** It protects shared data, not production. It is a unique index and releases itself with the feature (proven in code). Off by default. Not part of the production path once `use_staging` is off.
 - **11: keep** (lease with a timeout, cannot get stuck).
-- **12 (concurrency group): keep. This is the one thing that must still serialise.** Two production deploys of one project at the same moment must never run together (two Cloud Run revisions, two database applies). It queues by itself, survives a server restart, and needs no cleanup. Note the group name `deploy-production` is the same for the whole repo, which is per project here.
+- **12 (concurrency group): keep. This is the one thing that must still serialise.** Two production deploys of one project at the same moment must never run together (two deployment service revisions, two database applies). It queues by itself, survives a server restart, and needs no cleanup. Note the group name `deploy-production` is the same for the whole repo, which is per project here.
 - **13 (GitHub production approval): keep; this is the second approval.** It must not become a lock of ours: the run waits (`waiting`) and the task shows "waiting for approval". Today only a task shows that, a feature does not (finding Q4.6).
 - **14 (merge race on `main`): no lock needed.** Add GitHub's merge queue or "require branches up to date" only if required checks are on for `main`; unknown (see e).
 - **15 (healers): disappear with 1, 4, 5.** Keep the "Release" button until then.
@@ -100,7 +100,7 @@ Must not be touched in the same task as the deploy workflow: the lock code (step
 - 2026-11-30: owner tries to create a feature while planning the launch and gets "Features are not switched on for this project." Source: `apps/api/src/releaseengine.ts:87` (`createFeature`); the same text is at `:409` (`requestStaging`).
 - Setting introduced as default off in plan #554 part 1 (OP #555): `apps/api/src/settings.ts:75`, `docs/plans/554-preview-first-feature-releases/plan.md:64`. The repo history is one squashed "Initial commit" (`git log`), so the original commit dates cannot be read.
 - The lock-release work for the normal train (#647, #659) added `healProdLocks` with a going-out-feature branch: `apps/api/src/service.ts:3397-3449`, run by the sweep step `prod lock` (`apps/api/src/index.ts:209`).
-- GitHub runs and Cloud Run logs were not read for this question (see Could not confirm).
+- GitHub runs and deployment service logs were not read for this question (see Could not confirm).
 
 ## Root cause
 **Q1. Where the message comes from.**
@@ -125,7 +125,7 @@ Proven from code:
 - Taken in one statement before any GitHub call (`releaseengine.ts:285`). Released (set back to `open`) when: the PR merge fails or conflicts (`:300`), an exception is thrown (`:312`), the deploy run finishes OK (`releaseLive`, `:318`) or fails (healer, `service.ts:3441-3446`), or someone taps "Release the prod lock" (`service.ts:3484`). The releases are real and logged in the feature's History for the healer and the button paths.
 - The only automatic release is the sweep step `prod lock` (every sweep). The deploy report is a second path but on a failed report only sets `prodState: 'failed'` and **leaves `state = going_out`** (`releasewire.ts:52`); the lock is freed only when the sweep later reads the run.
 Paths that can hold the lock silently (likely, by code, not seen in a run):
-- (a) **No deploy sha.** The healer skips any going-out feature with `!r.deploySha` (`service.ts:3436`) with no log and no note. `deploy_sha` is written only after the merge (`releaseengine.ts:307`); if the process dies (Cloud Run restart/scale-down) between `claimGoingOut` and that update, the feature is `going_out` with null sha forever; only the manual button frees it. This is the same shape as the old batch that "went live in 0 s".
+- (a) **No deploy sha.** The healer skips any going-out feature with `!r.deploySha` (`service.ts:3436`) with no log and no note. `deploy_sha` is written only after the merge (`releaseengine.ts:307`); if the process dies (deployment service restart/scale-down) between `claimGoingOut` and that update, the feature is `going_out` with null sha forever; only the manual button frees it. This is the same shape as the old batch that "went live in 0 s".
 - (b) **Superseded or cancelled run counts as failure.** `featureRunVerdict` (`prodlock.ts:18-21`) treats every completed non-success conclusion as `failed`, and the healer passes an empty descendant set (`service.ts:3438`, `pickRun(runs, sha, new Set(), null, true)`). If another push to main cancels the feature's `deploy.yml` run (the normal "latest push wins" cancel), the feature is marked failed, reopened as Building and "send the feature on again" even though its commit is deployed by the later run. Whether this really happens depends on the app's concurrency group; unproven.
 - (c) **No run found stays `wait` forever.** `featureRunVerdict(null)` returns `wait` (`prodlock.ts:19`); a feature whose push run never started (workflow `paths-ignore` such as `*.md`-only, a run on a different workflow than `contract.prodWorkflow`, a GitHub outage) is never released and never noted. The batch path has `stalledReleasable` with a 20-minute rule (`service.ts:3415-3423`); the feature path has **no deadline and no "no run" rule**.
 - (d) The queue: `startNextInQueue` runs only after Live or a failed heal (`service.ts:3445`, `releaseengine.ts:328`); it is not a sweep step of its own, so a feature queued behind a lock that is freed by another route (for example a failed `startGoingOut` that threw) waits until the next heal. The feature's wait is shown only as a History line ("Feature #n is going out", `goingOutBlocker`).
@@ -154,7 +154,7 @@ Confidence: likely
 - Whether a manual `features_enabled` row exists for OpenPocket, and what is in `releases`/`settings` today: no database access. One check: `SELECT project_id, key, value FROM settings WHERE key = 'features_enabled'` and `SELECT id, project_id, state, prod_state, deploy_sha, going_out_at FROM releases WHERE state = 'going_out'`.
 - Lock paths (a)-(c): no feature has gone out in OpenPocket (nothing can be created), so no run or log shows them. One check: in a test copy with features on, go out with one solo feature, kill the instance right after the claim, and watch the sweep; and run a feature merge while another push to main cancels its run.
 - Branch protection / required checks on `main` of the repo and the exact merge-refusal text: not read (no `gh api` branch-protection read was made). One check: `gh api repos/kupferco/openpocket/branches/main/protection`.
-- Cloud Run and GitHub run logs: `scripts/diag-logs.sh` was not run; the question concerns code paths that have never executed, so there is no run to read.
+- deployment service and GitHub run logs: `scripts/diag-logs.sh` was not run; the question concerns code paths that have never executed, so there is no run to read.
 
 ## Suggested fixes
 1. Remove the switch (size: small, risk: medium, kind: review): `featureSettings.enabled` always true, delete the three "not switched on" checks (`releaseengine.ts:87,103,409`), the `previewslots.ts:31` condition, the `enabled`/`features` inputs and the setting; update docs and seed. Risk: every project's normal deploys now run through solo features, so do it after fixes 2 to 4.
