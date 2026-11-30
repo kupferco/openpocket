@@ -92,7 +92,7 @@ Answer: Yes, `site/` is the one folder; the docs are updated and the Vercel Root
 Context: This decides where the signup journey lives once the domain is pointed. Until then the app stays on its `*.vercel.app` name and nothing changes.
 Assumed: Yes, landing at the root, app on `app.<domain>`, set up only when the domain is bought.
 Type: business
-Answer: _open_
+Answer: Yes, landing at the root, app on a subdomain (app.<domain>). Owner update (30 Nov 2026): the domain has been bought, it is openpocket.cloud, so the subdomain setup is no longer waiting on a purchase. Do not set it up in this task; it is a later step.
 
 ### Q3. Do you want the confusing file `routes/landing.ts` renamed to `routes/legal.ts`?
 Context: It serves the legal pages, not the landing page; the rename is small but touches imports and tests.
