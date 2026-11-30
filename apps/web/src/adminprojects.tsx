@@ -238,8 +238,8 @@ function ProjectModal({ project: p, templates, onClose, onChanged }: { project: 
               {PREVIEW_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </Setting>
-          <Setting label="Prod needs GitHub approval" help={p.prodApproval === 'github_approval' ? 'Prod also needs approval in the GitHub production environment.' : 'Prod needs only your approval in OpenPocket.'}>
-            <Toggle on={p.prodApproval === 'github_approval'} label="Prod needs GitHub approval" onChange={(v) => void patch({ prodApproval: v ? 'github_approval' : 'voice_confirm' })} />
+          <Setting label="Also require approval on GitHub" help={p.prodApproval === 'github_approval' ? 'Final production approval: your approval in OpenPocket, then a second review on GitHub (Review deployments on the Deploy run) before it goes live.' : 'Final production approval: your approval in OpenPocket is enough. The production deploy does not wait for a review on GitHub.'}>
+            <Toggle on={p.prodApproval === 'github_approval'} label="Also require approval on GitHub" onChange={(v) => void patch({ prodApproval: v ? 'github_approval' : 'voice_confirm' })} />
           </Setting>
           <Setting label="Auto-deploy when checks pass" help={p.autoDeploy ? 'Changes go live without anyone reviewing them. Switch this off once you have real users.' : undefined}>
             <Toggle on={!!p.autoDeploy} label="Auto-deploy when checks pass" onChange={(v) => { if (v && !window.confirm(`Turn on going live automatically for ${p.name}? Finished tasks will go live as soon as their checks pass, without anyone reviewing them.`)) return; void patch({ autoDeploy: v }); }} />

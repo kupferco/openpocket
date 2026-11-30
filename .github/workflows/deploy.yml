@@ -560,7 +560,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    environment: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'viber-staging' }}
+    environment: ${{ github.ref_name == 'main' && (vars.OPENPOCKET_PROD_ENVIRONMENT || 'production') || github.ref_name == 'staging' && 'staging' || 'viber-staging' }}
     # One production deploy per project at a time (cancel-in-progress is false for
     # main): the next one waits and builds the latest main when it starts. A newer queued run replaces an
     # older queued one; staging and production finish what they started.
