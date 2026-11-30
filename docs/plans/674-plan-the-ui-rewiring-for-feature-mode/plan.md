@@ -100,7 +100,7 @@ Read: all folders in `docs/plans/` on main and the one other open planning-style
 - **#480 (runner machines)**: Runs with reuses its machine list and placement; the only overlap is that a feature's machine becomes one more input to placement. This is Q1.
 - **#645 (rethink the train with features)** and **#369 (merge queue)**: they change how features go out, which this plan does not touch. If #645 renames a stage, the feature chips in rule 1 follow `viewOf`, not the release stage, so they are not affected.
 
-## Defaults decided (no questions needed)
+## Defaults decided (stated, not asked: the answer was obvious)
 
 - The sketches are built exactly as drawn; the phone layout stacks the right-hand boxes below the table.
 - Agents that are not connected (Grok, and others without keys) show greyed with "not connected yet"; they are not selectable.
