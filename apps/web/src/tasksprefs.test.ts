@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { prefsKey, readPrefs } from './tasksprefs.ts';
+
+const scopes = ['active', 'backlog', 'archive'] as const;
+const stages = ['waiting', 'working', 'live'] as const;
+
+test('nothing saved: List, first scope, all stages', () => {
+  assert.deepEqual(readPrefs(null, scopes, stages), { mode: 'list', scope: 'active', stage: 'all' });
+});
+test('a saved pick comes back', () => {
+  const raw = JSON.stringify({ mode: 'board', scope: 'active', stage: 'live' });
+  assert.deepEqual(readPrefs(raw, scopes, stages), { mode: 'board', scope: 'active', stage: 'live' });
+});
+test('invalid or corrupt values fall back', () => {
+  assert.deepEqual(readPrefs(JSON.stringify({ mode: 'grid', scope: 'x', stage: 'y' }), scopes, stages), { mode: 'list', scope: 'active', stage: 'all' });
+  assert.deepEqual(readPrefs('{oops', scopes, stages), { mode: 'list', scope: 'active', stage: 'all' });
+});
+test('the key is per user', () => {
+  assert.notEqual(prefsKey('a'), prefsKey('b'));
+});
+
+test('the saved project comes back only if it still exists', async () => {
+  const { projectKey, readProject } = await import('./tasksprefs.ts');
+  assert.equal(readProject('7', [3, 7]), 7);
+  assert.equal(readProject('9', [3, 7]), 0);
+  assert.equal(readProject(null, [3, 7]), 0);
+  assert.equal(readProject('abc', [3, 7]), 0);
+  assert.notEqual(projectKey('a'), projectKey('b'));
+});
+test('an old saved Live scope becomes Active with the Live chip', () => {
+  assert.deepEqual(readPrefs(JSON.stringify({ mode: 'list', scope: 'live', stage: 'all' }), scopes, stages), { mode: 'list', scope: 'active', stage: 'live' });
+});

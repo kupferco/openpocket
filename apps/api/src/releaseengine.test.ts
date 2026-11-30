@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import pg from 'pg';
+import type { Member } from './approvals.js';
+import type { GitOps } from './releaseengine.js';
+
+const url = process.env.TEST_DATABASE_URL;
+const sql = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+const actor = { userId: 1, member: { userId: 1, agent: false, role: 'contributor', riskLimit: null, kinds: null, legs: null, canOverride: null } as Member };
+
+test('features engine: solo features, approve, reject, put back, take out, one at a time, revert, comments', { skip: !url }, async () => {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  const dbName = 'op_555_engine';
+  await admin.query(`DROP DATABASE IF EXISTS ${dbName}`);
+  await admin.query(`CREATE DATABASE ${dbName}`);
+  const u = new URL(url!);
+  u.pathname = `/${dbName}`;
+  process.env.DATABASE_URL = u.toString();
+  const { pool } = await import('./db.js');
+  const eng = await import('./releaseengine.js');
+  const repo = await import('./repos/releases.js');
+  const { setLayerValue } = await import('./repos/settings.js');
+  try {
+    await pool.query(sql);
+    await pool.query(`INSERT INTO projects (slug, name, repo_owner, repo_name, user_id) VALUES ('p','P','o','r',1)`);
+    const mk = async (title: string): Promise<number> => {
+      const { rows } = await pool.query(`INSERT INTO tasks (project_id, title, plan, branch, user_id, state, checks) VALUES (1,$1,'p',$2,1,'ready','passed') RETURNING id`, [title, `feat/${title.replace(/\W/g, '')}`]);
+      return Number(rows[0].id);
+    };
+    const [t1, t2, t3, t4] = [await mk('one'), await mk('two'), await mk('three'), await mk('four')] as [number, number, number, number];
+
+    // ---- features off: nothing changes
+    assert.equal(await eng.ensureSoloRelease(t4), null);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM releases')).rows[0].n, 0);
+    await assert.rejects(eng.createFeature(1, 'Nope', actor), /not switched on/);
+
+    await setLayerValue('project', 1, 1, 'features_enabled', true, 'test');
+
+    // ---- a task with no feature is a solo feature, hidden in the Features list
+    const solo = (await eng.ensureSoloRelease(t4))!;
+    assert.ok(solo.solo);
+    assert.equal((await repo.releaseOfTask(t4))?.id, solo.id);
+    assert.equal((await eng.ensureSoloRelease(t4))!.id, solo.id, 'idempotent');
+    assert.deepEqual(await repo.listReleases(1), []);
+    assert.equal((await repo.listReleases(1, { includeSolo: true })).length, 1);
+
+    // ---- a fake GitHub
+    const calls: string[] = [];
+    let revertResult: Awaited<ReturnType<GitOps['revertMerge']>> = { result: 'reverted', sha: 'rev1' };
+    let n = 0;
+    const git: GitOps = {
+      ensureBranch: async (_r, b) => void calls.push(`branch ${b}`),
+      openPull: async (_r, head, base) => (calls.push(`pr ${head}->${base}`), { number: ++n, url: `u${n}` }),
+      mergePull: async (_r, _n, title, body) => (calls.push(`merge ${title}|${body ?? ''}`), { ok: true, message: 'ok', sha: `m${n}` }),
+      headSha: async () => 'head',
+      mergeBranch: async () => ({ result: 'merged' as const, sha: 'mb' }),
+      revertMerge: async (_r, b, sha) => (calls.push(`revert ${b} ${sha}`), revertResult),
+      comment: async () => undefined,
+      files: async () => ['src/a.ts'],
+    };
+    const sent: string[] = [];
+    const events: unknown[] = [];
+    const lives: number[] = [];
+    const deps = { git, raiseComment: async (e: unknown) => void events.push(e), raiseStage: async () => undefined, sendBackConflict: async (t: { id: number }) => void sent.push(`conflict ${t.id}`), taskLive: async (t: { id: number }) => void lives.push(t.id) };
+
+    // ---- a feature of several tasks
+    const A = await eng.createFeature(1, 'Checkout flow', actor, [t1, t2]);
+    assert.equal(A.branch, `release/${A.number}-checkout-flow`);
+    assert.equal(A.number, 2, 'numbers are per project; the solo feature was 1');
+    assert.equal((await repo.listReleaseTasks(A.id)).length, 2);
+    assert.ok((await eng.addTask(A.id, t3, actor)).ok);
+    assert.equal((await eng.addTask(A.id, t3, actor)).ok, false, 'already in this feature');
+
+    // approve t1 with a reason: a merge commit (title names the task), reason and trailer in the body, PR task -> feature branch
+    const ok = await eng.approveIntoFeature(t1, actor, deps, '  looks right ');
+    assert.ok(ok.ok);
+    assert.ok(calls.some((c) => c === `pr feat/one->${A.branch}`));
+    const merge = calls.find((c) => c.startsWith('merge Merge '))!;
+    assert.match(merge, /into feature #2/);
+    assert.match(merge, /Reason: looks right/);
+    assert.match(merge, /Approved-by:/);
+    assert.equal((await repo.getReleaseTask(t1))!.state, 'in_feature');
+    assert.equal((await repo.listReleaseEvents(A.id)).find((e) => e.kind === 'task_approved')!.reason, 'looks right');
+    assert.equal((await eng.approveIntoFeature(t1, actor, deps)).ok, false, 'not twice');
+
+    // reject t2: stays listed, never blocks Next; put back in, then approve
+    assert.ok((await eng.rejectFromFeature(t2, actor, 'not now')).ok);
+    assert.equal((await repo.getReleaseTask(t2))!.state, 'rejected');
+    assert.equal((await repo.listReleaseTasks(A.id)).length, 3);
+    assert.equal((await eng.approveIntoFeature(t2, actor, deps)).ok, false, 'put it back in first');
+    assert.ok((await eng.putBackIn(t2, actor)).ok);
+    assert.ok((await eng.approveIntoFeature(t2, actor, deps)).ok);
+
+    // take out: reverts the merge commit and keeps the row; a conflict goes to the resolver and the task stays in
+    revertResult = { result: 'conflict', message: 'later merges' };
+    const conflict = await eng.takeOut(t1, actor, deps);
+    assert.ok(!conflict.ok && conflict.conflict);
+    assert.deepEqual(sent, [`conflict ${t1}`]);
+    assert.equal((await repo.getReleaseTask(t1))!.state, 'in_feature');
+    revertResult = { result: 'reverted', sha: 'rev1' };
+    assert.ok((await eng.takeOut(t2, actor, deps, 'bad')).ok);
+    assert.equal((await repo.getReleaseTask(t2))!.state, 'taken_out');
+    assert.ok(calls.some((c) => c.startsWith('revert release/2-checkout-flow')));
+    assert.equal((await repo.listReleaseTasks(A.id)).length, 3, 'taken-out task stays listed');
+
+    // a task that is in a feature merged cannot leave; a waiting one can
+    assert.equal((await eng.removeTask(t1, actor)).ok, false);
+
+    // t3 is still waiting: Next is held
+    const held = await eng.goOut(A.id, actor, deps);
+    assert.ok(!held.ok && /still waiting/.test(held.reason));
+    assert.ok((await eng.removeTask(t3, actor)).ok);
+    assert.equal((await repo.releaseOfTask(t3))?.solo, true, 'back to a feature of one');
+
+    // ---- one feature goes out at a time; the second waits and starts when the first is live
+    const B = await eng.createFeature(1, 'Second', actor, [t3]);
+    assert.ok((await eng.approveIntoFeature(t3, actor, deps)).ok);
+    const out = await eng.goOut(A.id, actor, deps);
+    assert.ok(out.ok && !('queued' in out && out.queued));
+    assert.equal((await repo.getRelease(A.id))!.state, 'going_out');
+    const queued = await eng.goOut(B.id, actor, deps);
+    assert.ok(queued.ok && 'queued' in queued && queued.queued);
+    assert.equal((await repo.getRelease(B.id))!.state, 'open');
+    assert.equal((await eng.addTask(A.id, t4, actor)).ok, false, 'a feature going out takes no new task');
+
+    // the deploy of the feature's merge: its merged tasks go live together, the next feature starts
+    const deploySha = (await repo.getRelease(A.id))!.deploySha!;
+    assert.ok(deploySha);
+    assert.equal((await repo.releaseByDeploySha(1, deploySha))!.id, A.id);
+    const live = await eng.releaseLive(A.id, deps);
+    assert.equal(live.next, B.id);
+    assert.deepEqual(lives, [t1]);
+    assert.equal((await repo.getRelease(A.id))!.state, 'live');
+    assert.equal((await repo.getRelease(B.id))!.state, 'going_out');
+
+    // ---- whole-feature revert: reopens as Building, tasks and history intact
+    assert.ok((await eng.revertFeature(A.id, actor, deps, 'broke checkout')).ok);
+    const again = (await repo.getRelease(A.id))!;
+    assert.equal(again.state, 'open');
+    assert.equal(again.stage, 'building');
+    assert.equal((await repo.getReleaseTask(t1))!.state, 'waiting');
+    assert.equal((await repo.getReleaseTask(t2))!.state, 'taken_out');
+    const kinds = (await repo.listReleaseEvents(A.id)).map((e) => e.kind);
+    assert.ok(kinds.includes('live') && kinds.includes('reverted') && kinds.includes('reopened') && kinds.includes('task_approved'));
+    assert.equal((await eng.revertFeature(A.id, actor, deps)).ok, false, 'only a feature that went out');
+
+    await pool.query(`INSERT INTO users (login) VALUES ('other')`); // user 2
+    // ---- comments: one history row and one event, no run, and the next brief of a member task carries them
+    assert.ok((await eng.commentOnFeature(A.id, { userId: 2 }, '  Keep it small ', deps)).ok);
+    await assert.rejects(eng.commentOnFeature(A.id, { userId: 2 }, '   ', deps), /needs some text/);
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0], { kind: 'feature.comment', releaseId: A.id, projectId: 1, authorUserId: 2, text: 'Keep it small' });
+    assert.equal((await eng.commentsForTask(t2))[0]!.body, 'Keep it small');
+
+    // org_id is filled by trigger on every new table
+    for (const t of ['releases', 'release_tasks', 'release_events']) assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${t} WHERE org_id IS NULL`)).rows[0].n, 0, t);
+    // the schema is additive and can be applied twice
+    await pool.query(sql);
+  } finally {
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${dbName}`);
+    await admin.end();
+  }
+});

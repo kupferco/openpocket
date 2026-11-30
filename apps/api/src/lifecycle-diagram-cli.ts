@@ -1,0 +1,3 @@
+import { lifecycleMermaid } from './lifecycle.js';
+import { trainMermaid } from './trainlifecycle.js';
+console.log(`# Task lifecycle (generated, read-only)\n\nSource of truth: \`apps/api/src/lifecycle.ts\`. Regenerate with \`npm run lifecycle:diagram -w @openpocket/api\`. Machine states show their deadline setting; owner states have none.\n\n## Change tasks\n\n\`\`\`mermaid\n${lifecycleMermaid('change')}\n\`\`\`\n\n## Planning tasks\n\n\`\`\`mermaid\n${lifecycleMermaid('planning')}\n\`\`\`\n\n## Prod train (batches)\n\nSource: \`apps/api/src/trainlifecycle.ts\`.\n\n\`\`\`mermaid\n${trainMermaid()}\n\`\`\``);

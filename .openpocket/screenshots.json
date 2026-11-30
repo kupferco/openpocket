@@ -1,0 +1,173 @@
+{
+  "command": "npm run screenshots",
+  "out": ".openpocket/screenshots-out",
+  "viewports": [
+    "phone",
+    "desktop"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "pages": [
+    {
+      "name": "welcome",
+      "path": "/welcome",
+      "states": [
+        "signup",
+        "signin",
+        "install",
+        "ai",
+        "project",
+        "hosting",
+        "progress",
+        "tour"
+      ]
+    },
+    {
+      "name": "tasks",
+      "path": "/",
+      "nav": "Tasks",
+      "states": [
+        "live",
+        "needs-action",
+        "coding",
+        "checking",
+        "previewing",
+        "list",
+        "backlog",
+        "phone-stage",
+        "on-machine",
+        "expanded",
+        "stale-preview",
+        "task-settings",
+        "approve-sheet",
+        "go-live-after",
+        "comments",
+        "wait-reason",
+        "stuck",
+        "stuck-machine",
+        "do-it",
+        "find-out",
+        "investigating",
+        "failed-known",
+        "toast-error-long",
+        "findings",
+        "fix-task-sheet",
+        "create-diagnosis"
+      ]
+    },
+    {
+      "name": "history",
+      "path": "/",
+      "nav": "Admin History",
+      "states": [
+        "collapsed",
+        "expanded"
+      ]
+    },
+    {
+      "name": "features",
+      "path": "/",
+      "nav": "Tasks",
+      "states": [
+        "list",
+        "feature",
+        "reason-sheet",
+        "new-feature"
+      ]
+    },
+    {
+      "name": "sketches",
+      "path": "/",
+      "nav": "Tasks",
+      "states": [
+        "area"
+      ]
+    },
+    {
+      "name": "usage",
+      "path": "/",
+      "nav": "Usage",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "machines",
+      "path": "/",
+      "nav": "Machines",
+      "states": [
+        "default",
+        "preview-host"
+      ]
+    },
+    {
+      "name": "run-log",
+      "path": "/",
+      "nav": "Tasks",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "setup",
+      "path": "/",
+      "nav": "Setup",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "settings",
+      "path": "/",
+      "nav": "Plans and review",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "mock-first-run",
+      "path": "/mock/first-run",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "mock-first-run-project",
+      "path": "/mock/first-run?step=3",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "profile",
+      "path": "/",
+      "nav": "Tasks",
+      "states": [
+        "menu",
+        "org-switcher",
+        "create-org",
+        "workspace",
+        "page"
+      ]
+    },
+    {
+      "name": "project",
+      "path": "/",
+      "nav": "Projects",
+      "states": [
+        "deploy"
+      ]
+    },
+    {
+      "name": "admin",
+      "path": "/",
+      "nav": "Admin",
+      "states": [
+        "list",
+        "section"
+      ]
+    }
+  ]
+}

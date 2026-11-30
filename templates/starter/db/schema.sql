@@ -1,0 +1,6 @@
+-- Placeholder. The app has no database yet.
+--
+-- When a feature needs one, this file is the single source of truth for the
+-- schema: describe the tables you want here, as plain declarative SQL
+-- (CREATE TABLE ...). Never add migration files; OpenPocket works out the
+-- change from this file and asks before applying it to production.

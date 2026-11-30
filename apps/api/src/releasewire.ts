@@ -1,0 +1,53 @@
+// Features engine wiring (OP #555): the real dependencies of releaseengine.ts, and the hook the deploy report calls.
+// Kept apart from service.ts so the engine has no import of it.
+import { announce } from './activity.js';
+import { stageAnnouncement } from './staging.js';
+import { githubOps, releaseLive, type EngineDeps } from './releaseengine.js';
+import { releaseByDeploySha, updateRelease, getRelease } from './repos/releases.js';
+import { getProject, type Project } from './repos/projects.js';
+import { updateTask } from './repos/tasks.js';
+
+export async function realDeps(): Promise<EngineDeps> {
+  // Loaded when used: service.ts imports this file's siblings, not the other way round.
+  const svc = await import('./service.js');
+  return {
+    git: githubOps,
+    // One event to the existing dispatch (announce): the per-person settings there decide whether and how anyone hears about it.
+    raiseComment: async (e) => {
+      const r = await getRelease(e.releaseId);
+      const project = await getProject(e.projectId);
+      if (!r || !project) return;
+      await announce({
+        projectId: project.id, kind: 'info', status: 'New comment on a feature', title: `${project.name}: feature #${r.number} ${r.title}`,
+        summary: `Someone commented on feature #${r.number}: ${e.text}`, action: 'Open the feature to read it.', body: e.text,
+      }, true);
+    },
+    // One event per stage to the same dispatch; QA hears about Ready for QA through their own notification settings.
+    raiseStage: async (e) => {
+      const r = await getRelease(e.releaseId);
+      const project = await getProject(e.projectId);
+      if (!r || !project) return;
+      const a = stageAnnouncement(e.stage, r, e.reason);
+      await announce({ projectId: project.id, kind: 'info', status: a.status, title: `${project.name}: feature #${r.number} ${r.title}`, summary: a.summary, action: a.action, ...(a.body ? { body: a.body } : {}) }, true);
+    },
+    // The task's own branch goes through the same session as a prod-batch conflict: mechanical, then the AI resolver, then the owner.
+    sendBackConflict: async (task, feature, why) => {
+      await svc.continueTask(task.id, `Feature #${feature.number} (${feature.title}): ${why}. Merge the latest feature branch (${feature.branch}) into this branch, resolve the conflicts keeping both sides, run the checks and commit.`, [], 'auto');
+    },
+    taskLive: async (task, _feature, _sha) => {
+      const project = await getProject(task.projectId);
+      if (!project) return;
+      await updateTask(task.id, { state: 'merged' });
+      await svc.setProdState(task, project, 'live', null, { reset: true, keepQueue: true });
+    },
+  };
+}
+
+/** The deploy report for a prod merge commit that is a feature's: the feature and its merged tasks go live together (or it is marked failed). */
+export async function featureDeployReported(project: Pick<Project, 'id'>, r: { env: string; sha: string; outcome: string }): Promise<void> {
+  if (r.env !== 'prod') return;
+  const rel = await releaseByDeploySha(project.id, r.sha);
+  if (!rel) return;
+  if (r.outcome === 'deployed') await releaseLive(rel.id, await realDeps());
+  else if (r.outcome === 'failed') await updateRelease(rel.id, { prodState: 'failed' });
+}

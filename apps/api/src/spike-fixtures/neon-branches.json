@@ -1,0 +1,1 @@
+{"branches":[{"id":"br-main","name":"main","primary":true,"default":true},{"id":"br-seed","name":"preview-seed","parent_id":"br-main"},{"id":"br-fixture-1","name":"preview/pr-7","parent_id":"br-seed"}]}

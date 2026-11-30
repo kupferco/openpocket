@@ -1,0 +1,72 @@
+name: Report to OpenPocket
+description: Tell OpenPocket a preview is ready or how a deploy went. Never fails the job.
+inputs:
+  kind:
+    description: "preview (a preview URL is live) or deploy (a staging or production deploy finished)"
+    required: true
+  openpocket-url:
+    description: Pass secrets.OPENPOCKET_URL
+    required: false
+  viber-url:
+    description: Old name of openpocket-url, still accepted.
+    required: false
+  hook-secret:
+    description: Pass secrets.OPENPOCKET_HOOK_SECRET
+    required: true
+  url:
+    description: "kind=preview: the preview URL"
+    required: false
+  branch:
+    description: "Branch of the task. Default: the PR's head branch, or the pushed branch."
+    required: false
+  env:
+    description: "kind=deploy: prod or staging"
+    required: false
+    default: prod
+  outcome:
+    description: "kind=deploy: deployed or failed. Default: deployed. Use `if: always()` with job.status mapped, see README."
+    required: false
+    default: deployed
+  sha:
+    description: "kind=deploy: the commit that was deployed. Default: github.sha"
+    required: false
+  log:
+    description: "kind=deploy, failed only: the tail of the failing log"
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        OPENPOCKET_URL: ${{ inputs.openpocket-url || inputs.viber-url }}
+        OPENPOCKET_HOOK_SECRET: ${{ inputs.hook-secret }}
+        URL: ${{ inputs.url }}
+        BRANCH: ${{ inputs.branch }}
+        ENVIRONMENT: ${{ inputs.env }}
+        OUTCOME: ${{ inputs.outcome }}
+        SHA: ${{ inputs.sha }}
+        LOG: ${{ inputs.log }}
+        REPO: ${{ github.repository }}
+        HEAD_REF: ${{ github.head_ref || github.ref_name }}
+        DEFAULT_SHA: ${{ github.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        if [ -z "$OPENPOCKET_URL" ] || [ -z "$OPENPOCKET_HOOK_SECRET" ]; then
+          echo "OpenPocket secrets are not set; skipping the report."; exit 0
+        fi
+        branch="${BRANCH:-$HEAD_REF}"
+        case "$KIND" in
+          preview)
+            body="$(jq -n --arg repo "$REPO" --arg branch "$branch" --arg url "$URL" '{repo:$repo, branch:$branch, url:$url}')"
+            path=/hooks/preview ;;
+          deploy)
+            body="$(jq -n --arg repo "$REPO" --arg env "$ENVIRONMENT" --arg sha "${SHA:-$DEFAULT_SHA}" \
+              --arg outcome "$OUTCOME" --arg run "$RUN_URL" --arg log "$LOG" \
+              '{repo:$repo, env:$env, sha:$sha, outcome:$outcome, runUrl:$run, log:$log}')"
+            path=/hooks/deploy ;;
+          *) echo "kind must be preview or deploy"; exit 0 ;;
+        esac
+        printf '%s' "$body" | curl -sS -X POST "$OPENPOCKET_URL$path" \
+          -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+          -H "Content-Type: application/json" --data-binary @- || true

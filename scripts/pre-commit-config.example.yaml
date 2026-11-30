@@ -1,0 +1,9 @@
+# Secret scan before every commit (gitleaks).
+# Copy to the repo root as `.pre-commit-config.yaml`, then once: pip install pre-commit && pre-commit install
+# (scripts/export-fresh.sh does the copy for the fresh repo.)
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        args: ["--config", ".gitleaks.toml"]

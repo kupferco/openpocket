@@ -1,0 +1,55 @@
+# For static sites with no preview host (e.g. a GitHub Pages site served from
+# docs/). Copy to .github/workflows/static-preview.yml in the app repo.
+#
+# Publishes the PR's site to the `viber-previews` branch under pr-<number>/ and
+# tells OpenPocket the link. One-time owner step: in the repo's Settings > Pages add
+# nothing; the preview is served by this workflow's own Pages deployment only
+# if the repo's Pages source is "GitHub Actions". If Pages stays on a branch,
+# switch its source to the `viber-previews` branch for previews, or use
+# Firebase Hosting preview channels instead and set the project's preview type
+# to "firebase" in OpenPocket.
+#
+# Needs the Actions secrets OPENPOCKET_URL and OPENPOCKET_HOOK_SECRET (onboarding sets them).
+name: static-preview
+run-name: ${{ github.event.pull_request.title }}
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: write
+jobs:
+  preview:
+    if: startsWith(github.head_ref, 'feat/')
+    runs-on: ubuntu-latest
+    env:
+      SITE_DIR: docs   # where the built site is; change if the repo builds it elsewhere
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the site under pr-<number>/
+        id: preview
+        run: |
+          set -e
+          dest="pr-${{ github.event.pull_request.number }}"
+          rm -rf /tmp/site && cp -r "$SITE_DIR" /tmp/site
+          git fetch origin viber-previews || true
+          if git rev-parse origin/viber-previews >/dev/null 2>&1; then
+            git checkout -B viber-previews origin/viber-previews
+          else
+            git checkout --orphan viber-previews && git rm -rf . >/dev/null
+          fi
+          rm -rf "$dest" && cp -r /tmp/site "$dest"
+          git add "$dest"
+          git -c user.name=openpocket -c user.email=openpocket@users.noreply.github.com commit -m "Preview of PR ${{ github.event.pull_request.number }}" || true
+          git push origin viber-previews
+          owner="${GITHUB_REPOSITORY%%/*}"; repo="${GITHUB_REPOSITORY##*/}"
+          echo "url=https://$owner.github.io/$repo/$dest/" >> "$GITHUB_OUTPUT"
+      - name: Tell OpenPocket the preview is ready
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+        run: |
+          curl -fsS -X POST "$OPENPOCKET_URL/hooks/preview" \
+            -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"repo\":\"${{ github.repository }}\",\"branch\":\"${{ github.head_ref }}\",\"url\":\"$PREVIEW_URL\",\"sha\":\"${{ github.event.pull_request.head.sha || github.sha }}\"}"

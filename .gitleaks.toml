@@ -1,0 +1,18 @@
+# Secret scanner config (gitleaks). Used by the pre-commit hook and CI.
+title = "OpenPocket"
+
+[extend]
+useDefault = true
+
+# Two values the scanner flags that are fake test values on purpose. Nothing real is behind
+# them, so nothing is rotated. Each entry is limited to one path AND one exact value; keep
+# this list short, every entry is a place a real secret could hide.
+[[allowlists]]
+description = "Fake ENCRYPTION_KEY in the api test script (base64 of 'test-key-' repeated, not a real key)"
+paths = ['''apps/api/package\.json''']
+regexes = ['''ENCRYPTION_KEY=dGVzdC1rZXktdGVzdC1rZXktdGVzdC1rZXktMTIzNDU=''']
+
+[[allowlists]]
+description = "Fake Vercel token in the first-run test (tok_1234567890, not a real token)"
+paths = ['''apps/api/src/firstrun\.test\.ts''']
+regexes = ['''tok_1234567890''']

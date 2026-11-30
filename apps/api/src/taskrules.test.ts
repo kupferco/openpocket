@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { needsGroup, hasVisual, NEEDS_LABEL, NEEDS_ORDER } from './taskrules.js';
+
+const base = { kind: 'preview' as const, statusKey: 'ready', previewUrl: 'https://p', changeType: 'app' };
+
+test('four asks, in order: Answer, Preview, Review and approve, Do it', () => {
+  assert.deepEqual(NEEDS_ORDER.map((g) => NEEDS_LABEL[g]), ['Answer', 'Preview', 'Review and approve', 'Do it']);
+});
+test('a visible app change is Preview', () => assert.equal(needsGroup(base), 'preview'));
+test('docs and backend-only without a preview are Review', () => {
+  assert.equal(needsGroup({ ...base, kind: 'review', changeType: 'repo' }), 'review');
+  assert.equal(needsGroup({ ...base, previewUrl: null }), 'review');
+  assert.equal(hasVisual({ ...base, kind: 'review' }), false);
+});
+test('a 3D model is Preview even with no preview URL', () => assert.equal(needsGroup({ ...base, kind: 'review', previewUrl: null, models: [{}] }), 'preview'));
+test('plan questions are Answer', () => {
+  assert.equal(needsGroup({ ...base, kind: 'planning', statusKey: 'plan' }), 'answer');
+});
+test('database and workflow are chips, not asks: database-only is Review and approve, with an app part it is Preview', () => {
+  assert.equal(needsGroup({ ...base, kind: 'database' }), 'review');
+  assert.equal(needsGroup({ ...base, kind: 'workflow', changeType: 'pipeline' }), 'review');
+  assert.equal(needsGroup({ ...base, schemaWait: 'prod' }), 'preview');
+});
+test('manual steps are Do on the computer', () => {
+  assert.equal(needsGroup({ ...base, agentSteps: ['run `x`'] }), 'computer');
+  assert.equal(needsGroup({ ...base, statusKey: 'manual' }), 'computer');
+});
+test('several kinds: a blocking step first, then plan questions, then the visual, else Review and approve', () => {
+  assert.equal(needsGroup({ ...base, kindAlso: ['database', 'workflow'] }), 'preview');
+  assert.equal(needsGroup({ ...base, agentSteps: ['x'], schemaWait: 'prod' }), 'computer');
+  assert.equal(needsGroup({ ...base, kind: 'planning', statusKey: 'plan', agentSteps: ['x'] }), 'computer');
+  assert.equal(needsGroup({ ...base, kind: 'planning', statusKey: 'plan', kindAlso: ['preview'] }), 'answer');
+  assert.equal(needsGroup({ ...base, kindAlso: ['review'] }), 'preview');
+});
+
+import { taskFacts } from './taskrules.js';
+test('facts: chips are flags, several at once', () => {
+  assert.deepEqual(taskFacts({ ...base, kindAlso: ['database', 'workflow'] }).chips, ['database', 'code', 'workflow']);
+  assert.deepEqual(taskFacts({ ...base, kind: 'review', changeType: 'repo' }).chips, []);
+  assert.deepEqual(taskFacts({ ...base, schemaWait: 'prod' }).chips, ['database', 'code']);
+});
+test('facts: risk level and heavy', () => {
+  assert.equal(taskFacts({ ...base, kind: 'database' }).risk, 'high');
+  assert.equal(taskFacts({ ...base, kind: 'workflow' }).heavy, true);
+  assert.equal(taskFacts(base).risk, 'medium');
+  assert.equal(taskFacts({ ...base, kind: 'review', changeType: 'repo' }).risk, 'low');
+  assert.equal(taskFacts(base).heavy, false);
+});
+test('facts: visual and blocking steps', () => {
+  assert.equal(taskFacts(base).visual, true);
+  assert.equal(taskFacts({ ...base, needsPreview: false }).visual, false);
+  assert.deepEqual(taskFacts({ ...base, agentSteps: ['a'] }).blockingSteps, ['a']);
+  assert.equal(taskFacts({ ...base, statusKey: 'manual' }).blocked, true);
+  assert.equal(taskFacts(base).blocked, false);
+});

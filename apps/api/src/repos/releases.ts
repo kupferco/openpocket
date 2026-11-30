@@ -1,0 +1,179 @@
+import type { PoolClient } from 'pg';
+import { pool } from '../db.js';
+import type { ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
+
+export interface Release {
+  id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
+  prNumber: number | null; headSha: string | null; solo: boolean; stagingState: string | null; prodState: string | null;
+  targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: string | null; createdAt: string;
+}
+export interface ReleaseTask { id: number; releaseId: number; taskId: number; state: ReleaseTaskState; mergeSha: string | null; mergedAt: string | null; position: number }
+export interface ReleaseEvent { id: number; releaseId: number; kind: ReleaseEventKind; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }
+
+type Q = Pick<PoolClient, 'query'>;
+type Row = Record<string, any>;
+const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
+const num = (v: string | number | null): number | null => (v === null ? null : Number(v));
+
+function rel(r: Row): Release {
+  return {
+    id: Number(r.id), projectId: Number(r.project_id), number: r.number, title: r.title, state: r.state, stage: r.stage, branch: r.branch,
+    prNumber: r.pr_number, headSha: r.head_sha, solo: r.solo, stagingState: r.staging_state, prodState: r.prod_state, targetBranch: r.target_branch,
+    mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!,
+  };
+}
+const rt = (r: Row): ReleaseTask => ({ id: Number(r.id), releaseId: Number(r.release_id), taskId: Number(r.task_id), state: r.state, mergeSha: r.merge_sha, mergedAt: iso(r.merged_at), position: r.position });
+const ev = (r: Row): ReleaseEvent => ({ id: Number(r.id), releaseId: Number(r.release_id), kind: r.kind, taskId: num(r.task_id), actorUserId: num(r.actor_user_id), reason: r.reason, body: r.body, createdAt: iso(r.created_at)! });
+
+export async function getRelease(id: number, q: Q = pool): Promise<Release | null> {
+  const { rows } = await q.query('SELECT * FROM releases WHERE id = $1', [id]);
+  return rows[0] ? rel(rows[0]) : null;
+}
+
+export async function releaseOfTask(taskId: number, q: Q = pool): Promise<Release | null> {
+  const { rows } = await q.query('SELECT r.* FROM releases r JOIN tasks t ON t.release_id = r.id WHERE t.id = $1', [taskId]);
+  return rows[0] ? rel(rows[0]) : null;
+}
+
+// Several people can create at once: the unique (project, number) index decides and the loser tries the next number.
+export async function createRelease(projectId: number, title: string, opts: { solo?: boolean; userId?: number | null; branchFor: (n: number) => string; targetBranch?: string | null }): Promise<Release> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO releases (project_id, number, title, branch, solo, created_by_user_id, target_branch)
+         SELECT $1, COALESCE(MAX(number), 0) + 1, $2, '', $3, $4, $5 FROM releases WHERE project_id = $1 RETURNING *`,
+        [projectId, title, opts.solo ?? false, opts.userId ?? null, opts.targetBranch ?? null],
+      );
+      const upd = await pool.query('UPDATE releases SET branch = $2 WHERE id = $1 RETURNING *', [rows[0]!.id, opts.branchFor(rows[0]!.number)]);
+      return rel(upd.rows[0]);
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505' && attempt < 3) continue;
+      throw err;
+    }
+  }
+}
+
+type Patch = Partial<{ title: string; state: ReleaseState; stage: string; prNumber: number | null; headSha: string | null; stagingState: string | null; prodState: string | null; targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: Date | null; goOutRequestedAt: Date | null; stagingRequestedAt: Date | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: Date | null }>;
+const COLUMNS: Record<keyof Patch, string> = { title: 'title', state: 'state', stage: 'stage', prNumber: 'pr_number', headSha: 'head_sha', stagingState: 'staging_state', prodState: 'prod_state', targetBranch: 'target_branch', mergeSha: 'merge_sha', deploySha: 'deploy_sha', goingOutAt: 'going_out_at', goOutRequestedAt: 'go_out_requested_at', stagingRequestedAt: 'staging_requested_at', stagingMergeSha: 'staging_merge_sha', qaByUserId: 'qa_by_user_id', qaAt: 'qa_at' };
+
+export async function updateRelease(id: number, patch: Patch, q: Q = pool): Promise<Release | null> {
+  const sets: string[] = [];
+  const vals: unknown[] = [id];
+  for (const k of Object.keys(patch) as (keyof Patch)[]) {
+    vals.push(patch[k]);
+    sets.push(`${COLUMNS[k]} = $${vals.length}`);
+  }
+  if (!sets.length) return getRelease(id, q);
+  const { rows } = await q.query(`UPDATE releases SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 RETURNING *`, vals);
+  return rows[0] ? rel(rows[0]) : null;
+}
+
+/** Newest first. The Features list hides solo features (feature of one), so they are left out unless asked for. */
+export async function listReleases(projectId: number, opts: { includeSolo?: boolean } = {}): Promise<Release[]> {
+  const { rows } = await pool.query(`SELECT * FROM releases WHERE project_id = $1 ${opts.includeSolo ? '' : 'AND NOT solo'} ORDER BY number DESC`, [projectId]);
+  return rows.map(rel);
+}
+
+export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {
+  const { rows } = await q.query('SELECT * FROM release_tasks WHERE release_id = $1 ORDER BY position, id', [releaseId]);
+  return rows.map(rt);
+}
+
+export async function getReleaseTask(taskId: number, q: Q = pool): Promise<ReleaseTask | null> {
+  const { rows } = await q.query('SELECT * FROM release_tasks WHERE task_id = $1', [taskId]);
+  return rows[0] ? rt(rows[0]) : null;
+}
+
+/** Puts a task in a feature as waiting. A task is in one feature at most, so this replaces an older membership. */
+export async function addTaskToRelease(releaseId: number, projectId: number, taskId: number): Promise<ReleaseTask> {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query('DELETE FROM release_tasks WHERE task_id = $1', [taskId]);
+    const { rows } = await c.query(
+      `INSERT INTO release_tasks (release_id, project_id, task_id, position)
+       SELECT $1, $2, $3, COALESCE(MAX(position), 0) + 1 FROM release_tasks WHERE release_id = $1 RETURNING *`,
+      [releaseId, projectId, taskId],
+    );
+    await c.query('UPDATE tasks SET release_id = $2 WHERE id = $1', [taskId, releaseId]);
+    await c.query('COMMIT');
+    return rt(rows[0]);
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    c.release();
+  }
+}
+
+export async function removeTaskFromRelease(taskId: number): Promise<void> {
+  await pool.query('DELETE FROM release_tasks WHERE task_id = $1', [taskId]);
+  await pool.query('UPDATE tasks SET release_id = NULL WHERE id = $1', [taskId]);
+}
+
+/** Sets the task's state in its feature; `mergeSha` is only written when given (null clears it). */
+export async function setReleaseTaskState(taskId: number, state: ReleaseTaskState, mergeSha?: string | null): Promise<ReleaseTask | null> {
+  const { rows } = await pool.query(
+    `UPDATE release_tasks SET state = $2, merge_sha = CASE WHEN $3::boolean THEN $4 ELSE merge_sha END,
+       merged_at = CASE WHEN $2 = 'in_feature' THEN now() ELSE NULL END, updated_at = now()
+     WHERE task_id = $1 RETURNING *`,
+    [taskId, state, mergeSha !== undefined, mergeSha ?? null],
+  );
+  return rows[0] ? rt(rows[0]) : null;
+}
+
+export async function addReleaseEvent(e: { releaseId: number; projectId: number; kind: ReleaseEventKind; taskId?: number | null; actorUserId?: number | null; reason?: string | null; body?: string | null }): Promise<ReleaseEvent> {
+  const { rows } = await pool.query(
+    'INSERT INTO release_events (release_id, project_id, kind, task_id, actor_user_id, reason, body) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+    [e.releaseId, e.projectId, e.kind, e.taskId ?? null, e.actorUserId ?? null, e.reason ?? null, e.body ?? null],
+  );
+  return ev(rows[0]);
+}
+
+export async function listReleaseEvents(releaseId: number): Promise<ReleaseEvent[]> {
+  const { rows } = await pool.query('SELECT * FROM release_events WHERE release_id = $1 ORDER BY id', [releaseId]);
+  return rows.map(ev);
+}
+
+export async function releaseComments(releaseId: number): Promise<{ body: string; createdAt: string }[]> {
+  const { rows } = await pool.query(`SELECT body, created_at FROM release_events WHERE release_id = $1 AND kind = 'comment' ORDER BY id`, [releaseId]);
+  return rows.map((r: Row) => ({ body: r.body as string, createdAt: (r.created_at as Date).toISOString() }));
+}
+
+/** Claims the going-out slot in one statement: only when no other feature of the project is going out. */
+export async function claimGoingOut(releaseId: number, projectId: number): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `UPDATE releases SET state = 'going_out', going_out_at = now(), updated_at = now()
+     WHERE id = $1 AND state = 'open' AND NOT EXISTS (SELECT 1 FROM releases WHERE project_id = $2 AND state = 'going_out')`,
+    [releaseId, projectId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** The feature going out whose merge commit a prod deploy report names. */
+export async function releaseByDeploySha(projectId: number, sha: string): Promise<Release | null> {
+  const { rows } = await pool.query(`SELECT * FROM releases WHERE project_id = $1 AND deploy_sha = $2 AND state = 'going_out'`, [projectId, sha]);
+  return rows[0] ? rel(rows[0]) : null;
+}
+
+/** Claims the staging slot in one statement (the partial unique index backs it): only when no other feature of the project holds it. */
+export async function claimStagingSlot(releaseId: number, projectId: number): Promise<boolean> {
+  try {
+    const { rowCount } = await pool.query(
+      `UPDATE releases SET staging_state = 'on_staging', staging_requested_at = NULL, updated_at = now()
+       WHERE id = $1 AND state = 'open' AND (staging_state IS NULL OR staging_state = 'queued')
+         AND NOT EXISTS (SELECT 1 FROM releases WHERE project_id = $2 AND staging_state = 'on_staging')`,
+      [releaseId, projectId],
+    );
+    return (rowCount ?? 0) > 0;
+  } catch (err) {
+    if ((err as { code?: string }).code === '23505') return false; // someone else took it between the check and the write
+    throw err;
+  }
+}
+
+/** Every feature that holds a project's going-out lock (the sweep reads GitHub's result for each). */
+export async function goingOutReleases(): Promise<Release[]> {
+  const { rows } = await pool.query(`SELECT * FROM releases WHERE state = 'going_out' ORDER BY going_out_at`);
+  return rows.map(rel);
+}

@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { machineStatus, place, presetList, WAKE_WAIT_MS, type Machine, type PlaceInput } from './placement.js';
+
+const NOW = 1_000_000_000;
+const gh: Machine = { id: 1, name: 'GitHub Actions', kind: 'github_actions', disabled: false, capacity: 99, allowedProjects: [], lastSeenAt: null, running: 0 };
+const mac = (o: Partial<Machine> = {}): Machine => ({ id: 2, name: 'Mac mini', kind: 'local_agent', disabled: false, capacity: 2, allowedProjects: [7], lastSeenAt: NOW - 5000, running: 0, ...o });
+const base = (o: Partial<PlaceInput>): PlaceInput => ({ machines: [gh, mac()], projectId: 7, preset: 'cheapest_first', list: null, asleep: 'wait_then_fall', waitingSince: null, now: NOW, ...o });
+const id = (p: ReturnType<typeof place>) => (p.kind === 'machine' ? p.machine.id : p.kind);
+
+describe('machineStatus', () => {
+  it('derives from heartbeat, capacity and the disabled flag', () => {
+    assert.equal(machineStatus(mac(), NOW), 'online');
+    assert.equal(machineStatus(mac({ running: 2 }), NOW), 'busy');
+    assert.equal(machineStatus(mac({ lastSeenAt: NOW - 90_000 }), NOW), 'asleep');
+    assert.equal(machineStatus(mac({ lastSeenAt: NOW - 3_600_000 }), NOW), 'offline');
+    assert.equal(machineStatus(mac({ lastSeenAt: null }), NOW), 'offline');
+    assert.equal(machineStatus(mac({ disabled: true }), NOW), 'disabled');
+    assert.equal(machineStatus(gh, NOW), 'online');
+  });
+});
+
+describe('place', () => {
+  it('Always GitHub never picks a local machine', () => assert.equal(id(place(base({ preset: 'always_github' }))), 1));
+  it('Cheapest first takes the free machine', () => assert.equal(id(place(base({}))), 2));
+  it('a busy machine falls through to GitHub', () => assert.equal(id(place(base({ machines: [gh, mac({ running: 2 })] }))), 1));
+  it('a disabled machine is skipped', () => assert.equal(id(place(base({ machines: [gh, mac({ disabled: true })] }))), 1));
+  it('a machine not allowed for the project is skipped, an empty list means none', () => {
+    assert.equal(id(place(base({ machines: [gh, mac({ allowedProjects: [9] })] }))), 1);
+    assert.equal(id(place(base({ machines: [gh, mac({ allowedProjects: [] })], list: [2] }))), 'none');
+  });
+  it('an asleep machine makes the task wait for up to a minute, then falls through', () => {
+    const asleep = [gh, mac({ lastSeenAt: NOW - 120_000 })];
+    const first = place(base({ machines: asleep }));
+    assert.equal(first.kind, 'wait');
+    assert.equal((first as { reason: string }).reason, 'Waiting for Mac mini to wake up');
+    assert.equal(id(place(base({ machines: asleep, waitingSince: NOW - 30_000 }))), 'wait');
+    assert.equal(id(place(base({ machines: asleep, waitingSince: NOW - WAKE_WAIT_MS - 1 }))), 1);
+  });
+  it('"wait for it" waits as long as it takes; "fall through" never waits', () => {
+    const asleep = [gh, mac({ lastSeenAt: NOW - 120_000 })];
+    assert.equal(id(place(base({ machines: asleep, asleep: 'wait', waitingSince: NOW - 9e6 }))), 'wait');
+    assert.equal(id(place(base({ machines: asleep, asleep: 'fall_through' }))), 1);
+  });
+  it('a machine already tried is excluded (lost lease goes to the next)', () => assert.equal(id(place(base({ exclude: [2] }))), 1));
+  it('nothing available says why', () => {
+    const p = place(base({ machines: [mac({ running: 2 })], list: [2] }));
+    assert.equal(p.kind, 'none');
+  });
+  it('a hand-edited list wins over the preset', () => assert.equal(id(place(base({ preset: 'always_github', list: [2, 1] }))), 2));
+});
+
+describe('presetList', () => {
+  const busy = mac({ running: 2 });
+  it('cheapest: machines then GitHub', () => assert.deepEqual(presetList('cheapest_first', [gh, mac()], 7, NOW), [2, 1]));
+  it('fastest: GitHub before a busy machine', () => assert.deepEqual(presetList('fastest_finish', [gh, busy], 7, NOW), [1, 2]));
+  it('fastest: a free machine first', () => assert.deepEqual(presetList('fastest_finish', [gh, mac()], 7, NOW), [2, 1]));
+  it('always GitHub is only GitHub', () => assert.deepEqual(presetList('always_github', [gh, mac()], 7, NOW), [1]));
+});

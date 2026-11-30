@@ -1,0 +1,120 @@
+// The task rules, in one place (OP #366 T2). Pure and import-free (types only), so the API and the web app both
+// import this file and neither keeps a copy. Two layers:
+//  - facts: what a task IS, as flags (chips Database / Code / Workflow, risk level, visual, blocking steps).
+//    Nothing here is "the riskiest wins"; a task can be several things.
+//  - rules: what the owner is asked, from the facts (the needs group and its order).
+// The words for each ask are T3; the groups below keep today's names so the golden tests pin the behaviour.
+
+export type Kind = 'planning' | 'diagnosis' | 'design' | 'preview' | 'review' | 'database' | 'workflow';
+// The asks (plan #366, owner decision 1): Preview, Review and approve, Do it; plus Answer for plan questions.
+// Database and workflow are chips and a risk level, not asks of their own.
+export type NeedsGroup = 'answer' | 'preview' | 'review' | 'computer';
+export type RiskLevel = 'low' | 'medium' | 'high';
+export type Chip = 'database' | 'code' | 'workflow';
+
+export const NEEDS_ORDER: NeedsGroup[] = ['answer', 'preview', 'review', 'computer'];
+export const NEEDS_LABEL: Record<NeedsGroup, string> = { answer: 'Answer', preview: 'Preview', review: 'Review and approve', computer: 'Do it' };
+export const NEEDS_HINT: Record<NeedsGroup, string> = {
+  answer: 'Plan questions to answer',
+  preview: 'Something to look at in the preview, then Approve',
+  review: 'Read a short note of what changed, then Approve',
+  computer: 'A step only you can do',
+};
+// The stuck safety net's one button (stuck.ts, status.ts): a marked task that is not closed or parked shows "Retry",
+// which posts to /tasks/:id/retry-stuck. Label and path live here so the web app and the API agree.
+export const STUCK_ACTION = { key: 'retry_stuck', label: 'Retry', path: 'retry-stuck' } as const;
+export const isStuck = (t: { state: string; stuck?: { marked?: boolean } | null }): boolean => !!t.stuck?.marked && !['closed', 'backlog'].includes(t.state);
+
+export const CHIP_LABEL: Record<Chip, string> = { database: 'Database', code: 'Code', workflow: 'Workflow' };
+
+// What both the API row and the web task have in common, as plain fields.
+export interface FactsInput {
+  kind: Kind | null;
+  kindAlso?: Kind[] | null;
+  changeType?: string | null;
+  schemaWait?: unknown;
+  statusKey: string;
+  manual?: unknown;
+  agentSteps?: string[] | null;
+  models?: unknown[] | null;
+  previewUrl?: string | null;
+  needsPreview?: boolean | null;
+}
+export type NeedsInput = FactsInput;
+
+export interface TaskFacts {
+  chips: Chip[];
+  database: boolean;
+  workflow: boolean;
+  code: boolean;
+  planning: boolean;
+  visual: boolean;
+  risk: RiskLevel;
+  // Database and workflow tasks run one at a time and always wait for the owner.
+  heavy: boolean;
+  // Steps only the owner can do. Today every step blocks; T5 separates the ones that do not.
+  blockingSteps: string[];
+  blocked: boolean;
+}
+
+// Something a person can look at: a 3D model or render, or an app change with a preview link. The app part decides,
+// not the riskiest part: a database change that also changes the app has something to look at. Never docs,
+// pipeline or database-only work (those get no preview build).
+export function hasVisual(t: FactsInput): boolean {
+  if (t.models?.length) return true;
+  const code = [t.kind, ...(t.kindAlso ?? [])].includes('preview');
+  return code && t.needsPreview !== false && !!t.previewUrl && t.changeType !== 'repo' && t.changeType !== 'pipeline';
+}
+
+export function taskFacts(t: FactsInput): TaskFacts {
+  const kinds = [t.kind, ...(t.kindAlso ?? [])];
+  const database = !!t.schemaWait || kinds.includes('database');
+  const workflow = kinds.includes('workflow');
+  const code = kinds.includes('preview');
+  const planning = kinds.includes('planning') || t.statusKey === 'plan';
+  const blockingSteps = t.agentSteps ?? [];
+  const chips: Chip[] = [database && 'database', code && 'code', workflow && 'workflow'].filter((c): c is Chip => !!c);
+  return {
+    chips, database, workflow, code, planning, visual: hasVisual(t),
+    risk: database || workflow ? 'high' : code ? 'medium' : 'low',
+    heavy: database || workflow,
+    blockingSteps,
+    blocked: t.statusKey === 'manual' || t.statusKey === 'push' || !!t.manual || blockingSteps.length > 0,
+  };
+}
+
+// What the owner is asked, from the facts: a step only they can do, plan questions, then something to look at,
+// else a note to read and approve.
+export function needsGroup(t: FactsInput): NeedsGroup {
+  const f = taskFacts(t);
+  if (f.blocked) return 'computer';
+  if (f.planning) return 'answer';
+  return f.visual ? 'preview' : 'review';
+}
+
+// What the autopilot (and the auto-deploy gate) may do per kind: data, not code (plan #366 R-I). One row per kind.
+//  category: the autopilot setting that must allow it. A preview-kind change is refined by autopilot.ts (docs, tests or visual).
+//  autoDeploy: may go live by itself (task 196); planning and heavy kinds never.
+//  goLive: autopilot-approved work of this kind may be queued for prod without a deploy approval (only when the project's
+//  goLive setting is on); `repoOnly` means only when the change is repo-only (docs, licence), not an app change.
+export type AutopilotCategory = 'docs' | 'plans' | 'review' | 'tests' | 'visual' | 'database' | 'workflow';
+export interface KindRule { category: AutopilotCategory; autoDeploy: boolean; goLive: boolean; repoOnly?: boolean }
+export const KIND_RULES: Record<Kind, KindRule> = {
+  planning: { category: 'plans', autoDeploy: false, goLive: true },
+  // Findings are read, never shipped, and autopilot never acts on one (plan #510 Q5).
+  diagnosis: { category: 'review', autoDeploy: false, goLive: false },
+  // Mocks are reviewed, not shipped: never deployed by itself, never queued for prod by autopilot.
+  design: { category: 'visual', autoDeploy: false, goLive: false },
+  review: { category: 'review', autoDeploy: true, goLive: true },
+  preview: { category: 'visual', autoDeploy: true, goLive: true, repoOnly: true },
+  database: { category: 'database', autoDeploy: false, goLive: false },
+  workflow: { category: 'workflow', autoDeploy: false, goLive: false },
+};
+export const kindsWhere = (key: 'autoDeploy' | 'goLive'): Kind[] => (Object.keys(KIND_RULES) as Kind[]).filter((k) => KIND_RULES[k][key]);
+
+const GROUP_RANK: Record<NeedsGroup, number> = { answer: 0, preview: 1, review: 2, computer: 3 };
+export const groupRank = (g: NeedsGroup): number => GROUP_RANK[g];
+
+// Heavier kinds first inside a group: database, workflow, planning, preview, review, then no kind yet.
+const KIND_RANK: Record<Kind, number> = { database: 0, workflow: 1, planning: 2, diagnosis: 2, design: 3, preview: 3, review: 4 };
+export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);

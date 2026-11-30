@@ -1,0 +1,1 @@
+{"uri":"postgresql://role:pw@ep-fixture-1.example.neon.tech/db?sslmode=require"}

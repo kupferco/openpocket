@@ -1,0 +1,48 @@
+# Features
+
+A **feature** is a group of tasks that goes to prod together. The UI says Feature; code and tables say `release`
+(plan #554, OP #555 engine, OP #558 UI and tools). Per project, behind the setting `features_enabled` (default off:
+nothing changes). With it on, a task made without a feature is a feature of one (hidden in the list, recorded as a
+one-task feature deploy).
+
+## Where it is in the app
+
+- **Tasks / Features** tab bar on the board. The Project filter works on both; **Type is greyed out** on Features.
+  The button reads "New task" or "New feature".
+- **Features list**: name, project, stage pill, "N of M tasks in" (or "No tasks yet"). Click a row to open it.
+- **Feature screen** (`web/src/features.tsx`): Progress (stage timeline with a line per stage), Back, Next
+  (labelled by what it does), Revert feature; Tasks in this feature with their state and actions; History with
+  comments; Project rules (Use staging, Require QA approval); Checks.
+  - *Waiting for you*: **Approve into feature**, **Reject**. *In feature*: **Take out**. *Rejected* / *Taken out*:
+    greyed, **Put back in**.
+  - Every approve, reject, take out, Next and Revert opens a sheet with an optional **Reason**. It is stored on the
+    History row.
+  - **Comment on this feature**: any role on the project. One comment is one History row and one `feature.comment`
+    event into the existing notification dispatch.
+- **Ways to put a task in a feature**: the Feature picker in New task, the Feature selector in the task drawer
+  (disabled for live tasks and for tasks already merged), **Add task** on the feature screen, and **New feature**.
+
+## API and tools
+
+`featureapi.ts` (`scope.features`) is the one layer: it checks the role on the project (`feature.manage`,
+`feature.approve`, `feature.comment`, `change_project_settings`) and calls `releaseengine.ts`.
+
+| Web / REST | MCP |
+|---|---|
+| `GET /features`, `GET /features/:id`, `POST /features` | `list_features`, `create_feature` |
+| `POST /features/:id/tasks` | `add_task_to_feature` |
+| `POST /tasks/:id/feature/leave`, `/take-out` | `remove_task_from_feature` (`merged: true` = Take out) |
+| `POST /tasks/:id/feature/approve`, `/reject`, `/put-back` | `approve_into_feature`, `reject_from_feature` (`put_back: true`) |
+| `POST /features/:id/move` (`next` / `back`) | `move_feature` |
+| `POST /features/:id/revert` | `revert_feature` |
+| `POST /features/:id/comments` | `comment_on_feature` |
+| `PUT /projects/:id/feature-rules` | `set_project_rules`, `set_project_checks_mode` |
+
+`start_task` and `POST /tasks` take `feature_id` / `featureId`. `deploy_to_prod`, `put_on_staging` and
+`deploy_to_staging` on a task that is in a feature say that the feature goes out, not the task.
+
+## Not yet (parts 2 and 3 of the plan)
+
+Staging and QA stages (Next refuses with staging on), the QA role, the offline-host prompt, fast-mode checks on the
+machine and the "Preview whole feature" address (the chip is shown, without a link, until the preview host serves
+the feature branch). Back has nothing to go back to until staging exists.

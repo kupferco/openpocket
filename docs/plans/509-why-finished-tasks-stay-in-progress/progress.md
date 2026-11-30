@@ -1,0 +1,1 @@
+- Step 1 done (investigation, no production access; cause unconfirmed, evidence gaps listed in plan.md). Next: owner provides read-only access, then revise plan.

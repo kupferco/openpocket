@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+*.log
+
+# personal overlay of CLAUDE.md, see overlay/CLAUDE.private.md
+/CLAUDE.private.md
+
+# review screenshots (npm run screenshots), uploaded to the bucket, never committed
+/.openpocket/screenshots-out/
+# ui:check screenshots: review only, never committed; keep them outside the repo (cloud storage)
+/docs/screenshots/

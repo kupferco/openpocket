@@ -1,0 +1,1439 @@
+#!/usr/bin/env node
+// OpenPocket machine agent (OP #513, plan #480 parts 2/3). ONE file, no dependencies, Node 22+.
+// The same agent serves OpenPocket cloud and a self-hosted one: only --url differs.
+//
+//   node openpocket-agent.mjs pair --url https://your.openpocket --code ABCDE-12345   one time: pair and start by itself
+//   node openpocket-agent.mjs run                                                     the loop (the autostart service runs this)
+//   node openpocket-agent.mjs status                                                  what it knows and what runs now
+//   node openpocket-agent.mjs logs [job] [--task n] [--follow]                        a run's log (the newest run without a job id)
+//
+// Each run's log is a plain file, ~/.openpocket/runs/<job>/run.log, and is streamed live to OpenPocket (the task's "Live log").
+//
+// Everything else (capacity, projects, login, app/browser) is set on the Machines page and arrives in the heartbeat.
+// The agent only connects OUT to OpenPocket (/runner/*); nothing listens except a proxy on 127.0.0.1 for the live preview.
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { createHash, createHmac, randomBytes, timingSafeEqual, generateKeyPairSync, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, createDecipheriv } from 'node:crypto';
+import { createServer, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync, copyFileSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { cp } from 'node:fs/promises';
+import { homedir, platform, arch, uptime, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileP = promisify(execFile);
+export const VERSION = '1.8.0';
+// The shared mirror's config file is locked by another git command.
+export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
+export const PROXY_PORT = 47821;
+export const HOME = process.env.OPENPOCKET_HOME || join(homedir(), '.openpocket');
+const CONFIG = join(HOME, 'config.json');
+const SETTINGS = join(HOME, 'settings.json');
+export const RUNS = join(HOME, 'runs');
+// The runs going on now, for `status` and `logs` in another window (the agent itself runs under the service).
+export const CURRENT = join(RUNS, 'current.json');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+
+// ---- live preview tokens (same format as apps/api/src/livepreview.ts) ------------------------------------------------
+const mac = (key, body) => createHmac('sha256', key).update(body).digest('base64url');
+export function signToken(key, claims) {
+  const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  return `${body}.${mac(key, body)}`;
+}
+export function verifyToken(key, token, now = Date.now()) {
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig) return null;
+  const want = Buffer.from(mac(key, body));
+  const got = Buffer.from(sig);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  try {
+    const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return typeof c.m === 'number' && typeof c.t === 'number' && typeof c.exp === 'number' && c.exp > now ? c : null;
+  } catch { return null; }
+}
+
+// ---- fixed preview addresses (OP #552, plan #475 phase 3; same rules as apps/api/src/previewaddress.ts) ------------------------
+export const PREVIEW_COOKIE = 'op_preview';
+export const PREVIEW_COOKIE_S = 8 * 3600;
+export function verifyPreviewToken(key, token, now = Date.now()) {
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig) return null;
+  const want = Buffer.from(mac(key, body));
+  const got = Buffer.from(sig);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  try {
+    const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return c.k === 'pv' && [c.m, c.p, c.u, c.exp].every((n) => typeof n === 'number') && c.exp > now ? c : null;
+  } catch { return null; }
+}
+export function signPreviewToken(key, claims) {
+  const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  return `${body}.${mac(key, body)}`;
+}
+const domainOf = (d) => String(d || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+// OP #557: a feature's version has a number above FEATURE_BASE and its own prefix `f<n>`.
+export const FEATURE_BASE = 100_000_000;
+export const versionHost = (label, number, domain) => `${number > FEATURE_BASE ? `f${number - FEATURE_BASE}` : `t${number}`}--${label}.${domainOf(domain)}`;
+// Which address a request is for: the project's switcher (`<label>.<domain>`) or one version (`t<n>--<label>.<domain>`).
+export function parseHost(hostHeader, domain) {
+  const d = domainOf(domain);
+  const host = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '');
+  if (!d || !host.endsWith(`.${d}`)) return null;
+  const first = host.slice(0, -(d.length + 1));
+  const v = /^t(\d{1,9})--([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(first);
+  if (v) return { kind: 'version', label: v[2], number: Number(v[1]) };
+  const f = /^f(\d{1,8})--([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(first);
+  if (f) return { kind: 'version', label: f[2], number: FEATURE_BASE + Number(f[1]) };
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(first) ? { kind: 'switcher', label: first } : null;
+}
+export const safePath = (p) => (typeof p === 'string' && /^\/(?!\/)[^\s\\]*$/.test(p) ? p : null);
+// noindex on everything; a version may be framed by its switcher and by OpenPocket only. The app's own frame blockers go.
+export function previewHeaders(upstream, i) {
+  const out = { ...upstream };
+  delete out['x-frame-options'];
+  const ancestors = [`https://${i.switcherHost}`, i.openpocketUrl ? new URL(i.openpocketUrl).origin : null].filter(Boolean).join(' ');
+  const csp = out['content-security-policy'];
+  out['content-security-policy'] = csp ? [].concat(csp, `frame-ancestors ${ancestors}`) : `frame-ancestors ${ancestors}`;
+  out['x-robots-tag'] = 'noindex, nofollow';
+  out['referrer-policy'] = 'no-referrer';
+  return out;
+}
+// The cookie header without ours: the app never sees OpenPocket's sign-in.
+export const stripPreviewCookie = (cookie) => (cookie || '').split(';').map((c) => c.trim()).filter((c) => c && !c.startsWith(`${PREVIEW_COOKIE}=`)).join('; ');
+// What the switcher shows for each version of a project: the listed ones from OpenPocket joined with this host's slots.
+export function switcherState(project, slots, domain) {
+  return project.versions.map((v) => {
+    const s = slots.get(v.taskId);
+    const state = s?.state === 'warm' ? 'warm' : s?.state === 'starting' ? 'starting' : s?.state === 'failed' ? 'failed' : 'cold';
+    return { taskId: v.taskId, number: v.number, title: v.title, feature: v.number > FEATURE_BASE, state, reason: state === 'failed' ? s.reason ?? null : null, host: versionHost(project.label, v.number, domain) };
+  });
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// The page at the fixed address: a slim bar with the dropdown and the picked version in an iframe. The query keeps
+// `task` and `path`, so the address can be shared and the back button works. Versions are filled from /__op/state.
+export function switcherHtml(i) {
+  return String.raw`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>${esc(i.label)} previews</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1b1d21;--mut:#5b6270;--bar:#f3f4f6;--line:#d4d7dd;--bad:#a4281f;--ok:#1c6b3a}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#eceef2;--mut:#a3aab8;--bar:#1d2026;--line:#363b45;--bad:#ff9d94;--ok:#7fd69a}}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-weight:600}select{min-width:0;flex:1 1 260px;max-width:520px;padding:6px 8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+#state{color:var(--mut)}#state.failed{color:var(--bad)}#state.warm{color:var(--ok)}
+a,button{color:inherit;font:inherit}button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);cursor:pointer}
+main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+#msg{text-align:center;padding:24px;max-width:520px}
+</style></head><body>
+<header><b>${esc(i.label)}</b><select id="pick" aria-label="Version"></select><span id="state" role="status" aria-live="polite"></span><button id="retry" hidden>Try again</button><a id="tab" target="_blank" rel="noopener" hidden>Open alone</a></header>
+<main><div id="msg">Loading versions…</div><iframe id="frame" title="Preview" hidden></iframe></main>
+<script>
+(function(){
+var q=new URLSearchParams(location.search),pick=document.getElementById('pick'),frame=document.getElementById('frame'),msg=document.getElementById('msg'),st=document.getElementById('state'),retry=document.getElementById('retry'),tab=document.getElementById('tab');
+var versions=[],cur=Number(q.get('task'))||null,asked={},shown=null,path=q.get('path')||'/';
+if(!/^\/(?!\/)[^\s\\]*$/.test(path))path='/';
+function nm(v){return v.feature?'Whole feature #'+(v.number-100000000):'#'+v.number;}
+function label(v){return nm(v)+' '+v.title+' ('+(v.state==='warm'?'ready':v.state==='starting'?'starting':v.state==='failed'?'failed':'not started')+')';}
+function build(){var keep=cur;pick.textContent='';if(!versions.length){var o=document.createElement('option');o.textContent='No versions need a preview';pick.appendChild(o);pick.disabled=true;return;}pick.disabled=false;versions.forEach(function(v){var o=document.createElement('option');o.value=v.number;o.textContent=label(v);pick.appendChild(o);});if(!cur||!versions.some(function(v){return v.number===cur;}))cur=versions[0].number;pick.value=cur;}
+function show(){var v=versions.find(function(x){return x.number===cur;});if(!v){frame.hidden=true;msg.hidden=false;msg.textContent=versions.length?'Pick a version.':'No versions need a preview right now.';st.textContent='';st.className='';retry.hidden=tab.hidden=true;return;}
+st.className=v.state;st.textContent=v.state==='warm'?'Ready':v.state==='starting'?'Starting…':v.state==='failed'?'Failed':'Starting…';retry.hidden=v.state!=='failed';
+var url='https://'+v.host+path;
+if(v.state==='warm'){msg.hidden=true;frame.hidden=false;if(shown!==v.number){shown=v.number;frame.src=url;}tab.href=url;tab.hidden=false;return;}
+frame.hidden=true;tab.hidden=true;shown=null;msg.hidden=false;
+if(v.state==='failed'){msg.textContent=nm(v)+' did not start'+(v.reason?': '+v.reason:'.');return;}
+msg.textContent='Starting '+nm(v)+', about 40 seconds. This page switches when it is ready.';
+if(!asked[v.number]){asked[v.number]=1;fetch('/__op/open?task='+v.number,{method:'POST'}).catch(function(){});}}
+function poll(){fetch('/__op/state').then(function(r){if(r.status===401){location.reload();throw 0;}return r.json();}).then(function(j){versions=j.versions;build();show();}).catch(function(){}).then(function(){setTimeout(poll,2000);});}
+pick.onchange=function(){cur=Number(pick.value);shown=null;path='/';var u=new URL(location.href);u.searchParams.set('task',cur);u.searchParams.delete('path');history.pushState({task:cur},'',u);show();};
+retry.onclick=function(){asked[cur]=0;fetch('/__op/open?task='+cur+'&retry=1',{method:'POST'}).catch(function(){});show();};
+window.onpopstate=function(){var p=new URLSearchParams(location.search);cur=Number(p.get('task'))||cur;path=p.get('path')||'/';shown=null;if(versions.length){pick.value=cur;show();}};
+poll();
+})();
+</script></body></html>`;
+}
+const startingHtml = (n) => `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3"><meta name="robots" content="noindex"><title>Starting</title><body style="font:16px system-ui;padding:2rem">Starting #${Number(n)}…`;
+
+// ---- pure helpers (tested) -------------------------------------------------------------------------------------------
+export const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '__');
+export const workDir = (repo, taskId, home = HOME) => join(home, 'work', safeName(repo), String(taskId));
+export const gitEnv = (dir) => (dir.endsWith('.git') ? { ...process.env, GIT_DIR: dir } : process.env);
+export const mirrorDir = (repo, home = HOME) => join(home, 'mirrors', `${safeName(repo)}.git`);
+
+// The command that starts a dev server on a port, from package.json scripts. Null: nothing to run.
+export function devCommand(pkg, port) {
+  const scripts = pkg?.scripts ?? {};
+  const name = scripts.dev ? 'dev' : scripts.start ? 'start' : null;
+  if (!name) return null;
+  const body = String(scripts[name]);
+  // Vite and Next take the port and host on the command line; everything else reads PORT and HOST.
+  const extra = /\bvite\b/.test(body) ? ['--', '--port', String(port), '--host', '127.0.0.1', '--strictPort'] : /\bnext\b/.test(body) ? ['--', '-p', String(port), '-H', '127.0.0.1'] : [];
+  return { cmd: 'npm', args: ['run', name, ...extra], env: { PORT: String(port), HOST: '127.0.0.1' } };
+}
+
+// OP #597: a project says how its preview starts with a file in the repo, `.openpocket/dev.sh`. It is run by bash in the
+// version's folder with PORT and HOST (serve the app there), OPENPOCKET_API_PORT (a free port for a second process),
+// OPENPOCKET_PREVIEW_TASK and the slot's settings. It wins over package.json scripts. Null: no such file.
+export const START_SCRIPT = '.openpocket/dev.sh';
+export function startScriptCommand(dir, port) {
+  if (!existsSync(join(dir, START_SCRIPT))) return null;
+  return { cmd: 'bash', args: [START_SCRIPT], env: { PORT: String(port), HOST: '127.0.0.1', OPENPOCKET_API_PORT: String(port + 2000) } };
+}
+// The command for a folder: its start script, else the package.json scripts.
+export function startCommand(dir, port) {
+  const script = startScriptCommand(dir, port);
+  if (script) return script;
+  if (!existsSync(join(dir, 'package.json'))) throw new Error(`This project has no ${START_SCRIPT} and no package.json to run.`);
+  const cmd = devCommand(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')), port);
+  if (!cmd) throw new Error(`This project has no ${START_SCRIPT}, and no dev or start script.`);
+  return cmd;
+}
+
+// What cloudflared prints for a quick tunnel.
+export const quickUrl = (text) => /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(text)?.[0] ?? null;
+
+export function cloudflaredAsset(os = platform(), cpu = arch()) {
+  const a = cpu === 'arm64' ? 'arm64' : 'amd64';
+  if (os === 'linux') return { name: `cloudflared-linux-${a}`, tgz: false };
+  if (os === 'darwin') return { name: `cloudflared-darwin-${a}.tgz`, tgz: true };
+  if (os === 'win32') return { name: `cloudflared-windows-${a}.exe`, tgz: false };
+  return null;
+}
+
+// The prompt of a coding run: same words as the workflow's, with the file locations of this machine.
+export function buildPrompt(job, briefFile, prFile, mergeConflict) {
+  const p = job.payload;
+  return [
+    `This task comes from OpenPocket. Read the brief in ${briefFile} and do it,`,
+    'following CLAUDE.md, in particular its section on sessions started by OpenPocket.',
+    'If the brief is a follow-up, the earlier work is already on this branch: read it with',
+    `git log and git diff ${p.defaultBranch}... before changing anything.`,
+    mergeConflict ? `FIRST, before anything else: the branch is in the middle of merging ${p.defaultBranch} and these files conflict: see git status. Resolve every conflict keeping both sides' behaviour, run the repo checks, and commit the merge.` : '',
+    // OP #557 (fast mode): how many checks this round runs. The full run on the feature before staging or prod happens elsewhere.
+    p.checks === 'none' ? 'Fast mode: run no checks this round (no typecheck, lint or tests); commit when the change is done. Full checks run later, before staging or prod.' : '',
+    p.checks === 'cheap' ? 'Fast mode: run only the cheap checks: the typecheck and the linter if the repo has them, and the tests of the files you changed (not the whole suite). Skip the build. Full checks run later, before staging or prod.' : '',
+    `You are already on the branch ${p.branch}. Commit your work to it. Do not push,`,
+    'do not open a pull request, do not merge: OpenPocket does that after you finish.',
+    `Start every commit message subject with "OpenPocket #${p.taskId}: " followed by what the commit does.`,
+    `When done, write to ${prFile}: for a new task, a pull request description (what changed, how to check it, anything left open);`,
+    'for a follow-up, a short note of what this round changed.',
+    'If the change is to something that runs in a browser, end your final message with a line "OpenPocket-Preview-Path: /route"',
+    '(path only, like /settings/billing). Leave it out when nothing has a route.',
+    'If your final answer has something the person must do or know, add one line per item, "OpenPocket-Todo: <short plain sentence>".',
+    'If the person has to do something outside the browser, add lines, in order, "OpenPocket-Step: <one short instruction>", with every command in `backticks`.',
+    'If the task cannot work until the owner does something by hand, add "OpenPocket-Manual: <one step>" lines and "OpenPocket-Secret: <NAME>" for each missing secret.',
+    '"OpenPocket-Safe: <plain sentence>" says whether merging is safe.',
+  ].filter(Boolean).join('\n');
+}
+
+// Reads a stream-json line of Claude Code into what OpenPocket wants (progress events and the final result).
+export function readStreamLine(line) {
+  let j;
+  try { j = JSON.parse(line); } catch { return null; }
+  if (j.type === 'assistant') {
+    const uses = (j.message?.content ?? []).filter((c) => c.type === 'tool_use');
+    return uses.length ? { kind: 'tools', tools: uses.map((u) => ({ tool: u.name, description: describeTool(u) })) } : null;
+  }
+  if (j.type === 'result') return { kind: 'result', ok: j.subtype === 'success' && !j.is_error, text: String(j.result ?? ''), usage: j.usage ?? null, cost: j.total_cost_usd ?? null, turns: j.num_turns ?? null, durationMs: j.duration_ms ?? null, apiMs: j.duration_api_ms ?? null, model: mainModel(j.modelUsage) };
+  return null;
+}
+// The run log's text for one stream-json line of Claude Code: what it says, the commands it runs and what they print.
+export function logLines(line, outputChars = 4000) {
+  let j;
+  try { j = JSON.parse(line); } catch { return String(line).trim() ? [String(line)] : []; }
+  const out = [];
+  const clip = (t, n) => { const x = String(t ?? ''); return x.length > n ? `${x.slice(0, n)}\n… (${x.length - n} more characters)` : x; };
+  if (j.type === 'system' && j.subtype === 'init') out.push(`Claude Code session started${j.model ? ` (${j.model})` : ''}`);
+  if (j.type === 'assistant') {
+    for (const c of j.message?.content ?? []) {
+      if (c.type === 'text' && c.text?.trim()) out.push(`claude: ${c.text.trim()}`);
+      if (c.type === 'tool_use') out.push(c.name === 'Bash' ? `$ ${describeTool(c)}` : `> ${c.name} ${describeTool(c)}`.trimEnd());
+    }
+  }
+  if (j.type === 'user') {
+    for (const c of Array.isArray(j.message?.content) ? j.message.content : []) {
+      if (c.type !== 'tool_result') continue;
+      const text = Array.isArray(c.content) ? c.content.map((x) => (x.type === 'text' ? x.text : '')).join('\n') : String(c.content ?? '');
+      if (c.is_error) out.push(`FAILED: ${clip(text, outputChars).trim() || 'the step failed'}`);
+      else if (text.trim()) out.push(clip(text, outputChars).replace(/^/gm, '  ').trimEnd());
+    }
+  }
+  if (j.type === 'result') {
+    const ok = j.subtype === 'success' && !j.is_error;
+    out.push(`${ok ? 'Claude Code session finished' : `ERROR: the Claude Code session ended with ${j.subtype ?? 'an error'}`}${j.num_turns ? `, ${j.num_turns} turns` : ''}${j.duration_ms ? `, ${Math.round(j.duration_ms / 60000)} min` : ''}`);
+  }
+  return out;
+}
+
+// Grok rounds (OP #535) run through the opencode CLI: `opencode run --format json` prints one JSON event per line.
+// Reads one line into progress events, the final text, tokens and cost, and errors. Unknown lines are ignored.
+export function readOpencodeLine(line) {
+  let j;
+  try { j = JSON.parse(line); } catch { return null; }
+  const part = j.part ?? {};
+  if (j.type === 'tool_use') return { kind: 'tools', tools: [{ tool: String(part.tool ?? ''), description: describeTool({ input: part.state?.input ?? {} }) }], failed: part.state?.status === 'error', output: String(part.state?.output ?? part.state?.error ?? '') };
+  if (j.type === 'text' && String(part.text ?? '').trim()) return { kind: 'text', text: String(part.text) };
+  if (j.type === 'step_finish') {
+    const t = part.tokens ?? {};
+    return { kind: 'step', cost: typeof part.cost === 'number' ? part.cost : 0, input: t.input ?? 0, output: (t.output ?? 0) + (t.reasoning ?? 0), cacheRead: t.cache?.read ?? 0, cacheWrite: t.cache?.write ?? 0 };
+  }
+  if (j.type === 'error') return { kind: 'error', text: String(j.error?.data?.message ?? j.error?.message ?? j.error?.name ?? JSON.stringify(j.error ?? {})) };
+  return null;
+}
+
+// Adds one opencode event to a Grok session's running total (pure, for the tests).
+export function addOpencodeEvent(acc, ev) {
+  if (!ev) return acc;
+  if (ev.kind === 'text') acc.text = ev.text;
+  if (ev.kind === 'error') acc.error = ev.text;
+  if (ev.kind === 'step') {
+    acc.turns += 1; acc.cost += ev.cost; acc.usage.input_tokens += ev.input; acc.usage.output_tokens += ev.output;
+    acc.usage.cache_read_input_tokens += ev.cacheRead; acc.usage.cache_creation_input_tokens += ev.cacheWrite;
+  }
+  return acc;
+}
+export const emptyGrokRun = () => ({ text: '', error: '', turns: 0, cost: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+
+function describeTool(u) {
+  const i = u.input ?? {};
+  return String(i.command ?? i.file_path ?? i.pattern ?? i.url ?? i.query ?? i.description ?? '').slice(0, 300);
+}
+
+// ---- config ----------------------------------------------------------------------------------------------------------
+const loadConfig = () => (existsSync(CONFIG) ? JSON.parse(readFileSync(CONFIG, 'utf8')) : null);
+function saveConfig(c) { mkdirSync(HOME, { recursive: true }); writeFileSync(CONFIG, JSON.stringify(c, null, 2)); try { chmodSync(CONFIG, 0o600); } catch { /* windows */ } }
+
+// ---- talking to OpenPocket -------------------------------------------------------------------------------------------
+class Api {
+  constructor(url, credential) { this.url = url.replace(/\/$/, ''); this.credential = credential; }
+  async call(path, { method = 'GET', body, signal, text } = {}) {
+    const res = await fetch(`${this.url}/runner${path}`, { method, signal, headers: { ...(this.credential ? { Authorization: `Bearer ${this.credential}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    if (res.status === 204) return null;
+    if (!res.ok) { const e = new Error(`${method} ${path}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
+    return text ? res.text() : res.json();
+  }
+}
+
+// ---- pair ------------------------------------------------------------------------------------------------------------
+async function pair(args) {
+  const url = args.url, code = args.code;
+  if (!url || !code) throw new Error('Usage: pair --url <OpenPocket URL> --code <pairing code>');
+  const api = new Api(url);
+  const out = await api.call('/register', { method: 'POST', body: { code } });
+  saveConfig({ url: api.url, credential: out.credential, machineId: out.machineId, name: out.name });
+  log(`Paired as "${out.name}". Credential saved in ${CONFIG}.`);
+  // Under npx the file lives in a temporary cache: keep a stable copy for autostart.
+  try { mkdirSync(HOME, { recursive: true }); const dest = join(HOME, 'agent.mjs'); if (process.argv[1] !== dest) copyFileSync(process.argv[1], dest); process.argv[1] = dest; } catch (err) { log('could not keep a copy of the agent:', err.message); }
+  const started = installAutostart();
+  if (!started) {
+    log('Could not set up autostart on this system; starting the agent now. Keep this window open or run: node ' + process.argv[1] + ' run');
+    await run();
+  } else log('The agent starts by itself at boot (Linux) or login (macOS), restarts if it crashes, and is running now. Everything else is set on the Machines page.');
+}
+
+// macOS only, needs root: run as a LaunchDaemon so the agent starts at boot even when nobody logs in (FileVault, no automatic login).
+// Run it as: sudo node ~/.openpocket/agent.mjs install-service --daemon
+function installDaemon() {
+  if (platform() !== 'darwin') throw new Error('--daemon is for macOS. On Linux the agent already starts at boot (systemd with linger).');
+  if (process.getuid?.() !== 0 || !process.env.SUDO_USER) throw new Error('Run it with sudo from your own account: sudo node ' + process.argv[1] + ' install-service --daemon');
+  const user = process.env.SUDO_USER, home = `/Users/${user}`, oh = join(home, '.openpocket');
+  const file = join(oh, 'agent.mjs'), plist = '/Library/LaunchDaemons/com.openpocket.agent.plist';
+  if (!existsSync(file)) throw new Error(`${file} not found: pair the agent first.`);
+  writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.openpocket.agent</string>\n<key>UserName</key><string>${user}</string>\n<key>ProgramArguments</key><array><string>${process.execPath}</string><string>${file}</string><string>run</string></array>\n<key>EnvironmentVariables</key><dict><key>HOME</key><string>${home}</string><key>OPENPOCKET_HOME</key><string>${oh}</string><key>PATH</key><string>${process.env.PATH}</string><key>OPENPOCKET_SERVICE</key><string>launchdaemon</string></dict>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>${join(oh, 'agent.log')}</string><key>StandardErrorPath</key><string>${join(oh, 'agent.log')}</string>\n</dict></plist>\n`);
+  execFileSync('chown', ['root:wheel', plist]); execFileSync('chmod', ['644', plist]);
+  const agentPlist = join(home, 'Library', 'LaunchAgents', 'com.openpocket.agent.plist');
+  try { execFileSync('launchctl', ['bootout', `gui/${execFileSync('id', ['-u', user]).toString().trim()}/com.openpocket.agent`], { stdio: 'ignore' }); } catch { /* not loaded */ }
+  rmSync(agentPlist, { force: true });
+  try { execFileSync('launchctl', ['bootout', 'system/com.openpocket.agent'], { stdio: 'ignore' }); } catch { /* not loaded */ }
+  execFileSync('launchctl', ['bootstrap', 'system', plist]);
+  log('Installed as a LaunchDaemon: the agent now starts at boot, before anyone logs in, and restarts if it crashes.');
+}
+
+// Starts at login with the system's own service manager: systemd user unit on Linux, launchd on macOS.
+function installAutostart() {
+  const node = process.execPath, file = process.argv[1];
+  try {
+    if (platform() === 'linux') {
+      const dir = join(homedir(), '.config', 'systemd', 'user');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'openpocket-agent.service'), `[Unit]\nDescription=OpenPocket agent\nAfter=network-online.target\n\n[Service]\nExecStart=${node} ${file} run\nRestart=always\nRestartSec=5\nEnvironment=PATH=${process.env.PATH}\nEnvironment=OPENPOCKET_SERVICE=systemd\n\n[Install]\nWantedBy=default.target\n`);
+      execFileSync('systemctl', ['--user', 'daemon-reload']);
+      execFileSync('systemctl', ['--user', 'enable', '--now', 'openpocket-agent.service']);
+      try { execFileSync('loginctl', ['enable-linger', process.env.USER || '']); } catch { /* keeps running when logged out, if allowed */ }
+      return true;
+    }
+    if (platform() === 'darwin') {
+      const plist = join(homedir(), 'Library', 'LaunchAgents', 'com.openpocket.agent.plist');
+      mkdirSync(dirname(plist), { recursive: true });
+      writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.openpocket.agent</string>\n<key>ProgramArguments</key><array><string>${node}</string><string>${file}</string><string>run</string></array>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>${process.env.PATH}</string><key>OPENPOCKET_SERVICE</key><string>launchd</string></dict>\n<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>\n<key>StandardOutPath</key><string>${join(HOME, 'agent.log')}</string><key>StandardErrorPath</key><string>${join(HOME, 'agent.log')}</string>\n</dict></plist>\n`);
+      try { execFileSync('launchctl', ['unload', plist], { stdio: 'ignore' }); } catch { /* not loaded */ }
+      execFileSync('launchctl', ['load', plist]);
+      return true;
+    }
+  } catch (err) { log('autostart failed:', err.message); }
+  return false;
+}
+
+// ---- the run log -------------------------------------------------------------------------------------------------------
+// Every line goes to ~/.openpocket/runs/<job>/run.log at once and to OpenPocket every two seconds (and at each phase).
+// A failed send keeps its text for the next one (up to 1 MB), so a short network gap loses nothing.
+export class RunLog {
+  constructor(file, send, { everyMs = 2000 } = {}) {
+    this.file = file; this.send = send; this.buf = ''; this.phase = null; this.phaseSent = true; this.sending = null;
+    mkdirSync(dirname(file), { recursive: true });
+    this.timer = everyMs ? setInterval(() => void this.flush(), everyMs) : null;
+    this.timer?.unref?.();
+  }
+  line(text) {
+    const stamp = new Date().toISOString().slice(11, 19);
+    const body = String(text ?? '').replace(/\r/g, '').split('\n').map((l) => `${stamp} ${l}`).join('\n') + '\n';
+    try { appendFileSync(this.file, body); } catch { /* the disk is full: OpenPocket still gets it */ }
+    this.buf = (this.buf + body).slice(-1024 * 1024);
+  }
+  setPhase(phase, title) {
+    this.phase = phase; this.phaseSent = false;
+    this.line(`== ${title} ==`);
+    void this.flush();
+  }
+  async flush() {
+    if (this.sending) return this.sending;
+    if (!this.buf && this.phaseSent) return;
+    const text = this.buf, phase = this.phase;
+    this.buf = ''; this.phaseSent = true;
+    this.sending = Promise.resolve(this.send({ text, phase })).catch(() => { this.buf = (text + this.buf).slice(-1024 * 1024); this.phaseSent = false; }).finally(() => { this.sending = null; });
+    return this.sending;
+  }
+  async close() { if (this.timer) clearInterval(this.timer); await this.sending; await this.flush(); }
+}
+
+// Last lines of command output, for the log.
+const tailText = (t, n = 6000) => { const x = String(t ?? '').trimEnd(); return x.length > n ? `…${x.slice(-n)}` : x; };
+
+// The lease is renewed three times per lease (OpenPocket gives 60 s), at most every 30 s.
+export const renewEvery = (leaseSeconds) => Math.max(5000, Math.min(30000, Math.floor(((Number(leaseSeconds) || 60) * 1000) / 3)));
+
+// ---- preview slots (OP #551, plan #475 phase 2 and 5) ---------------------------------------------------------------------
+// A preview host keeps a few versions (task branches) of the projects it serves running, so opening one is instant. OpenPocket
+// decides which (previewhost.ts) and says so in each heartbeat; this side only does it: a worktree per version cut from the
+// project's mirror, one shared dependency cache per project, a dev server per version, follow new commits without a rebuild.
+// Nothing here runs for a machine that is not a preview host, or for a project it does not serve.
+export const previewDir = (repo, taskId, home = HOME) => join(home, 'preview', safeName(repo), String(taskId));
+// OP #596 (plan #590 part 2): what a version's dev server prints is kept in a file beside the versions, outside the project:
+// ~/.openpocket/preview/<owner__repo>/<task id>.log (the version itself is ~/.openpocket/preview/<owner__repo>/<task id>/).
+// Last 100 KB, removed 7 days after the last write. The tail of it is the failure reason OpenPocket shows to people who manage machines.
+export const previewLog = (repo, taskId, home = HOME) => join(home, 'preview', safeName(repo), `${taskId}.log`);
+export const LOG_KEEP = 100 * 1024;
+export const LOG_DAYS = 7;
+export function trimLog(file, keep = LOG_KEEP) {
+  const b = readFileSync(file);
+  if (b.length > keep) writeFileSync(file, b.subarray(b.length - keep));
+}
+export function appendLog(file, chunk, keep = LOG_KEEP) {
+  appendFileSync(file, chunk);
+  if (statSync(file).size > keep * 2) trimLog(file, keep);
+}
+// The last lines of a log, secrets the version was started with blanked out, short enough for one heartbeat.
+export function logTail(file, secretValues = [], lines = 10, chars = 900) {
+  if (!existsSync(file)) return '';
+  let text = readFileSync(file, 'utf8').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  for (const v of secretValues) if (typeof v === 'string' && v.length >= 6) text = text.split(v).join('***');
+  return text.trim().split('\n').slice(-lines).join('\n').slice(-chars);
+}
+export function pruneLogs(home = HOME, now = Date.now(), days = LOG_DAYS) {
+  const root = join(home, 'preview');
+  if (!existsSync(root)) return 0;
+  let n = 0;
+  for (const d of readdirSync(root)) {
+    const dir = join(root, d);
+    let names = [];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const f of names.filter((x) => x.endsWith('.log'))) {
+      try { if (now - statSync(join(dir, f)).mtimeMs > days * 86_400_000) { rmSync(join(dir, f), { force: true }); n++; } } catch { /* gone */ }
+    }
+  }
+  return n;
+}
+export const SLOT_PORT_BASE = 44000;
+// A port per version: its own, unless that one is taken by another version.
+export function slotPort(taskId, taken = []) {
+  let p = SLOT_PORT_BASE + (taskId % 1000);
+  while (taken.includes(p)) p = SLOT_PORT_BASE + ((p - SLOT_PORT_BASE + 1) % 2000);
+  return p;
+}
+export const lockFileOf = (dir) => ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'].map((f) => join(dir, f)).find(existsSync) ?? null;
+export const lockHash = (dir) => { const f = lockFileOf(dir); return f ? sha(readFileSync(f)) : null; };
+
+// -- preview secrets: sealed to this machine's key by OpenPocket, kept sealed on disk (plan #475 Q11) --
+const INFO = Buffer.from('openpocket-preview-secrets-v1');
+const PREVIEW_KEY = (home = HOME) => join(home, 'preview-key.json');
+const PREVIEW_SECRETS = (home = HOME) => join(home, 'preview-secrets.json');
+const writePrivate = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, { mode: 0o600 }); try { chmodSync(file, 0o600); } catch { /* windows */ } };
+// The x25519 key pair of this machine. The private half stays in a 0600 file and never leaves.
+export function previewKeys(home = HOME) {
+  const f = PREVIEW_KEY(home);
+  if (existsSync(f)) { try { const k = JSON.parse(readFileSync(f, 'utf8')); if (k.publicKey && k.privateKey) return k; } catch { /* make a new one */ } }
+  const { publicKey, privateKey } = generateKeyPairSync('x25519');
+  const k = { publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64') };
+  writePrivate(f, JSON.stringify(k));
+  return k;
+}
+export function openSealed(privateKeyB64, s) {
+  const priv = createPrivateKey({ key: Buffer.from(privateKeyB64, 'base64'), format: 'der', type: 'pkcs8' });
+  const pub = createPublicKey({ key: Buffer.from(s.epk, 'base64'), format: 'der', type: 'spki' });
+  const key = Buffer.from(hkdfSync('sha256', diffieHellman({ privateKey: priv, publicKey: pub }), Buffer.alloc(0), INFO, 32));
+  const d = createDecipheriv('aes-256-gcm', key, Buffer.from(s.iv, 'base64'));
+  d.setAuthTag(Buffer.from(s.tag, 'base64'));
+  return JSON.parse(Buffer.concat([d.update(Buffer.from(s.ct, 'base64')), d.final()]).toString('utf8'));
+}
+// What is on disk: { "<projectId>": { digest, sealed } }, still sealed. Only this machine's private key reads it.
+export function storeSecrets(bundle, keep = null, home = HOME) {
+  const f = PREVIEW_SECRETS(home);
+  let cur = {};
+  try { cur = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}; } catch { cur = {}; }
+  if (keep) for (const id of Object.keys(cur)) if (!keep.includes(id)) delete cur[id];
+  for (const [id, b] of Object.entries(bundle ?? {})) if (b && typeof b.digest === 'string' && b.sealed) cur[id] = { digest: b.digest, sealed: b.sealed };
+  writePrivate(f, JSON.stringify(cur));
+  return cur;
+}
+export const secretDigests = (home = HOME) => { try { return Object.fromEntries(Object.entries(JSON.parse(readFileSync(PREVIEW_SECRETS(home), 'utf8'))).map(([id, b]) => [id, b.digest])); } catch { return {}; } };
+export function readSecrets(projectId, home = HOME) {
+  try {
+    const b = JSON.parse(readFileSync(PREVIEW_SECRETS(home), 'utf8'))[String(projectId)];
+    return b ? openSealed(previewKeys(home).privateKey, b.sealed) : {};
+  } catch { return {}; }
+}
+// The environment of a slot: the project's preview secrets, then the host's own lines. A secret never wins over those, and
+// APP_ENV is always preview. Prod's secrets are never on this machine for this to mix up.
+export const slotEnv = (secrets, own) => ({ ...secrets, ...own, APP_ENV: 'preview' });
+
+const RETRY_MS = 120_000;
+const killTree = (proc) => { if (!proc?.pid) return; try { process.kill(-proc.pid, 'SIGTERM'); } catch { try { proc.kill(); } catch { /* gone */ } } };
+
+class PreviewSlots {
+  constructor(agent) {
+    this.agent = agent;
+    this.slots = new Map(); // taskId -> slot
+    this.queue = Promise.resolve();
+    this.pending = new Set();
+    this.active = false; // set once OpenPocket has told this machine it serves previews
+    this.routes = null; // OP #552: { domain, opener, projects: [{ projectId, label, repo, versions }] }
+    this.dbs = new Map(); // taskId -> { digest, env } the database url of a version (preview data only, kept in memory)
+  }
+  taken() { return [...this.slots.values()].map((s) => s.port).filter(Boolean); }
+  // What goes into the heartbeat's load.slots.
+  report() {
+    return Object.fromEntries([...this.slots].map(([id, s]) => [id, { state: s.state, reason: s.reason ?? null, port: s.port ?? null, sha: s.sha ?? null, lastRequestAt: s.lastRequestAt ?? null, openedAt: s.openedAt ?? null, ...(s.dbDigest ? { db: s.dbDigest } : {}) }]));
+  }
+  // The proxy saw a request for this version (the switcher opened it).
+  touch(taskId, opened = false) { const s = this.slots.get(taskId); if (!s) return; s.lastRequestAt = Date.now(); if (opened) s.openedAt = Date.now(); }
+  // Someone asked for a version that is not running: a `cold` placeholder carries the request to OpenPocket in the next heartbeat.
+  ask(project, v, retry = false) {
+    const s = this.slots.get(v.taskId);
+    if (s) { s.openedAt = Date.now(); if (retry && s.state === 'failed') s.failedAt = 0; return; }
+    this.slots.set(v.taskId, { repo: project.repo, projectId: project.projectId, branch: null, number: v.number, dir: null, port: null, state: 'cold', reason: null, proc: null, sha: null, lockSha: null, lastRequestAt: null, openedAt: Date.now() });
+  }
+  portOf(taskId) { const s = this.slots.get(taskId); return s?.state === 'warm' ? s.port : null; }
+
+  // The heartbeat's answer. Null: this machine serves nothing (any more): everything running stops, worktrees stay.
+  apply(a) {
+    if (!a) { this.routes = null; if (this.slots.size) this.stopAll('This machine no longer serves previews.'); return; }
+    this.active = true;
+    this.routes = a.routes ?? null;
+    // Database urls of versions arrive sealed, once per change; a running version on another url restarts on the new one.
+    for (const [id, d] of Object.entries(a.slotDb ?? {})) {
+      const taskId = Number(id);
+      try {
+        if (d.sealed) this.dbs.set(taskId, { digest: d.digest, env: openSealed(previewKeys().privateKey, d.sealed) });
+        const have = this.dbs.get(taskId);
+        const s = this.slots.get(taskId);
+        if (have && s && s.state === 'warm' && (s.dbDigest ?? null) !== have.digest) this.enqueue(() => this.relaunch(taskId));
+      } catch (err) { log('preview db:', err.message); }
+    }
+    // Bundles OpenPocket sent are stored still sealed; a project it no longer lists has its bundle dropped.
+    try { if (a.secrets || a.secretDigests) storeSecrets(a.secrets, a.secretDigests ? Object.keys(a.secretDigests) : null); } catch (err) { log('preview secrets:', err.message); }
+    // OP #598: Try again on the Machines page: skip the two-minute wait for these.
+    for (const id of a.retry ?? []) { const s = this.slots.get(id); if (s && s.state === 'failed') s.failedAt = 0; }
+    for (const s of a.stop ?? []) this.stop(s.taskId, `Stopped: ${s.why}`);
+    for (const id of a.remove ?? []) this.remove(id);
+    for (const f of a.follow ?? []) this.enqueue(() => this.follow(f.taskId, f.sha));
+    for (const o of a.start ?? []) {
+      const s = this.slots.get(o.taskId);
+      if (this.pending.has(o.taskId)) continue;
+      // A version that failed is tried again after two minutes, not at every heartbeat.
+      if (s && (s.state === 'warm' || s.state === 'starting' || (s.state === 'failed' && Date.now() - (s.failedAt ?? 0) < RETRY_MS))) continue;
+      this.pending.add(o.taskId);
+      this.enqueue(() => this.start(o).finally(() => this.pending.delete(o.taskId)));
+    }
+  }
+  enqueue(fn) { this.queue = this.queue.then(fn).catch((err) => log('preview slot:', err.message)); }
+
+  async ensureMirror(repo) {
+    const mirror = mirrorDir(repo);
+    mkdirSync(dirname(mirror), { recursive: true });
+    if (!existsSync(mirror)) {
+      try { await execFileP('git', ['clone', '--bare', `https://github.com/${repo}.git`, mirror]); }
+      catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${repo}.git`, mirror]); }
+      await this.agent.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+    }
+    await this.agent.git(mirror, ['fetch', 'origin', '--prune']);
+    return mirror;
+  }
+
+  async start(o) {
+    try { pruneLogs(); } catch { /* best effort */ }
+    const dir = previewDir(o.repo, o.taskId);
+    const prev = this.slots.get(o.taskId);
+    const s = { taskId: o.taskId, repo: o.repo, projectId: o.projectId, branch: o.branch, number: o.number, dir, port: prev?.port ?? slotPort(o.taskId, this.taken()), state: 'starting', reason: null, proc: null, sha: prev?.sha ?? null, lockSha: prev?.lockSha ?? null, lastRequestAt: prev?.lastRequestAt ?? null, openedAt: prev?.openedAt ?? null };
+    this.slots.set(o.taskId, s);
+    try {
+      const mirror = await this.ensureMirror(o.repo);
+      const ref = `refs/remotes/origin/${o.branch}`;
+      if (!(await this.agent.git(mirror, ['rev-parse', '--verify', '--quiet', ref]).catch(() => ''))) throw new Error(`The branch ${o.branch} is not on GitHub yet.`);
+      // Detached: a version is read-only code, never a branch anyone commits on, so it cannot clash with a coding worktree.
+      if (!existsSync(dir)) { mkdirSync(dirname(dir), { recursive: true }); await this.agent.git(mirror, ['worktree', 'add', '--detach', dir, ref]); }
+      else await this.agent.git(dir, ['reset', '--hard', await this.agent.git(mirror, ['rev-parse', ref])]);
+      s.sha = await this.agent.git(dir, ['rev-parse', 'HEAD']);
+      await this.install(s);
+      await this.launch(s);
+    } catch (err) {
+      s.state = 'failed'; s.failedAt = Date.now(); s.reason = String(err.message ?? err).slice(0, 200);
+    }
+  }
+
+  // Dependencies come from the project's shared cache (installDeps): one install per lockfile change, not per version.
+  async install(s) {
+    await this.agent.installDeps(s.repo, s.dir, undefined, () => {});
+    s.lockSha = lockHash(s.dir);
+  }
+
+  async launch(s) {
+    const cmd = startCommand(s.dir, s.port);
+    s.state = 'starting'; s.reason = null;
+    const db = this.dbs.get(s.taskId);
+    s.dbDigest = db?.digest ?? null;
+    const env = slotEnv(readSecrets(s.projectId), { ...cmd.env, ...(db?.env ?? {}), OPENPOCKET_PREVIEW_TASK: String(s.number) });
+    const logFile = previewLog(s.repo, s.taskId);
+    mkdirSync(dirname(logFile), { recursive: true });
+    writeFileSync(logFile, `$ ${cmd.cmd} ${cmd.args.join(' ')}\n`);
+    s.proc = spawn(cmd.cmd, cmd.args, { cwd: s.dir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    const proc = s.proc;
+    const secretValues = Object.values(readSecrets(s.projectId) ?? {});
+    const keep = (chunk) => { try { appendLog(logFile, chunk); } catch { /* the log is a help, not a need */ } };
+    proc.stdout.on('data', keep); proc.stderr.on('data', keep);
+    const why = (first) => { const tail = logTail(logFile, secretValues); return tail ? `${first}\n${tail}` : first; };
+    proc.on('exit', () => { if (s.proc === proc && s.state !== 'evicted') { s.state = 'failed'; s.failedAt = Date.now(); s.reason = why('The dev server stopped.'); } });
+    for (let i = 0; i < 90 && s.state === 'starting' && s.proc === proc; i++) {
+      await sleep(1000);
+      if (await portOpen(s.port)) { s.state = 'warm'; s.lastRequestAt = s.lastRequestAt ?? null; return; }
+    }
+    if (s.state === 'starting') { killTree(proc); s.state = 'failed'; s.failedAt = Date.now(); s.reason = why('The dev server did not start in 90 seconds.'); }
+  }
+
+  // The version's database url changed (reset, or it arrived after the version started): same worktree, new process.
+  async relaunch(taskId) {
+    const s = this.slots.get(taskId);
+    if (!s || s.state !== 'warm') return;
+    killTree(s.proc);
+    s.proc = null;
+    await this.launch(s).catch((err) => { s.state = 'failed'; s.failedAt = Date.now(); s.reason = String(err.message ?? err).slice(0, 200); });
+  }
+
+  // The branch moved: fetch, reset the worktree, reinstall only when the lockfile changed. The dev server reloads by itself;
+  // it restarts only after a reinstall. No rebuild, no GitHub run.
+  async follow(taskId, sha) {
+    const s = this.slots.get(taskId);
+    if (!s || (s.state !== 'warm' && s.state !== 'starting') || s.sha === sha) return;
+    const mirror = await this.ensureMirror(s.repo);
+    const ref = `refs/remotes/origin/${s.branch}`;
+    await this.agent.git(s.dir, ['reset', '--hard', await this.agent.git(mirror, ['rev-parse', ref])]);
+    s.sha = await this.agent.git(s.dir, ['rev-parse', 'HEAD']);
+    const now = lockHash(s.dir);
+    if (now !== s.lockSha) {
+      rmSync(join(s.dir, 'node_modules'), { recursive: true, force: true });
+      killTree(s.proc);
+      s.proc = null;
+      await this.install(s);
+      await this.launch(s);
+    }
+  }
+
+  // Stops the process, keeps the worktree and its dependencies: starting it again takes seconds.
+  stop(taskId, why = 'Stopped') {
+    const s = this.slots.get(taskId);
+    if (!s) return;
+    const proc = s.proc; s.proc = null;
+    killTree(proc);
+    s.state = 'evicted'; s.reason = why;
+  }
+  stopAll(why) { for (const id of this.slots.keys()) this.stop(id, why); }
+  // The task ended (or the version sat unused for a week): process and worktree both go.
+  remove(taskId) {
+    const s = this.slots.get(taskId);
+    if (s) { killTree(s.proc); this.slots.delete(taskId); }
+    const dir = s?.dir ?? null;
+    if (dir && existsSync(dir)) {
+      const mirror = mirrorDir(s.repo);
+      void this.agent.git(mirror, ['worktree', 'remove', '--force', dir]).catch(() => rmSync(dir, { recursive: true, force: true }));
+    }
+  }
+  killAll() { for (const s of this.slots.values()) killTree(s.proc); }
+}
+
+// ---- the agent -------------------------------------------------------------------------------------------------------
+class Agent {
+  constructor(cfg) {
+    this.cfg = cfg;
+    this.api = new Api(cfg.url, cfg.credential);
+    this.key = sha(cfg.credential);
+    this.jobs = new Map(); // jobId -> { taskId, abort }
+    this.capacity = 1;
+    this.settings = { allowApp: false, allowSimulator: false, allowBrowser: false, keepAvailable: false, authMode: 'subscription' };
+    this.tunnel = { state: 'off', hostname: null, mode: null, reason: 'Waiting for the first heartbeat.' };
+    this.tunnelProc = null;
+    this.awakeProc = null; // caffeinate / systemd-inhibit holding the machine awake
+    this.awakeWhy = null;
+    this.awake = { state: 'off', reason: null };
+    this.grant = null;
+    this.previews = new Map(); // taskId -> { proc, port, state, reason, lastUse }
+    this.slots = new PreviewSlots(this); // preview host versions (OP #551)
+    this.opens = []; // OP #552: who opened which version, sent with the next heartbeat
+    this.stopped = false;
+    this.startedAt = new Date().toISOString();
+    // A fresh id per start (OP #532): with the job list and the uptime in every heartbeat, OpenPocket releases at once the jobs
+    // a previous start of the agent was running, instead of showing them as running here until a lease times out.
+    this.bootId = randomBytes(8).toString('hex');
+    this.power = { state: 'off', reason: null };
+    this.powerAsked = null;
+    // Last settings from OpenPocket: used at boot until the first heartbeat gets through (the network may come up late).
+    try { if (existsSync(SETTINGS)) this.settings = { ...this.settings, ...JSON.parse(readFileSync(SETTINGS, 'utf8')) }; } catch { /* ignore */ }
+  }
+
+  authMode() { return this.settings.authMode === 'api_key' && process.env.ANTHROPIC_API_KEY ? 'api_key' : 'subscription'; }
+
+  // ~/.openpocket/runs/current.json: what runs now, read by `status` and `logs`.
+  writeCurrent() {
+    const runs = [...this.jobs.entries()].map(([id, j]) => ({ jobId: id, taskId: j.taskId, title: j.title ?? '', repo: j.repo ?? '', branch: j.branch ?? '', startedAt: j.startedAt, phase: j.phase ?? null, log: j.logFile ?? null }));
+    try { mkdirSync(RUNS, { recursive: true }); writeFileSync(CURRENT, JSON.stringify({ pid: process.pid, machine: this.cfg.name, url: this.cfg.url, at: new Date().toISOString(), runs }, null, 2)); } catch { /* read-only home */ }
+  }
+
+  async heartbeat() {
+    const previews = {};
+    for (const [id, p] of this.previews) previews[id] = { state: p.state, reason: p.reason ?? null };
+    const host = this.slots.active || this.slots.slots.size > 0;
+    const body = { ...(host ? { previewKey: previewKeys().publicKey, previewDigests: secretDigests() } : {}), version: VERSION, authMode: this.authMode(), wantTunnel: this.settings.allowApp, jobs: [...this.jobs.keys()], bootId: this.bootId, uptime: Math.round(process.uptime() * 10) / 10, load: { startedAt: this.startedAt, bootAt: new Date(Date.now() - uptime() * 1000).toISOString(), service: process.env.OPENPOCKET_SERVICE || null, power: this.power, running: this.jobs.size, capacity: this.capacity, platform: platform(), tunnel: this.tunnel, awake: this.awake, previews, ...(host ? { slots: this.slots.report() } : {}) } };
+    const opens = this.opens.splice(0, 200);
+    if (opens.length) body.previewOpens = opens;
+    let hb;
+    try { hb = await this.api.call('/heartbeat', { method: 'POST', body }); } catch (err) { this.opens.unshift(...opens); throw err; }
+    this.capacity = hb.capacity ?? this.capacity;
+    if (hb.settings) { this.settings = hb.settings; try { writeFileSync(SETTINGS, JSON.stringify(hb.settings)); } catch { /* read-only home */ } }
+    this.disabled = !!hb.disabled;
+    this.syncAwake();
+    this.syncPower();
+    for (const id of hb.stop ?? []) this.jobs.get(id)?.abort('stopped from OpenPocket');
+    if (hb.tunnel) this.grant = hb.tunnel;
+    await this.manageTunnel().catch((err) => { this.tunnel = { state: 'down', hostname: this.tunnel.hostname, mode: this.tunnel.mode, reason: `Tunnel problem: ${err.message}`.slice(0, 200) }; });
+    this.sweepPreviews();
+    this.slots.apply(hb.previews ?? null);
+  }
+
+  // ---- Staying awake ----
+  // "Keep available" on: hold the machine awake all the time (the screen may still turn off).
+  // Off: hold it only while a job runs. macOS caffeinate (-i idle sleep, -s too while on power), Linux systemd-inhibit.
+  syncAwake() {
+    const keep = !!this.settings.keepAvailable && !this.disabled;
+    const why = keep ? 'keep' : this.jobs.size > 0 ? 'job' : null;
+    if (why === this.awakeWhy && (why === null || this.awakeProc)) return;
+    this.releaseAwake();
+    this.awakeWhy = why;
+    if (!why) { this.awake = { state: 'off', reason: null }; return; }
+    const os = platform();
+    const cmd = os === 'darwin' ? ['caffeinate', ['-i', '-s']] : os === 'linux' ? ['systemd-inhibit', ['--what=idle:sleep', '--who=OpenPocket agent', '--why=Keeping the machine available', 'sleep', 'infinity']] : null;
+    if (!cmd) { this.awake = { state: 'unsupported', reason: `staying awake is only done on macOS and Linux (this is ${os}).` }; return; }
+    try {
+      const proc = spawn(cmd[0], cmd[1], { stdio: 'ignore' });
+      proc.on('error', (err) => { if (this.awakeProc === proc) { this.awakeProc = null; this.awakeWhy = null; this.awake = { state: 'unsupported', reason: `${cmd[0]} is not available (${err.code ?? err.message}).` }; } });
+      proc.on('exit', () => { if (this.awakeProc === proc) { this.awakeProc = null; this.awakeWhy = null; } });
+      this.awakeProc = proc;
+      this.awake = why === 'keep' ? { state: 'on', reason: null } : { state: 'off', reason: null };
+      // The screen may sleep: when only keep-available holds the machine and nothing runs, turn the display off.
+      if (why === 'keep' && os === 'darwin' && this.jobs.size === 0) execFile('pmset', ['displaysleepnow'], () => {});
+    } catch (err) { this.awake = { state: 'unsupported', reason: String(err.message).slice(0, 150) }; }
+  }
+  // macOS "start up automatically after a power failure" (pmset autorestart). Changing it needs root: the agent tries
+  // `sudo -n` (works when sudo is passwordless) and otherwise says the one command to run by hand.
+  syncPower() {
+    const want = !!this.settings.autoRestart;
+    if (this.powerAsked === want) return;
+    this.powerAsked = want;
+    if (platform() !== 'darwin') { this.power = { state: want ? 'unsupported' : 'off', reason: want ? 'this is only done on macOS; on other systems set "restore on AC power loss" in the BIOS.' : null }; return; }
+    const v = want ? '1' : '0';
+    const fail = () => { this.power = { state: 'needs_command', reason: `run once in Terminal: sudo pmset -a autorestart ${v}` }; this.powerAsked = null; };
+    execFile('sudo', ['-n', 'pmset', '-a', 'autorestart', v], (err) => {
+      if (err) return fail();
+      execFile('pmset', ['-g'], (e2, out) => {
+        const on = /autorestart\s+1/.test(String(out));
+        this.power = on === want ? { state: want ? 'on' : 'off', reason: null } : { state: 'needs_command', reason: `run once in Terminal: sudo pmset -a autorestart ${v}` };
+      });
+    });
+  }
+  releaseAwake() { if (this.awakeProc) { try { this.awakeProc.kill(); } catch { /* gone */ } this.awakeProc = null; } }
+
+  // ---- Cloudflare Tunnel: installed and run by the agent itself ----
+  async cloudflared() {
+    const found = process.env.CLOUDFLARED_BIN || (await execFileP(platform() === 'win32' ? 'where' : 'which', ['cloudflared']).then((r) => r.stdout.trim().split('\n')[0]).catch(() => ''));
+    if (found) return found;
+    const bin = join(HOME, 'bin', platform() === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+    if (existsSync(bin)) return bin;
+    const asset = cloudflaredAsset();
+    if (!asset) throw new Error(`No cloudflared build for ${platform()}`);
+    mkdirSync(join(HOME, 'bin'), { recursive: true });
+    log(`Downloading cloudflared (${asset.name})…`);
+    const res = await fetch(`https://github.com/cloudflare/cloudflared/releases/latest/download/${asset.name}`, { redirect: 'follow' });
+    if (!res.ok) throw new Error(`cloudflared download failed (${res.status})`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (asset.tgz) {
+      const tgz = join(HOME, 'bin', 'cloudflared.tgz');
+      writeFileSync(tgz, buf);
+      execFileSync('tar', ['-xzf', tgz, '-C', join(HOME, 'bin')]);
+      rmSync(tgz, { force: true });
+    } else writeFileSync(bin, buf);
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+
+  async manageTunnel() {
+    const want = this.settings.allowApp && !this.disabled;
+    if (!want) {
+      if (this.tunnelProc) { this.tunnelProc.kill(); this.tunnelProc = null; }
+      this.tunnel = { state: 'off', hostname: null, mode: null, reason: 'Running the app on this machine is switched off on the Machines page.' };
+      return;
+    }
+    const named = this.grant?.mode === 'named' ? this.grant : null;
+    if (this.tunnelProc && this.tunnelProc.mode === (named ? 'named' : 'quick')) return;
+    if (this.tunnelProc) { this.tunnelProc.kill(); this.tunnelProc = null; }
+    this.startProxy();
+    this.tunnel = { state: 'starting', hostname: named?.hostname ?? null, mode: named ? 'named' : 'quick', reason: null };
+    const bin = await this.cloudflared();
+    const args = named ? ['tunnel', '--no-autoupdate', 'run', '--token', named.token] : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PROXY_PORT}`];
+    const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    proc.mode = named ? 'named' : 'quick';
+    this.tunnelProc = proc;
+    let buf = '';
+    const onData = (d) => {
+      buf = (buf + d).slice(-4000);
+      if (!named) { const u = quickUrl(buf); if (u && this.tunnelProc === proc) this.tunnel = { state: 'up', hostname: u.replace('https://', ''), mode: 'quick', reason: null }; }
+      else if (/Registered tunnel connection/i.test(buf) && this.tunnelProc === proc) this.tunnel = { state: 'up', hostname: named.hostname, mode: 'named', reason: null };
+    };
+    proc.stdout.on('data', onData);
+    proc.stderr.on('data', onData);
+    proc.on('exit', (code) => {
+      if (this.tunnelProc === proc) { this.tunnelProc = null; this.tunnel = { state: 'down', hostname: this.tunnel.hostname, mode: this.tunnel.mode, reason: `The tunnel stopped (exit ${code}); it restarts at the next heartbeat.` }; }
+    });
+  }
+
+  // ---- the fixed preview addresses (OP #552): the proxy routes by hostname ----
+  // Returns the project and what the host is when the request is for a served project's address, else null (old behaviour).
+  previewTarget(req) {
+    const r = this.slots.routes;
+    if (!r?.domain) return null;
+    const m = parseHost(req.headers.host, r.domain);
+    const project = m && r.projects.find((p) => p.label === m.label);
+    return project ? { m, project, routes: r } : null;
+  }
+  // The signed-in user: a cookie this proxy issued, bound to this machine and project. Null without one.
+  previewUser(req, t) {
+    const cookie = new RegExp(`(?:^|;\\s*)${PREVIEW_COOKIE}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
+    const c = cookie && verifyPreviewToken(this.key, decodeURIComponent(cookie));
+    return c && c.m === this.cfg.machineId && c.p === t.project.projectId ? c : null;
+  }
+  logOpen(project, user, versionNumber) {
+    const v = project.versions.find((x) => x.number === versionNumber);
+    this.opens.push({ at: Date.now(), user: user?.u ?? null, projectId: project.projectId, task: v?.taskId ?? null });
+    if (this.opens.length > 500) this.opens.splice(0, this.opens.length - 500);
+  }
+  // true: handled here.
+  previewRequest(req, res) {
+    const t = this.previewTarget(req);
+    if (!t) return false;
+    const { m, project, routes } = t;
+    const switcherHost = `${project.label}.${routes.domain}`;
+    const text = (code, body, type = 'text/plain') => { res.writeHead(code, { 'Content-Type': type, 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' }); res.end(body); };
+    const url = new URL(req.url, 'http://x');
+    // A fresh signed link: trade it for the 8-hour cookie on the whole preview domain, drop the token from the address.
+    const fresh = url.searchParams.get('op_token');
+    const claims = fresh && verifyPreviewToken(this.key, fresh);
+    if (fresh && claims && claims.m === this.cfg.machineId && claims.p === project.projectId) {
+      const session = signPreviewToken(this.key, { ...claims, exp: Date.now() + PREVIEW_COOKIE_S * 1000 });
+      url.searchParams.delete('op_token');
+      res.writeHead(302, { 'Set-Cookie': `${PREVIEW_COOKIE}=${encodeURIComponent(session)}; Domain=${routes.domain}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${PREVIEW_COOKIE_S}`, Location: url.pathname + url.search, 'Cache-Control': 'no-store' });
+      return void res.end(), true;
+    }
+    const user = this.previewUser(req, t);
+    if (!user) {
+      // No cookie: OpenPocket signs the user in (project access, viewer and above) and sends them back with a link.
+      if (routes.opener && m.kind === 'switcher' && req.method === 'GET' && url.pathname === '/') {
+        const back = new URLSearchParams();
+        for (const k of ['task', 'path']) if (url.searchParams.get(k)) back.set(k, url.searchParams.get(k));
+        res.writeHead(302, { Location: `${routes.opener}/api/projects/${project.projectId}/preview-open${back.size ? `?${back}` : ''}`, 'Cache-Control': 'no-store' });
+        return void res.end(), true;
+      }
+      return text(401, 'Open this from OpenPocket.'), true;
+    }
+    if (m.kind === 'switcher') {
+      if (url.pathname === '/__op/state') return text(200, JSON.stringify({ versions: switcherState(project, this.slots.slots, routes.domain) }), 'application/json'), true;
+      if (url.pathname === '/__op/open' && req.method === 'POST') {
+        const n = Number(url.searchParams.get('task'));
+        const v = project.versions.find((x) => x.number === n);
+        if (!v) return text(404, 'No such version.'), true;
+        this.slots.ask(project, v, url.searchParams.get('retry') === '1');
+        this.logOpen(project, user, n);
+        return text(204, ''), true;
+      }
+      if (url.pathname === '/') {
+        const n = Number(url.searchParams.get('task'));
+        if (n) this.logOpen(project, user, n);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Security-Policy': `frame-ancestors 'none'; frame-src https://*.${routes.domain}`, 'Referrer-Policy': 'no-referrer' });
+        return void res.end(switcherHtml({ label: project.label })), true;
+      }
+      return text(404, 'Not found.'), true;
+    }
+    const entry = [...this.slots.slots].find(([, s]) => s.projectId === project.projectId && s.number === m.number);
+    if (!entry) return text(404, 'No such version.'), true;
+    const [taskId, slot] = entry;
+    if (slot.state !== 'warm') return text(503, startingHtml(m.number), 'text/html'), true;
+    this.slots.touch(taskId);
+    const headers = { ...req.headers, host: `127.0.0.1:${slot.port}`, cookie: stripPreviewCookie(req.headers.cookie) };
+    if (!headers.cookie) delete headers.cookie;
+    const up = httpRequest({ host: '127.0.0.1', port: slot.port, path: req.url, method: req.method, headers }, (r) => { res.writeHead(r.statusCode ?? 502, previewHeaders(r.headers, { switcherHost, openpocketUrl: this.cfg.url })); r.pipe(res); });
+    up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('The app is not answering yet.'); });
+    req.pipe(up);
+    return true;
+  }
+  previewUpgrade(req, socket, head) {
+    const t = this.previewTarget(req);
+    if (!t) return false;
+    const entry = t.m.kind === 'version' && this.previewUser(req, t) && [...this.slots.slots].find(([, s]) => s.projectId === t.project.projectId && s.number === t.m.number && s.state === 'warm');
+    if (!entry) return socket.destroy(), true;
+    const slot = entry[1];
+    const up = connect(slot.port, '127.0.0.1', () => {
+      const h = { ...req.headers, host: `127.0.0.1:${slot.port}`, cookie: stripPreviewCookie(req.headers.cookie) };
+      if (!h.cookie) delete h.cookie;
+      up.write([`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(h).map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n'));
+      if (head?.length) up.write(head);
+      socket.pipe(up).pipe(socket);
+    });
+    up.on('error', () => socket.destroy());
+    socket.on('error', () => up.destroy());
+    return true;
+  }
+
+  // ---- the auth proxy in front of the dev servers: only a signed OpenPocket link gets in ----
+  startProxy() {
+    if (this.proxy) return;
+    const allowed = (req) => {
+      const url = new URL(req.url, 'http://x');
+      const q = url.searchParams.get('op_token');
+      const cookie = /(?:^|;\s*)op_live=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+      const claims = (q && verifyToken(this.key, q)) || (cookie && verifyToken(this.key, decodeURIComponent(cookie)));
+      if (!claims || claims.m !== this.cfg.machineId) return null;
+      const p = this.previews.get(claims.t);
+      return p && p.state === 'up' ? { claims, port: p.port, fresh: !!q, url } : null;
+    };
+    this.proxy = createServer((req, res) => {
+      if (this.previewRequest(req, res)) return;
+      const a = allowed(req);
+      if (!a) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return void res.end('Open this from the task in OpenPocket (Live preview).'); }
+      if (a.fresh) {
+        // Trade the short link for a session cookie, then drop the token from the address.
+        const session = signToken(this.key, { m: a.claims.m, t: a.claims.t, exp: Date.now() + 8 * 3600_000 });
+        a.url.searchParams.delete('op_token');
+        res.writeHead(302, { 'Set-Cookie': `op_live=${encodeURIComponent(session)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800`, Location: a.url.pathname + a.url.search });
+        return void res.end();
+      }
+      this.previews.get(a.claims.t).lastUse = Date.now();
+      const up = httpRequest({ host: '127.0.0.1', port: a.port, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${a.port}` } }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
+      up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('The app is not answering yet.'); });
+      req.pipe(up);
+    });
+    // Hot reload runs over a WebSocket: same check, then the raw sockets are joined.
+    this.proxy.on('upgrade', (req, socket, head) => {
+      if (this.previewUpgrade(req, socket, head)) return;
+      const a = allowed(req);
+      if (!a || a.fresh) return void socket.destroy();
+      const up = connect(a.port, '127.0.0.1', () => {
+        const lines = [`${req.method} ${req.url} HTTP/1.1`, ...Object.entries({ ...req.headers, host: `127.0.0.1:${a.port}` }).map(([k, v]) => `${k}: ${v}`), '', ''];
+        up.write(lines.join('\r\n'));
+        if (head?.length) up.write(head);
+        socket.pipe(up).pipe(socket);
+      });
+      up.on('error', () => socket.destroy());
+      socket.on('error', () => up.destroy());
+    });
+    this.proxy.listen(PROXY_PORT, '127.0.0.1');
+    this.proxy.on('error', (err) => log('proxy:', err.message));
+  }
+
+  // ---- dev servers (one per task, in its worktree) ----
+  async startPreview(taskId, dir) {
+    if (!this.settings.allowApp || !(existsSync(join(dir, 'package.json')) || existsSync(join(dir, START_SCRIPT)))) return;
+    const old = this.previews.get(taskId);
+    if (old?.proc && old.state !== 'down') { old.lastUse = Date.now(); return; }
+    const port = 43000 + (taskId % 1000);
+    let cmd;
+    try { cmd = startCommand(dir, port); }
+    catch (err) { this.previews.set(taskId, { state: 'down', reason: err.message, port, lastUse: Date.now() }); return; }
+    const p = { state: 'starting', reason: null, port, lastUse: Date.now(), proc: null };
+    this.previews.set(taskId, p);
+    p.proc = spawn(cmd.cmd, cmd.args, { cwd: dir, env: { ...process.env, ...cmd.env }, stdio: 'ignore' });
+    p.proc.on('exit', () => { p.state = 'down'; p.reason = 'The dev server stopped.'; });
+    for (let i = 0; i < 60 && p.state === 'starting'; i++) {
+      await sleep(1000);
+      if (await portOpen(port)) p.state = 'up';
+    }
+    if (p.state === 'starting') { p.state = 'down'; p.reason = 'The dev server did not start in a minute.'; p.proc.kill(); }
+  }
+  // A dev server nobody opened for 2 hours stops, so a forgotten task does not keep a machine busy.
+  sweepPreviews() {
+    for (const [id, p] of this.previews) if (Date.now() - p.lastUse > 2 * 3600_000) { p.proc?.kill(); this.previews.delete(id); }
+  }
+
+  // ---- pull loop ----
+  async pull() {
+    while (!this.stopped) {
+      if (this.disabled || this.jobs.size >= this.capacity) { await sleep(3000); continue; }
+      try {
+        const r = await this.api.call('/next');
+        if (r?.job) void this.runJob(r.job);
+      } catch (err) {
+        if (err.status === 401) { log('The credential was refused. Pair again from the Machines page.'); process.exit(1); }
+        log('pull:', err.message);
+        await sleep(5000);
+      }
+    }
+  }
+
+  async loop() {
+    log(`OpenPocket agent ${VERSION} for ${this.cfg.name} at ${this.cfg.url}`);
+    // After a restart: reapply "Keep available" from the last known settings right away, before the network is even up.
+    this.syncAwake();
+    const beat = async () => { try { await this.heartbeat(); } catch (err) { log('heartbeat:', err.message); } };
+    await beat();
+    setInterval(beat, 15000);
+    const update = async () => {
+      if (this.jobs.size > 0 || !process.env.OPENPOCKET_SERVICE) return;
+      try { const v = await selfUpdate(this.cfg.url); if (v) { log(`Updated to ${v} from ${this.cfg.url}; restarting.`); process.exit(0); } } catch (err) { log('update check:', err.message); }
+    };
+    setTimeout(update, 30000).unref();
+    setInterval(update, 30 * 60 * 1000).unref();
+    await this.pull();
+  }
+
+  // ---- one job ----
+  async runJob(job) {
+    const p = job.payload;
+    const post = (what, body) => this.api.call(`/jobs/${job.id}/${what}`, { method: 'POST', body }).catch((err) => log(`${what}:`, err.message));
+    const ac = new AbortController();
+    const logFile = join(RUNS, String(job.id), 'run.log');
+    const runLog = new RunLog(logFile, (b) => this.api.call(`/jobs/${job.id}/log`, { method: 'POST', body: b }));
+    const state = { taskId: job.taskId, title: p.title, repo: p.repo, branch: p.branch, startedAt: new Date().toISOString(), phase: 'prepare', logFile, abort: (why) => { state.why = why; runLog.line(`Stopping: ${why}`); ac.abort(); } };
+    const phase = (name, title) => { state.phase = name; runLog.setPhase(name, title); this.writeCurrent(); };
+    this.jobs.set(job.id, state);
+    this.writeCurrent();
+    this.syncAwake();
+    log(`job ${job.id}: task #${job.taskId} ${p.title ?? ''} — log: ${logFile}`);
+    runLog.line(`OpenPocket #${job.taskId}: ${p.title ?? ''}`);
+    runLog.line(`Run ${job.id} on ${this.cfg.name}, ${p.repo} branch ${p.branch}, ${job.op === 'continue' ? 'follow-up' : 'first run'}`);
+    // Said at once, so the task shows the run before the workspace is ready.
+    await post('progress', { kind: 'start', runId: String(job.id), description: `Run started on ${this.cfg.name}` });
+    let pushed = false;
+    const renew = setInterval(() => {
+      this.api.call(`/jobs/${job.id}/renew`, { method: 'POST', body: { pushed } }).then((r) => { if (r?.cancel) state.abort('stopped from OpenPocket'); }, (err) => { if (err.status === 409) state.abort('the lease is gone'); });
+    }, renewEvery(job.leaseSeconds));
+    const result = { outcome: 'failure', summary: '', finalAnswer: '', syncStatus: '', syncNote: '', syncRisky: false, syncFiles: [], pushError: '' };
+    let usage = null, grokUsage = null, claudeRun = null;
+    try {
+      phase('prepare', 'Get the code');
+      const w = await this.prepareWorkspace(job, ac.signal, runLog, () => phase('install', 'Install dependencies'));
+      void this.startPreview(job.taskId, w.dir);
+      const onProgress = (e) => post('progress', { runId: String(job.id), ...e });
+      let run = null;
+      // A Grok round (OP #535): opencode first; if it cannot run or fails, Claude Code does the round and the report says why.
+      if (p.coder === 'grok') {
+        phase('session', 'Run Grok');
+        const g = await this.runGrok(job, w, ac.signal, onProgress, runLog);
+        if (g.usage.input_tokens || g.usage.output_tokens) grokUsage = { kind: g.ok ? 'session' : 'attempt', coder: 'grok', model: g.model, inputTokens: g.usage.input_tokens, outputTokens: g.usage.output_tokens, cacheReadTokens: g.usage.cache_read_input_tokens, cacheWriteTokens: g.usage.cache_creation_input_tokens, costUsd: g.cost, durationMs: g.durationMs, turns: g.turns };
+        if (g.ok) { run = { ok: true, text: g.text, usage: null }; Object.assign(result, { coder: 'grok', coderModel: g.model, coderFallback: '' }); }
+        else if (!ac.signal.aborted) { runLog.line(`Grok did not finish (${g.why}); Claude Code does this round`); Object.assign(result, { coderFallback: g.why }); }
+      }
+      if (!run && !ac.signal.aborted) {
+        phase('session', 'Run Claude Code');
+        run = await this.runClaude(job, w, ac.signal, onProgress, runLog);
+        result.coder = 'claude';
+        result.coderModel = run.model ?? '';
+      }
+      run ??= { ok: false, text: '', usage: null };
+      result.outcome = run.ok ? 'success' : ac.signal.aborted ? 'cancelled' : 'failure';
+      result.finalAnswer = run.text.slice(0, 60000);
+      usage = run.usage;
+      claudeRun = run;
+      result.summary = existsSync(w.prFile) ? readFileSync(w.prFile, 'utf8').slice(0, 60000) : '';
+      if (!run.ok) runLog.line(`ERROR: ${ac.signal.aborted ? `stopped (${state.why ?? 'stopped'})` : (run.text || 'the Claude Code session failed').split('\n').slice(-3).join(' ').slice(0, 500)}`);
+      if (run.ok) { phase('sync', 'Sync with main'); Object.assign(result, await this.syncWithMain(job, w, runLog)); }
+      phase('push', 'Push the branch');
+      const push = await this.push(job, w);
+      runLog.line(push.pushed ? `Pushed ${p.branch}` : push.error ? `ERROR: the push failed: ${tailText(push.error, 1500)}` : 'Nothing new to push');
+      pushed = push.pushed;
+      result.pushError = push.error;
+      result.pushed = push.pushed;
+      if (push.pushed) await this.api.call(`/jobs/${job.id}/renew`, { method: 'POST', body: { pushed: true } }).catch(() => null);
+      if (push.pushed && existsSync(join(w.dir, '.openpocket', 'preview.sh'))) { phase('preview', 'Build the preview'); await this.hostedPreview(job, w, post, runLog); }
+    } catch (err) {
+      result.pushError ||= '';
+      result.summary ||= `The run on ${this.cfg.name} failed: ${err.message}`.slice(0, 2000);
+      result.outcome = ac.signal.aborted ? 'cancelled' : 'failure';
+      runLog.line(`ERROR: ${err.message}`);
+      if (err.stderr || err.stdout) runLog.line(tailText(`${err.stdout ?? ''}\n${err.stderr ?? ''}`, 4000));
+      log(`job ${job.id} failed:`, err.message);
+    } finally {
+      clearInterval(renew);
+      phase('done', `Run ended: ${result.outcome}`);
+      await runLog.close();
+      await post('progress', { kind: 'stop', runId: String(job.id), description: `Run ended (${result.outcome})` });
+      const entries = [
+        ...(usage ? [{ kind: 'session', coder: 'claude', model: claudeRun?.model ?? null, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens, cacheWriteTokens: usage.cache_creation_input_tokens, costUsd: claudeRun?.cost ?? null, durationMs: claudeRun?.durationMs ?? null, turns: claudeRun?.turns ?? null }] : []),
+        ...(grokUsage ? [grokUsage] : []),
+      ];
+      await post('result', { ...result, pushed, usage: entries.length ? entries : undefined, runUrl: `${this.cfg.url}/?task=${job.taskId}` });
+      this.jobs.delete(job.id);
+      this.writeCurrent();
+      this.syncAwake();
+    }
+  }
+
+  // A bare mirror is addressed with GIT_DIR, so a strict safe.bareRepository setting on the machine does not matter.
+  async git(dir, args, opts = {}) { return (await execFileP('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024, env: gitEnv(dir), ...opts })).stdout.trim(); }
+  // Worktrees share the mirror's config file, so two git commands at once can find `config.lock` taken
+  // ("unable to write upstream branch configuration"). Writers of that file retry a few times.
+  async gitRetry(dir, args, opts = {}) {
+    for (let i = 0; ; i++) {
+      try { return await this.git(dir, args, opts); }
+      catch (err) {
+        if (i >= 4 || !isConfigLockError(err)) throw err;
+        await new Promise((r) => setTimeout(r, 300 * (i + 1) + Math.random() * 300));
+      }
+    }
+  }
+
+  // Bare mirror per project, one worktree per task, never the user's own folder.
+  async prepareWorkspace(job, signal, runLog = null, onInstall = () => {}) {
+    const p = job.payload;
+    const say = (t) => runLog?.line(t);
+    const mirror = mirrorDir(p.repo);
+    mkdirSync(dirname(mirror), { recursive: true });
+    say(existsSync(mirror) ? `Fetching ${p.repo}` : `Cloning ${p.repo} (first run of this project here)`);
+    if (!existsSync(mirror)) {
+      // The machine's own git credentials: https first (credential helper / gh), ssh as the fallback.
+      try { await execFileP('git', ['clone', '--bare', `https://github.com/${p.repo}.git`, mirror], { signal }); }
+      catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${p.repo}.git`, mirror], { signal }); }
+      await this.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+    }
+    await this.git(mirror, ['fetch', 'origin', '--prune']);
+    const dir = workDir(p.repo, job.taskId);
+    const onBranch = (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.branch}`]).catch(() => '')) !== '';
+    if (!existsSync(dir)) {
+      mkdirSync(dirname(dir), { recursive: true });
+      const from = onBranch ? `origin/${p.branch}` : `origin/${p.base && (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.base}`]).catch(() => '')) ? p.base : p.defaultBranch}`;
+      await this.gitRetry(mirror, ['worktree', 'add', '--no-track', '-B', p.branch, dir, from]);
+    } else if (onBranch) {
+      // A follow-up continues from what the first run pushed.
+      await this.git(dir, ['merge', '--ff-only', `origin/${p.branch}`]).catch(() => null);
+    }
+    await this.git(dir, ['config', 'user.name']).catch(() => this.git(dir, ['config', 'user.name', 'OpenPocket']));
+    await this.git(dir, ['config', 'user.email']).catch(() => this.git(dir, ['config', 'user.email', 'openpocket@users.noreply.github.com']));
+    const startBranchHead = await this.git(dir, ['rev-parse', 'HEAD']);
+    // Bring in the latest default branch; a conflict stays in the tree for the session to resolve first.
+    say(`Worktree ${dir} on ${p.branch} at ${startBranchHead.slice(0, 7)}; merging the latest ${p.defaultBranch}`);
+    let conflict = false;
+    await this.git(dir, ['merge', '--no-edit', '-m', `OpenPocket #${p.taskId}: merge ${p.defaultBranch} into ${p.branch}`, `origin/${p.defaultBranch}`]).catch(async () => {
+      conflict = !!(await this.git(dir, ['diff', '--name-only', '--diff-filter=U']).catch(() => ''));
+      if (!conflict) await this.git(dir, ['merge', '--abort']).catch(() => null);
+    });
+    if (conflict) say(`Merging ${p.defaultBranch} conflicts; the session resolves it first`);
+    const mergeStart = await this.git(dir, ['rev-parse', 'HEAD']);
+    onInstall();
+    await this.installDeps(p.repo, dir, signal, say);
+    const runDir = join(HOME, 'runs', String(job.id));
+    mkdirSync(runDir, { recursive: true });
+    const briefFile = join(runDir, 'openpocket-brief.md');
+    writeFileSync(briefFile, `${p.brief}\n`);
+    return { dir, mirror, runDir, briefFile, prFile: join(runDir, 'openpocket-pr.md'), startBranchHead, mergeStart, conflict };
+  }
+
+  // Warm dependency cache: node_modules is snapshotted per project and refreshed when the lockfile changes.
+  async installDeps(repo, dir, signal, say = () => {}) {
+    const lock = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'].map((f) => join(dir, f)).find(existsSync);
+    if (!lock || !existsSync(join(dir, 'package.json'))) return say('No lockfile: nothing to install');
+    if (existsSync(join(dir, 'node_modules'))) return say('Dependencies already installed in this worktree');
+    const cacheDir = join(HOME, 'cache', safeName(repo));
+    const stamp = join(cacheDir, 'lock.sha');
+    const snap = join(cacheDir, 'node_modules');
+    const want = sha(readFileSync(lock));
+    if (existsSync(stamp) && readFileSync(stamp, 'utf8') === want && existsSync(snap)) {
+      say('Copying the warm node_modules of this project (lockfile unchanged)');
+      await cp(snap, join(dir, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+      return;
+    }
+    const cmd = lock.endsWith('package-lock.json') ? ['npm', ['ci', '--no-audit', '--no-fund']] : lock.endsWith('pnpm-lock.yaml') ? ['pnpm', ['install', '--frozen-lockfile']] : ['yarn', ['install', '--frozen-lockfile']];
+    say(`$ ${cmd[0]} ${cmd[1].join(' ')}`);
+    const out = await execFileP(cmd[0], cmd[1], { cwd: dir, signal, maxBuffer: 64 * 1024 * 1024 });
+    say(tailText(`${out.stdout}\n${out.stderr}`, 3000));
+    rmSync(snap, { recursive: true, force: true });
+    mkdirSync(cacheDir, { recursive: true });
+    await cp(join(dir, 'node_modules'), snap, { recursive: true, verbatimSymlinks: true });
+    writeFileSync(stamp, want);
+  }
+
+  // Claude Code headless with the machine's own login. Reports progress per tool call.
+  runClaude(job, w, signal, onProgress, runLog = null) {
+    const prompt = buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict);
+    const tools = `Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite${job.payload.webTools ? ',WebFetch,WebSearch' : ''}`;
+    // Subscription: the login on this machine, so a stray API key in the environment must not be used. Key mode only when chosen.
+    const env = { ...process.env };
+    if (this.authMode() !== 'api_key') delete env.ANTHROPIC_API_KEY;
+    const proc = spawn(process.env.CLAUDE_BIN || 'claude', claudeArgs(prompt, tools, job.payload), { cwd: w.dir, env, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    return new Promise((resolve, reject) => {
+      let buf = '', final = { ok: false, text: '', usage: null }, err = '';
+      proc.stdout.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (runLog) for (const l of logLines(raw)) runLog.line(l);
+          const ev = readStreamLine(raw);
+          if (ev?.kind === 'tools') for (const t of ev.tools) void onProgress({ kind: 'tool', tool: t.tool, description: t.description });
+          if (ev?.kind === 'result') final = ev;
+        }
+      });
+      proc.stderr.on('data', (d) => { err = (err + d).slice(-2000); runLog?.line(String(d).trimEnd()); });
+      proc.on('error', (e) => reject(new Error(e.code === 'ENOENT' ? 'Claude Code is not installed on this machine (npm i -g @anthropic-ai/claude-code, then claude login).' : e.message)));
+      proc.on('close', () => { if (!final.text && err) final.text = err; resolve(final); });
+    });
+  }
+
+  // Grok through opencode (OP #535), with the machine's own XAI_API_KEY. Resolves { ok, why } and never throws:
+  // anything that goes wrong (no key, no opencode, an API error) means the caller runs Claude Code instead.
+  runGrok(job, w, signal, onProgress, runLog = null) {
+    const model = job.payload.coderModel || 'grok-code-fast-1';
+    const started = Date.now();
+    const done = (acc, ok, why = '') => ({ ok, why, text: acc.text, model, usage: acc.usage, cost: acc.cost || null, turns: acc.turns, durationMs: Date.now() - started });
+    const acc = emptyGrokRun();
+    if (!process.env.XAI_API_KEY) return Promise.resolve(done(acc, false, `no XAI_API_KEY on ${this.cfg.name}`));
+    const cfgFile = join(w.runDir, 'opencode.json');
+    writeFileSync(cfgFile, JSON.stringify({ $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { edit: 'allow', bash: 'allow', webfetch: job.payload.webTools ? 'allow' : 'deny' } }));
+    const prompt = buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict);
+    runLog?.line(`Grok session started (${model}, through opencode)`);
+    const proc = spawn(process.env.OPENCODE_BIN || 'opencode', ['run', '--model', `xai/${model}`, '--format', 'json', prompt], { cwd: w.dir, env: { ...process.env, OPENCODE_CONFIG: cfgFile }, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    return new Promise((resolve) => {
+      let buf = '', err = '';
+      proc.stdout.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 1);
+          const ev = readOpencodeLine(raw);
+          addOpencodeEvent(acc, ev);
+          if (ev?.kind === 'tools') for (const t of ev.tools) { void onProgress({ kind: 'tool', tool: t.tool, description: t.description }); runLog?.line(t.tool === 'bash' ? `$ ${t.description}` : `> ${t.tool} ${t.description}`.trimEnd()); if (ev.failed) runLog?.line(`FAILED: ${tailText(ev.output, 2000)}`); }
+          if (ev?.kind === 'text') runLog?.line(`grok: ${ev.text.trim()}`);
+          if (ev?.kind === 'error') runLog?.line(`ERROR: ${ev.text}`);
+        }
+      });
+      proc.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+      proc.on('error', (e) => resolve(done(acc, false, e.code === 'ENOENT' ? `opencode is not installed on ${this.cfg.name} (npm i -g opencode-ai)` : e.message)));
+      proc.on('close', (code) => {
+        if (signal.aborted) return resolve(done(acc, false, 'stopped'));
+        if (code !== 0) return resolve(done(acc, false, `opencode stopped with exit code ${code}${acc.error ? `: ${acc.error}` : err ? `: ${err.trim().split('\n').pop()}` : ''}`));
+        if (acc.error) return resolve(done(acc, false, acc.error));
+        runLog?.line(`Grok session finished, ${acc.turns} steps, ${Math.round((Date.now() - started) / 60000)} min`);
+        resolve(done(acc, true));
+      });
+    });
+  }
+
+  // The shared sync-with-main script, the very one the workflow runs. Conflicts it cannot fix mechanically are dropped here (no AI hand-off on a machine yet).
+  async syncWithMain(job, w, runLog = null) {
+    const p = job.payload;
+    const script = join(w.runDir, 'sync.sh');
+    writeFileSync(script, await this.api.call('/sync-script', { text: true }));
+    const outFile = join(w.runDir, 'sync.out');
+    writeFileSync(outFile, '');
+    try {
+      const out = await execFileP('bash', [script], { cwd: w.dir, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, TASK_ID: String(p.taskId), BASE: p.defaultBranch, BRANCH: p.branch, MERGE_START: w.mergeStart, AI_RESOLVE: 'false', OP_TEMP: w.runDir, GITHUB_OUTPUT: outFile } });
+      runLog?.line(tailText(`${out.stdout}\n${out.stderr}`, 4000));
+    } catch (err) { log('sync script:', err.message.slice(0, 300)); runLog?.line(`The sync script stopped: ${tailText(`${err.stdout ?? ''}\n${err.stderr ?? err.message}`, 3000)}`); }
+    const o = Object.fromEntries(readFileSync(outFile, 'utf8').split('\n').filter((l) => /^[a-z]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    runLog?.line(`Sync with ${p.defaultBranch}: ${o.status || 'nothing to do'}${o.note ? ` (${o.note})` : ''}`);
+    return { syncStatus: o.status === 'needs_ai' ? 'failed' : (o.status ?? ''), syncNote: o.note ?? '', syncRisky: o.risky === 'true', syncFiles: (o.files ?? '').split(', ').filter(Boolean) };
+  }
+
+  async push(job, w) {
+    const p = job.payload;
+    if (await this.git(w.dir, ['status', '--porcelain']).catch(() => '')) {
+      await this.git(w.dir, ['add', '-A']);
+      await this.git(w.dir, ['commit', '-m', `OpenPocket #${p.taskId}: uncommitted work`]);
+    }
+    if ((await this.git(w.dir, ['rev-parse', 'HEAD'])) === w.startBranchHead) return { pushed: false, error: '' };
+    try { await this.gitRetry(w.dir, ['push', '--force-with-lease', 'origin', `HEAD:refs/heads/${p.branch}`]); return { pushed: true, error: '' }; }
+    catch (err) { return { pushed: false, error: String(err.stderr || err.message).slice(-4000) }; }
+  }
+
+  // The shareable preview is built by this machine instead of a GitHub Action when the project provides .openpocket/preview.sh
+  // (it prints the preview URL as its last line). Without it, the project's own preview workflow runs as before.
+  async hostedPreview(job, w, post, runLog = null) {
+    const script = join(w.dir, '.openpocket', 'preview.sh');
+    if (!existsSync(script)) return;
+    try {
+      const { stdout } = await execFileP('bash', [script], { cwd: w.dir, maxBuffer: 16 * 1024 * 1024, timeout: 20 * 60_000, env: { ...process.env, OPENPOCKET_BRANCH: job.payload.branch, OPENPOCKET_TASK: String(job.taskId) } });
+      const url = stdout.trim().split('\n').pop()?.trim();
+      runLog?.line(tailText(stdout, 3000));
+      if (url && /^https:\/\//.test(url)) await post('preview', { url });
+    } catch (err) { log('preview build failed:', err.message.slice(0, 300)); runLog?.line(`ERROR: the preview build failed: ${tailText(`${err.stdout ?? ''}\n${err.stderr ?? err.message}`, 3000)}`); }
+  }
+}
+
+const portOpen = (port) => new Promise((resolve) => { const s = connect(port, '127.0.0.1'); s.on('connect', () => { s.destroy(); resolve(true); }); s.on('error', () => resolve(false)); });
+
+async function run() {
+  const cfg = loadConfig();
+  if (!cfg) throw new Error('Not paired yet. Use the command on the Machines page.');
+  const agent = new Agent(cfg);
+  process.on('SIGTERM', () => { agent.tunnelProc?.kill(); agent.releaseAwake(); for (const p of agent.previews.values()) p.proc?.kill(); agent.slots.killAll(); process.exit(0); });
+  await agent.loop();
+}
+
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
+
+// The runs going on now, from the running agent's current.json (empty when the agent is not running).
+export function currentRuns(file = CURRENT) {
+  try {
+    const c = JSON.parse(readFileSync(file, 'utf8'));
+    return c.pid && pidAlive(c.pid) ? c.runs ?? [] : [];
+  } catch { return []; }
+}
+
+// Every run with a log on this machine, newest first.
+export function pastRuns(dir = RUNS) {
+  try {
+    return readdirSync(dir).filter((d) => /^\d+$/.test(d) && existsSync(join(dir, d, 'run.log')))
+      .map((d) => ({ jobId: Number(d), log: join(dir, d, 'run.log'), at: statSync(join(dir, d, 'run.log')).mtime }))
+      .sort((a, b) => b.jobId - a.jobId);
+  } catch { return []; }
+}
+
+const minutesAgo = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : `${m} min ago`; };
+
+function status() {
+  const cfg = loadConfig();
+  console.log(cfg ? `Paired as "${cfg.name}" (machine ${cfg.machineId}) with ${cfg.url}` : 'Not paired.');
+  const now = currentRuns();
+  console.log(now.length ? `Running now (${now.length}):` : 'Nothing running now.');
+  for (const r of now) console.log(`  job ${r.jobId}  task #${r.taskId} ${r.title}  ${r.phase ?? ''}, started ${minutesAgo(r.startedAt)}\n    log: ${r.log}${cfg ? `\n    live: ${cfg.url}/run-log?task=${r.taskId}&job=${r.jobId}` : ''}`);
+  const past = pastRuns().filter((r) => !now.some((n) => n.jobId === r.jobId)).slice(0, 5);
+  if (past.length) console.log('Earlier runs:');
+  for (const r of past) console.log(`  job ${r.jobId}  ${r.at.toLocaleString()}  ${r.log}`);
+  console.log(`Agent log: ${join(HOME, 'agent.log')}. Follow a run: node ${process.argv[1] ?? join(HOME, 'agent.mjs')} logs --follow`);
+}
+
+// Prints a run's log; with --follow keeps printing until the run ends (Ctrl-C to stop watching, the run goes on).
+async function logs(args) {
+  const want = args.job ? Number(args.job) : null;
+  const now = currentRuns();
+  const pick = want ?? (args.task ? now.find((r) => r.taskId === Number(args.task))?.jobId ?? null : null) ?? now.at(-1)?.jobId ?? pastRuns()[0]?.jobId ?? null;
+  if (pick === null) throw new Error('No runs on this machine yet.');
+  const file = join(RUNS, String(pick), 'run.log');
+  if (!existsSync(file)) throw new Error(`No log for job ${pick} (${file}).`);
+  let pos = 0;
+  const drain = () => {
+    const size = statSync(file).size;
+    if (size <= pos) return;
+    const fd = openSync(file, 'r');
+    try { const b = Buffer.alloc(size - pos); readSync(fd, b, 0, b.length, pos); process.stdout.write(b); } finally { closeSync(fd); }
+    pos = size;
+  };
+  drain();
+  if (!args.follow) return;
+  console.error(`-- following job ${pick}; Ctrl-C stops watching, not the run --`);
+  while (currentRuns().some((r) => r.jobId === pick)) { await sleep(500); drain(); }
+  await sleep(300); drain();
+  console.error(`-- job ${pick} has ended --`);
+}
+
+export { Agent, PreviewSlots };
+
+// The model that did the work: the one that cost most (Claude Code also lists the small model it uses on the side).
+export function mainModel(usage) {
+  const e = Object.entries(usage && typeof usage === 'object' ? usage : {});
+  const cost = (v) => Number(v?.costUSD ?? 0) || Number(v?.outputTokens ?? 0) / 1e6;
+  return e.sort((a, b) => cost(b[1]) - cost(a[1]))[0]?.[0] ?? null;
+}
+
+// The model OpenPocket chose for the job (OP #536): Sonnet unless the project or this machine picked Opus. A job queued by an
+// older OpenPocket carries none, and then Sonnet is used too: never Claude Code's own default, which may be Opus.
+export const DEFAULT_MODEL = 'claude-sonnet-5-5';
+export function jobModel(payload) {
+  const m = typeof payload?.model === 'string' ? payload.model.trim() : '';
+  return /^[a-z0-9][a-z0-9.\-[\]]{1,80}$/i.test(m) ? m : DEFAULT_MODEL;
+}
+export function claudeArgs(prompt, tools, payload) {
+  return ['-p', prompt, '--model', jobModel(payload), '--output-format', 'stream-json', '--verbose', '--allowedTools', tools, '--max-turns', '300'];
+}
+
+// ---- self-update (OP #524) ---------------------------------------------------------------------------------------------
+// From this OpenPocket, the same URL the install uses (<url>/agent.tgz), never from npm.
+export const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+export async function selfUpdate(url, file = join(HOME, 'agent.mjs')) {
+  const base = url.replace(/\/$/, '');
+  const info = await (await fetch(`${base}/agent/version`)).json();
+  if (!info?.version || !newer(info.version, VERSION)) return null;
+  const res = await fetch(`${base}/agent.tgz`);
+  if (!res.ok) throw new Error(`agent.tgz: ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (info.sha256 && sha(buf) !== info.sha256) throw new Error('the downloaded agent does not match its checksum');
+  const tmp = mkdtempSync(join(tmpdir(), 'openpocket-agent-'));
+  try {
+    writeFileSync(join(tmp, 'agent.tgz'), buf);
+    await execFileP('tar', ['-xzf', 'agent.tgz', '-C', tmp, 'package/openpocket-agent.mjs'], { cwd: tmp });
+    const next = join(tmp, 'package', 'openpocket-agent.mjs');
+    await execFileP(process.execPath, ['--check', next]);
+    const keep = existsSync(file) ? file + '.prev' : null;
+    if (keep) copyFileSync(file, keep);
+    copyFileSync(next, file);
+    return info.version;
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// --name value, and bare flags (--follow, -f, --daemon) as true; a plain first word is `_`.
+export function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-f') out.follow = true;
+    else if (a.startsWith('--')) { const next = argv[i + 1]; if (next === undefined || next.startsWith('-')) out[a.slice(2)] = true; else out[a.slice(2)] = argv[++i]; }
+    else if (out._ === undefined) out._ = a;
+  }
+  return out;
+}
+
+// npx starts the agent through a symlink in .bin, so compare real paths.
+const isMain = (() => { try { return !!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { return false; } })();
+if (isMain) {
+  const [cmd = 'run', ...rest] = process.argv.slice(2);
+  if (cmd === '--version' || cmd === 'version' || cmd === '-v') { console.log(VERSION); process.exit(0); }
+  const logArgs = () => { const a = parseArgs(rest); if (a._ !== undefined && a.job === undefined) a.job = a._; return a; };
+  const go = cmd === 'install-service' ? Promise.resolve().then(() => { if (parseArgs(rest).daemon !== undefined || rest.includes('--daemon')) installDaemon(); else { if (!installAutostart()) throw new Error('Could not set up autostart here.'); log('Autostart installed.'); } }) : cmd === 'pair' ? pair(parseArgs(rest)) : cmd === 'status' ? Promise.resolve(status()) : cmd === 'logs' ? logs(logArgs()) : cmd === 'run' ? run() : Promise.reject(new Error(`Unknown command ${cmd}. Use pair, run, status, logs or --version.`));
+  go.catch((err) => { console.error(err.message); process.exit(1); });
+}

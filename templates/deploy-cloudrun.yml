@@ -1,0 +1,459 @@
+# Deploy pipeline for an app on Cloud Run: checks and a preview per pull
+# request, production on merge to main, behind an approval.
+# Copy to .github/workflows/deploy.yml in the app repo and edit the block
+# marked EDIT. Setup, once per app: README → "Adopting the deploy template".
+#
+#   pull request   → checks, then a preview: Cloud Run service
+#                     <app>-preview-<OpenPocket task number>
+#   merge to main  → checks, then production, which waits for approval on the
+#                    GitHub Environment "production" (required reviewer)
+#   PR closed      → the preview service is deleted
+#
+# NAMING: a preview is always <app>-preview-<OpenPocket task number> (lowercase),
+# e.g. viber-preview-13. APP below is the project's slug in OpenPocket. The task
+# number is the "OpenPocket-Task: <n>" line in the PR body. Only when a PR has none
+# does it fall back to the PR number, and the pipeline says so in a PR comment.
+#
+# Cost guards: previews scale to zero (min instances 0, max 1), carry the label
+# viber-preview=true so a sweep can find strays, and die with their PR. A newer
+# push to a PR cancels the older deploy; a prod deploy is never cancelled.
+#
+# PREVIEWS MUST NEVER USE PROD DATA. Point them at a shared staging database
+# (PREVIEW_DATABASE_URL) or a Neon branch per PR (see the neon job below).
+# Optional seeded test data: set SEED_COMMAND below (e.g. "npm run seed"). It
+# runs on every preview deploy against the preview database only
+# (PREVIEW_SEED_DATABASE_URL), never prod's. Leave it empty to skip.
+name: Deploy
+run-name: "${{ github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'OpenPocket #') && format('{0} · {1}', github.event.action == 'closed' && 'Cleanup' || 'Preview', github.event.pull_request.title) || github.event_name == 'push' && contains(github.event.head_commit.message, 'OpenPocket #') && format('{0} · {1}', github.ref_name == 'main' && 'Deploy prod' || github.ref_name == 'staging' && 'Deploy staging' || 'Deploy', github.event.head_commit.message) || github.event_name == 'pull_request' && github.event.pull_request.title || github.event_name == 'push' && github.event.head_commit.message || github.workflow }}"
+
+on:
+  pull_request:
+    # unlabeled `op-light` (final round, or a full check on demand): only what the light round left out.
+    # labeled `op-preview` (OpenPocket #534, the task's preview switch turned on): the preview, checks reused.
+    # Every other label event starts nothing.
+    types: [opened, synchronize, reopened, closed, labeled, unlabeled]
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch: {}
+
+env:
+  # ---- EDIT ------------------------------------------------------------
+  APP: myapp                       # project slug in OpenPocket; service is $APP (prod), $APP-preview-<task> (previews)
+  GCP_PROJECT: my-gcp-project
+  GCP_REGION: my-gcp-region        # e.g. us-central1
+  # Secrets the app needs, as Secret Manager references. Previews get the
+  # staging/preview versions, never prod's. Same names, different secrets.
+  PROD_SECRETS: DATABASE_URL=myapp-database-url:latest
+  PREVIEW_SECRETS: DATABASE_URL=myapp-preview-database-url:latest
+  # Optional seed hook: a command that fills the preview database with fake
+  # sample data, idempotent. It gets DATABASE_URL (the preview database) and
+  # APP_ENV=preview. Needs repo secret PREVIEW_SEED_DATABASE_URL.
+  SEED_COMMAND: ''
+  # ----------------------------------------------------------------------
+
+permissions:
+  contents: read
+
+jobs:
+  # Docs-only gate (OpenPocket #425, apps/api/src/previewrule.ts changesOnlyDocs): a pull request whose
+  # files are all markdown/plan text (a plan's answer commits) runs no checks. The skipped `check` job still
+  # satisfies the required check. Pushes, dispatches and an unreadable file list count as code.
+  changes:
+    if: (github.event_name != 'pull_request' || github.event.action != 'closed') && (github.event.action != 'unlabeled' || github.event.label.name == 'op-light') && (github.event.action != 'labeled' || github.event.label.name == 'op-preview')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - name: Does the PR change anything but documents?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          code=true
+          if [ -n "$PR" ]; then
+            files="$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename' || true)"
+            if [ -n "$files" ]; then
+              code=false
+              while IFS= read -r f; do
+                case "$f" in
+                  *.md|*.mdx|docs/*.txt|*/docs/*.txt|doc/*.txt|*/doc/*.txt|notes/*.txt|*/notes/*.txt|note/*.txt|*/note/*.txt|plans/*.txt|*/plans/*.txt|plan/*.txt|*/plan/*.txt) ;;
+                  *) code=true ;;
+                esac
+              done <<< "$files"
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ "$code" = true ] || echo "::notice::Only documents changed, so checks and previews are skipped."
+
+  check:
+    needs: changes
+    # drafts/* holds kept sketches and deploys nowhere; documents-only PRs skip the checks
+    if: (github.event_name != 'pull_request' || github.event.action != 'closed') && !startsWith(github.head_ref, 'drafts/') && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: check-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      # OpenPocket #479 / #534. A pull request labelled `op-light` is an in-between round: typecheck, build and
+      # the tests for what changed (add your own targeted test command below if the project has one; without
+      # one only typecheck and build run). Its pass is recorded per tree (checks-light-<tree>), so the preview
+      # switch reuses it and the final round (label removed, before any merge) runs only the full tests.
+      - name: What to run
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.event.repository.id }}
+          LIGHT_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'op-light') }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          has() {
+            n="$(gh api "repos/$REPO/actions/artifacts?name=$1&per_page=10" --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == $REPO_ID)] | length" 2>/dev/null || echo 0)"
+            [ "${n:-0}" -gt 0 ]
+          }
+          skip=false; rest=false; light="$LIGHT_LABEL"
+          # OpenPocket #628: a full pass is recorded per tree (checks-ok-<tree>), so the push to main after the merge
+          # does not run the whole suite again when the pull request already tested this exact tree.
+          if has "checks-ok-$tree"; then
+            skip=true; echo "::notice::This tree already passed the full checks, so they are not run again."
+          elif { [ "$light" = true ] || [ "$ACTION" = labeled ]; } && has "checks-light-$tree"; then
+            skip=true; echo "::notice::This tree already passed the checks for what changed, so they are not run again."
+          elif [ "$light" != true ] && [ "$ACTION" = unlabeled ] && has "checks-light-$tree"; then
+            rest=true; echo "::notice::Typecheck and build already passed on this tree: running only the full tests."
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "rest=$rest" >> "$GITHUB_OUTPUT"
+          echo "light=$light" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.mode.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: steps.mode.outputs.skip != 'true'
+      - run: npm run typecheck --if-present
+        if: steps.mode.outputs.skip != 'true' && steps.mode.outputs.rest != 'true'
+      # OpenPocket #637: the same selector as OpenPocket itself (copy scripts/affected-tests.mjs and
+      # scripts/always-run-tests.mjs into the app, and list its always-run tests in the second file). An in-between round runs
+      # only the tests the changed files affect (import graph, the always-run list, everything when unsure). The final round and
+      # every push to main keep the FULL suite: apps built from this template use the selector there only after it has run
+      # for a while in OpenPocket.
+      - name: Start the test clock
+        if: steps.mode.outputs.skip != 'true'
+        run: echo "TESTS_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - run: npm test --if-present
+        if: steps.mode.outputs.skip != 'true' && steps.mode.outputs.light != 'true'
+      - name: Tests for what changed (in-between round)
+        id: selected
+        if: steps.mode.outputs.skip != 'true' && steps.mode.outputs.light == 'true' && hashFiles('scripts/affected-tests.mjs') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/changed.txt" || : > "$RUNNER_TEMP/changed.txt"
+          node scripts/affected-tests.mjs --files "$RUNNER_TEMP/changed.txt" > "$RUNNER_TEMP/selected.json"
+          node -p "const r=require(process.env.RUNNER_TEMP+'/selected.json'); r.mode+': '+r.selected+' of '+r.total+' tests ('+r.reason+')'"
+          echo "mode=$(node -p "require(process.env.RUNNER_TEMP+'/selected.json').mode")" >> "$GITHUB_OUTPUT"
+          echo "selected=$(node -p "require(process.env.RUNNER_TEMP+'/selected.json').selected")" >> "$GITHUB_OUTPUT"
+          echo "total=$(node -p "require(process.env.RUNNER_TEMP+'/selected.json').total")" >> "$GITHUB_OUTPUT"
+          # The app's test command takes the selected files; edit it for your runner (this is node's, per workspace).
+          node -e 'const r=require(process.env.RUNNER_TEMP+"/selected.json"); if(r.mode==="all"){process.stdout.write("__ALL__")} else {process.stdout.write(r.tests.join(" "))}' > "$RUNNER_TEMP/files.txt"
+          if grep -q __ALL__ "$RUNNER_TEMP/files.txt"; then npm test --if-present; else files="$(cat "$RUNNER_TEMP/files.txt")"; [ -z "$files" ] || npx tsx --test $files; fi
+      - name: How long the tests took
+        id: clock
+        if: always() && steps.mode.outputs.skip != 'true'
+        run: echo "seconds=$(( $(date +%s) - ${TESTS_STARTED:-$(date +%s)} ))" >> "$GITHUB_OUTPUT"
+      - run: npm run build --if-present
+        if: steps.mode.outputs.skip != 'true' && steps.mode.outputs.rest != 'true'
+      # The record says what ran (tests mode, selected of total, seconds): inputs for the task flow efficiency score (OpenPocket #423).
+      - name: Record what ran
+        if: success() && steps.mode.outputs.skip != 'true'
+        run: |
+          jq -n --arg tree "${{ steps.mode.outputs.tree }}" --arg mode "${{ steps.selected.outputs.mode == 'selected' && 'selected' || 'full' }}" \
+            --argjson selected "${{ steps.selected.outputs.selected || 0 }}" --argjson total "${{ steps.selected.outputs.total || 0 }}" --argjson seconds "${{ steps.clock.outputs.seconds || 0 }}" \
+            '{tree:$tree, tests:{mode:$mode, selected:$selected, total:$total, seconds:$seconds}}' | tee checks-ok.txt > checks-light.txt
+      - uses: actions/upload-artifact@v4
+        if: success() && steps.mode.outputs.skip != 'true' && steps.mode.outputs.light != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          name: checks-ok-${{ steps.mode.outputs.tree }}
+          path: checks-ok.txt
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success() && steps.mode.outputs.skip != 'true' && steps.mode.outputs.light == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: checks-light-${{ steps.mode.outputs.tree }}
+          path: checks-light.txt
+          retention-days: 14
+
+  # Central preview rule (OpenPocket #392, apps/api/src/previewrule.ts): a preview is built only
+  # when the PR changes something visual (web/UI/styles/pages/site/renders/models). Backend, API,
+  # database, tests, docs, plans and pipeline changes get checks only. The check job always runs.
+  visual:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.action != 'unlabeled' || github.event.label.name == 'op-light') && (github.event.action != 'labeled' || github.event.label.name == 'op-preview')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      visual: ${{ steps.files.outputs.visual }}
+    steps:
+      - name: Is this a preview task?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.event.repository.id }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          ACTION: ${{ github.event.action }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_HOST: ${{ vars.OPENPOCKET_PREVIEW_HOST }}
+        run: |
+          # OpenPocket #553: a preview is built in one place. While the repo variable OPENPOCKET_PREVIEW_HOST is set, the
+          # project's previews run on its warm preview host and GitHub builds none. OpenPocket sets it to 0 when the host is
+          # offline, so the preview falls back to this build. Task 534's rules below are unchanged.
+          # OpenPocket #596: the owner chose "Build the preview on GitHub instead" for this task after its version failed to start on the host.
+          case ",$LABELS," in *,op-github-preview,*) PREVIEW_HOST=0 ;; esac
+          if [ -n "$PREVIEW_HOST" ] && [ "$PREVIEW_HOST" != 0 ] && [ "$PREVIEW_HOST" != false ]; then echo "visual=false" >> "$GITHUB_OUTPUT"; echo "::notice::Previews of this project run on its preview host: no GitHub preview."; exit 0; fi
+          # OpenPocket #534: OpenPocket labels the pull request with the task's preview setting: op-preview builds the
+          # preview on every round that changes code (in-between rounds too), op-no-preview never builds one. A label
+          # event (final round, switch turned on) builds it only when this commit has no preview yet. No label: the
+          # file rule below.
+          case ",$LABELS," in *,op-no-preview,*) echo "visual=false" >> "$GITHUB_OUTPUT"; echo "::notice::Not a preview task: no preview."; exit 0 ;; esac
+          if [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; then
+            n="$(gh api "repos/$REPO/actions/artifacts?name=preview-built-$SHA&per_page=10" --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == $REPO_ID)] | length" 2>/dev/null || echo 0)"
+            if [ "${n:-0}" -gt 0 ]; then echo "visual=false" >> "$GITHUB_OUTPUT"; echo "::notice::The preview of $SHA is already up."; exit 0; fi
+          fi
+          case ",$LABELS," in *,op-preview,*) echo "visual=true" >> "$GITHUB_OUTPUT"; echo "::notice::Preview task: building the preview."; exit 0 ;; esac
+          files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' || true)"
+          # Unreadable file list: build the preview, as before.
+          if [ -z "$files" ]; then echo "visual=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          visual=false
+          while IFS= read -r f; do
+            case "$f" in
+              *.md|*.mdx|*.test.*|*.spec.*|*/__tests__/*|*/tests/*|*/test/*|*/e2e/*|docs/*|*/docs/*|notes/*|*/notes/*|plans/*|*/plans/*|.github/*) continue ;;
+              */renders/*.png|renders/*.png) visual=true ;;
+              apps/web/*|*.tsx|*.jsx|*.vue|*.svelte|*.css|*.scss|*.sass|*.less|*.html|*.htm|*.svg|*.png|*.jpg|*.jpeg|*.gif|*.webp|*.ico|*.woff|*.woff2|*.glb|*.gltf|*.stl|*.step|*.stp) visual=true ;;
+              components/*|*/components/*|pages/*|*/pages/*|views/*|*/views/*|screens/*|*/screens/*|styles/*|*/styles/*|public/*|*/public/*|site/*|*/site/*|www/*|*/www/*|models/*|*/models/*|cad/*|*/cad/*) visual=true ;;
+            esac
+          done <<< "$files"
+          echo "visual=$visual" >> "$GITHUB_OUTPUT"
+          echo "::notice::Visual change: $visual"
+
+  preview:
+    needs: [check, visual]
+    if: needs.visual.outputs.visual == 'true' && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'drafts/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    concurrency:
+      group: preview-${{ github.head_ref || github.ref_name }}
+      cancel-in-progress: true
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name the preview
+        id: name
+        run: |
+          n="$(printf '%s' "$PR_BODY" | sed -nE 's/^(OpenPocket|Viber)-Task: *([0-9]+) *$/\2/p' | tail -1)"
+          if [ -z "$n" ]; then
+            n="$PR_NUMBER"
+            echo "::notice::No OpenPocket-Task line in the PR body, naming the preview after the PR number."
+            gh pr comment "$PR_NUMBER" --repo "${{ github.repository }}" \
+              --body "No OpenPocket task on this PR, so the preview is named after the PR number: \`$APP-preview-$n\`." || true
+          fi
+          echo "service=$APP-preview-$n" >> "$GITHUB_OUTPUT"
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # Option B for data: a Neon branch per PR, deleted when the PR closes.
+      # Needs repo secret NEON_API_KEY and variable NEON_PROJECT_ID. Delete this
+      # step and use the shared preview database (PREVIEW_SECRETS) for option A.
+      # - id: neon
+      #   uses: neondatabase/create-branch-action@v5
+      #   with:
+      #     project_id: ${{ vars.NEON_PROJECT_ID }}
+      #     branch_name: pr-${{ github.event.pull_request.number }}
+      #     api_key: ${{ secrets.NEON_API_KEY }}
+      # ...then pass --set-env-vars "DATABASE_URL=${{ steps.neon.outputs.db_url }}"
+      # below instead of DATABASE_URL in PREVIEW_SECRETS.
+
+      # PREVIEW_TEST_PASSWORD (repo secret, set by OpenPocket) is for the one-tap test
+      # login on previews. Never pass it to the prod deploy job.
+      - name: Deploy the preview
+        id: preview
+        env:
+          PREVIEW_TEST_PASSWORD: ${{ secrets.PREVIEW_TEST_PASSWORD }}
+        run: |
+          SERVICE="${{ steps.name.outputs.service }}"
+          gcloud run deploy "$SERVICE" \
+            --project "$GCP_PROJECT" --region "$GCP_REGION" --source . \
+            --allow-unauthenticated \
+            --min-instances 0 --max-instances 1 --memory 512Mi \
+            --labels "viber-preview=true,viber-task=${{ steps.name.outputs.number }},pr=${{ github.event.pull_request.number }}" \
+            --set-secrets "$PREVIEW_SECRETS" \
+            --set-env-vars "APP_ENV=preview,PREVIEW_TEST_PASSWORD=$PREVIEW_TEST_PASSWORD" \
+            --quiet
+          URL="$(gcloud run services describe "$SERVICE" --project "$GCP_PROJECT" --region "$GCP_REGION" --format='value(status.url)')"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Preview: $URL" >> "$GITHUB_STEP_SUMMARY"
+
+      # Optional: fill the preview database with fake sample data. Runs against
+      # the preview database only, on every deploy, so it must be idempotent.
+      - name: Seed the preview data
+        if: env.SEED_COMMAND != ''
+        env:
+          DATABASE_URL: ${{ secrets.PREVIEW_SEED_DATABASE_URL }}
+          APP_ENV: preview
+          PREVIEW_TEST_PASSWORD: ${{ secrets.PREVIEW_TEST_PASSWORD }}
+        run: |
+          npm ci
+          bash -c "$SEED_COMMAND"
+
+      # Tells OpenPocket the preview is live (same step as preview-callback.yml).
+      - name: Tell OpenPocket the preview is ready
+        if: success() && startsWith(github.head_ref, 'feat/')
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+        run: |
+          curl -fsS -X POST "$OPENPOCKET_URL/hooks/preview" \
+            -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"repo\":\"${{ github.repository }}\",\"branch\":\"${{ github.head_ref }}\",\"url\":\"$PREVIEW_URL\",\"sha\":\"${{ github.event.pull_request.head.sha }}\"}"
+
+      # OpenPocket #534: this commit's preview is up, so a later label event does not build it again.
+      - name: Record that this commit has a preview
+        if: success()
+        run: echo "${{ github.event.pull_request.head.sha }}" > preview-built.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: preview-built-${{ github.event.pull_request.head.sha }}
+          path: preview-built.txt
+          retention-days: 14
+
+      # Tells OpenPocket when the checks or the preview deploy fail, so it never waits on a step that was skipped.
+      # (OpenPocket also reads the result from GitHub itself; this makes it immediate.) Never fails the job.
+      - name: Tell OpenPocket the preview failed
+        if: failure() && startsWith(github.head_ref, 'feat/')
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+        run: |
+          jq -n --arg repo "${{ github.repository }}" --arg branch "${{ github.head_ref }}" --arg sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            '{repo:$repo, env:"preview", branch:$branch, sha:$sha, outcome:"failed", runUrl:$run}' \
+          | curl -sS -X POST "$OPENPOCKET_URL/hooks/deploy" \
+              -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+              -H "Content-Type: application/json" --data-binary @- || true
+
+  production:
+    needs: check
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The approval gate. Settings → Environments → production → Required
+    # reviewers. Without a reviewer set, this job deploys without waiting; the
+    # one-time setup adds one. To opt out for an app, set OpenPocket's prod_approval
+    # to voice_confirm and delete this line.
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    # One production deploy per project at a time; later ones queue behind it.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      # Build the latest main when this deploy's turn comes, not the commit that queued it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name == 'main' && 'main' || github.sha }}
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy to production
+        run: |
+          set -o pipefail
+          gcloud run deploy "$APP" \
+            --project "$GCP_PROJECT" --region "$GCP_REGION" --source . \
+            --allow-unauthenticated \
+            --min-instances 0 --max-instances 5 --memory 512Mi \
+            --set-secrets "$PROD_SECRETS" \
+            --quiet 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+      # Tells OpenPocket how it went. A line "::openpocket-manual::<reason>" in the log
+      # (see CLAUDE.md, "Steps only the owner can do") makes OpenPocket show
+      # "Fix on the computer" instead of a plain failure. To send the owner
+      # step as data instead, post outcome "needs_manual" with a "manual"
+      # object {reason, action, commands, verify}; each field may be a
+      # string or an array of strings. Never fails the job.
+      - name: Tell OpenPocket how the deploy went
+        if: always()
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          OUTCOME: ${{ job.status == 'success' && 'deployed' || 'failed' }}
+        run: |
+          LOG="$(tail -c 20000 "$RUNNER_TEMP/deploy.log" 2>/dev/null || true)"
+          jq -n --arg repo "${{ github.repository }}" --arg sha "${{ github.sha }}" --arg outcome "$OUTCOME" \
+            --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --arg log "$LOG" \
+            '{repo:$repo, env:"prod", sha:$sha, outcome:$outcome, runUrl:$run, log:$log}' \
+          | curl -sS -X POST "$OPENPOCKET_URL/hooks/deploy" \
+              -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+              -H "Content-Type: application/json" --data-binary @- || true
+
+  # The preview dies with its pull request (merged or closed).
+  cleanup:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Name the preview
+        id: name
+        run: |
+          n="$(printf '%s' "$PR_BODY" | sed -nE 's/^(OpenPocket|Viber)-Task: *([0-9]+) *$/\2/p' | tail -1)"
+          echo "service=$APP-preview-${n:-$PR_NUMBER}" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Delete the preview service
+        run: |
+          gcloud run services delete "${{ steps.name.outputs.service }}" \
+            --project "$GCP_PROJECT" --region "$GCP_REGION" --quiet || echo "No preview to delete."
+      # Neon branch per PR (option B): also delete the branch here, with
+      # neondatabase/delete-branch-action@v3.

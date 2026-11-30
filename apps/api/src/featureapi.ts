@@ -1,0 +1,257 @@
+// Features UI and tools (OP #558, plan #554 part 4): the one place the web, the REST routes and MCP read and change features.
+// The engine (releaseengine.ts) does the work; this checks who may, shapes what the screens need and keeps the words plain.
+import { loadMembers } from './repos/approvals.js';
+import type { Member } from './approvals.js';
+import { can, type Action, type Role } from './permissions.js';
+import { principalFor, roleOnProject } from './orgs.js';
+import { getProject, listProjects, type Project } from './repos/projects.js';
+import { getTask, listTasks, type Task } from './repos/tasks.js';
+import { getRelease, getReleaseTask, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { setSettings } from './repos/settings.js';
+import * as engine from './releaseengine.js';
+import { realDeps } from './releasewire.js';
+import { cannotJoin, nextHeldBy, stagePath, type ChecksMode, type ReleaseTaskState } from './releases.js';
+
+export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
+  building: { label: 'Building', note: 'Tasks are being added and approved into the feature.' },
+  ready_for_qa: { label: 'Ready for QA', note: 'On staging, waiting for QA to test it.' },
+  qa_approved: { label: 'QA approved', note: 'QA has approved, so prod is open.' },
+  on_staging: { label: 'On staging', note: 'On staging. Next sends it to prod.' },
+  live: { label: 'Live', note: 'Live in prod, all its tasks together.' },
+};
+
+export interface FeatureTaskView {
+  taskId: number; ref: string; title: string; state: ReleaseTaskState; kind: string | null; mergeSha: string | null;
+  /** What can be done with it right now, so the screen shows only buttons that work. */
+  actions: ('approve' | 'reject' | 'take_out' | 'put_back')[];
+}
+export interface FeatureView {
+  id: number; number: number; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string; solo: boolean;
+  tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
+}
+export interface FeatureDetail extends FeatureView {
+  rules: { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode; enabled: boolean };
+  path: { id: string; label: string; note: string; current: boolean; done: boolean }[];
+  tasks: FeatureTaskView[];
+  events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
+  next: { label: string; held: string | null } | null;
+  canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
+  queueNote: string | null;
+}
+
+export class FeatureError extends Error {}
+const bad = (m: string): never => { throw new FeatureError(m); };
+
+export function featuresFor(userId: number, orgId: number | undefined, sc: { requireProject(id: number): Promise<Project>; requireTask(id: number): Promise<Task> }) {
+  const roleOn = async (projectId: number): Promise<Role> => {
+    const p = await principalFor(userId, orgId);
+    const role = p ? await roleOnProject(p, projectId) : null;
+    if (!role) throw new FeatureError(`There's no project with id ${projectId}.`);
+    return role;
+  };
+  const need = async (projectId: number, action: Action, what: string): Promise<Role> => {
+    const role = await roleOn(projectId);
+    if (!can(role, action)) bad(`Your role on this project can't ${what}.`);
+    return role;
+  };
+  const actor = async (projectId: number, role: Role): Promise<engine.Actor> => {
+    const m = (await loadMembers(projectId)).members.find((x) => x.userId === userId);
+    const member: Member = m ?? { userId, agent: false, role, riskLimit: null, kinds: null, legs: null, canOverride: null };
+    return { userId, member };
+  };
+  const feature = async (id: number): Promise<Release> => {
+    const r = Number.isFinite(id) ? await getRelease(id) : null;
+    if (!r) return bad(`There's no feature with id ${id}.`);
+    await roleOn(r.projectId); // hides features of other projects
+    return r;
+  };
+  const taskFeature = async (taskId: number): Promise<{ task: Task; rt: NonNullable<Awaited<ReturnType<typeof getReleaseTask>>>; release: Release }> => {
+    const task = await sc.requireTask(taskId);
+    const rt = await getReleaseTask(taskId);
+    const release = rt ? await getRelease(rt.releaseId) : null;
+    if (!rt || !release) return bad('This task is not in a feature.');
+    return { task, rt, release };
+  };
+  const done = <T extends { ok: boolean }>(o: T): T => {
+    if (!o.ok) throw new FeatureError((o as unknown as { reason: string }).reason);
+    return o;
+  };
+
+  const view = async (r: Release, projectName: string): Promise<FeatureView> => {
+    const tasks = await listReleaseTasks(r.id);
+    return {
+      id: r.id, number: r.number, projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
+      solo: r.solo, tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+    };
+  };
+
+  const detail = async (id: number): Promise<FeatureDetail> => {
+    const r = await feature(id);
+    const project = (await getProject(r.projectId))!;
+    const fs = await engine.featureSettings(r.projectId);
+    const rts = await listReleaseTasks(r.id);
+    const tasks: FeatureTaskView[] = [];
+    for (const rt of rts) {
+      const t = await getTask(rt.taskId);
+      if (!t) continue;
+      const open = r.state === 'open';
+      tasks.push({
+        taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha,
+        actions: !open ? [] : rt.state === 'waiting' ? ['approve', 'reject'] : rt.state === 'in_feature' ? ['take_out'] : ['put_back'],
+      });
+    }
+    const rules = { useStaging: fs.useStaging, requireQa: fs.requireQa };
+    const ids = stagePath(rules);
+    const cur = r.state === 'live' ? 'live' : ids.includes(r.stage) ? r.stage : 'building';
+    const at = ids.indexOf(cur);
+    const nextId = ids[at + 1];
+    const held = r.state === 'open' ? nextHeldBy(rts) : null;
+    const all = await listReleases(r.projectId, { includeSolo: true });
+    const busy = all.find((x) => x.state === 'going_out' && x.id !== r.id);
+    const queued = r.state === 'open' && r.goOutRequestedAt && busy;
+    return {
+      ...(await view(r, project.name)),
+      rules: { ...rules, checksMode: fs.checksMode, enabled: fs.enabled },
+      path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
+      tasks,
+      events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
+      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held } : null,
+      canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
+      canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
+      previewUrl: null,
+      branch: r.branch, prNumber: r.prNumber,
+      queueNote: queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null,
+    };
+  };
+
+  return {
+    /** Features of one project, or of all the user's projects. Solo features are hidden. */
+    list: async (projectId?: number): Promise<FeatureView[]> => {
+      const projects = projectId ? [await sc.requireProject(projectId)] : await listProjects(userId, orgId);
+      const out: FeatureView[] = [];
+      for (const p of projects) for (const r of await listReleases(p.id)) out.push(await view(r, p.name));
+      return out;
+    },
+    get: detail,
+    /** The tasks of a project that could join a feature: active, not live, in no feature yet (or only in their own solo feature). */
+    candidates: async (projectId: number): Promise<{ taskId: number; ref: string; title: string }[]> => {
+      await sc.requireProject(projectId);
+      const out: { taskId: number; ref: string; title: string }[] = [];
+      for (const t of await listTasks({ projectId, activeOnly: true, userId, orgId })) {
+        const cur = await releaseOfTask(t.id);
+        if (cur && !cur.solo) continue;
+        if (cannotJoin({ id: t.id, projectId: t.projectId, state: t.state, prodState: t.prodState, runActive: t.runActive, followups: t.followups.length, releaseId: cur?.id ?? null }, { id: 0, projectId, state: 'open', solo: false })) continue;
+        out.push({ taskId: t.id, ref: t.ref, title: t.title });
+      }
+      return out;
+    },
+    /** The feature a task is in (null when it is in none or only in its own solo feature), for the task drawer. */
+    ofTask: async (taskId: number) => {
+      const t = await sc.requireTask(taskId);
+      const r = await releaseOfTask(taskId);
+      const rt = r ? await getReleaseTask(taskId) : null;
+      const live = t.prodState === 'live';
+      return { feature: r && !r.solo ? { id: r.id, number: r.number, title: r.title, state: rt?.state ?? null } : null, solo: Boolean(r?.solo), live, locked: live ? 'This task is already live, so it can no longer join a feature.' : null };
+    },
+    create: async (projectId: number, title: string, taskIds: number[] = []): Promise<FeatureView> => {
+      const role = await need(projectId, 'feature.manage', 'make a feature');
+      const project = await sc.requireProject(projectId);
+      for (const id of taskIds) await sc.requireTask(id);
+      try {
+        const r = await engine.createFeature(projectId, title, await actor(projectId, role), taskIds);
+        return view(r, project.name);
+      } catch (err) {
+        return bad((err as Error).message);
+      }
+    },
+    addTask: async (featureId: number, taskId: number) => {
+      const r = await feature(featureId);
+      await sc.requireTask(taskId);
+      done(await engine.addTask(r.id, taskId, await actor(r.projectId, await need(r.projectId, 'feature.manage', 'add a task to a feature'))));
+      return `Added to feature #${r.number}.`;
+    },
+    /** A task leaves its feature (it is then a normal task going to prod on its own). Not for merged tasks: that is Take out. */
+    leave: async (taskId: number) => {
+      const { release } = await taskFeature(taskId);
+      done(await engine.removeTask(taskId, await actor(release.projectId, await need(release.projectId, 'feature.manage', 'move a task out of a feature'))));
+      return 'It is no longer in a feature: it goes to prod on its own.';
+    },
+    approve: async (taskId: number, reason?: unknown) => {
+      const { release } = await taskFeature(taskId);
+      const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
+      done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
+      return `Approved into feature #${release.number}: its branch is merged into the feature.`;
+    },
+    reject: async (taskId: number, reason?: unknown) => {
+      const { release } = await taskFeature(taskId);
+      const role = await need(release.projectId, 'feature.approve', 'reject a task from a feature');
+      done(await engine.rejectFromFeature(taskId, await actor(release.projectId, role), reason));
+      return `Rejected. It stays listed in feature #${release.number}, greyed out, and can be put back in.`;
+    },
+    putBack: async (taskId: number) => {
+      const { release } = await taskFeature(taskId);
+      done(await engine.putBackIn(taskId, await actor(release.projectId, await need(release.projectId, 'feature.manage', 'put a task back in'))));
+      return 'Put back in: it is waiting for a decision again.';
+    },
+    takeOut: async (taskId: number, reason?: unknown) => {
+      const { release } = await taskFeature(taskId);
+      const role = await need(release.projectId, 'feature.approve', 'take a task out of a feature');
+      done(await engine.takeOut(taskId, await actor(release.projectId, role), await realDeps(), reason));
+      return `Taken out of feature #${release.number}: its merge is reverted and the checks run again.`;
+    },
+    /** Next: the feature goes out. Back: nothing earlier than Building until staging exists. */
+    move: async (featureId: number, direction: 'next' | 'back', reason?: unknown) => {
+      const r = await feature(featureId);
+      const role = await need(r.projectId, 'feature.approve', 'send a feature on');
+      if (direction === 'back') return bad(r.state === 'open' ? 'This feature is still Building, there is nothing earlier.' : 'A feature that is going out or live can not go back. Use Revert feature.');
+      const o = done(await engine.goOut(r.id, await actor(r.projectId, role), await realDeps(), reason));
+      return 'queued' in o && o.queued ? 'Queued: another feature is going out. This one starts when it is live.' : `Feature #${r.number} is going out. One deploy for every task in it.`;
+    },
+    revert: async (featureId: number, reason?: unknown) => {
+      const r = await feature(featureId);
+      const role = await need(r.projectId, 'feature.approve', 'revert a feature');
+      done(await engine.revertFeature(r.id, await actor(r.projectId, role), await realDeps(), reason));
+      return `Feature #${r.number} is reverted and open again as Building. The previous state deploys through the normal pipeline.`;
+    },
+    comment: async (featureId: number, text: unknown) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.comment', 'comment on a feature');
+      try {
+        done(await engine.commentOnFeature(r.id, { userId }, text, await realDeps()));
+      } catch (err) {
+        if (err instanceof FeatureError) throw err;
+        return bad((err as Error).message);
+      }
+      return 'Comment added. The team hears about it by their own notification settings.';
+    },
+    /** The project rules: staging and QA (turning staging off turns QA off) and the checks mode. */
+    setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; enabled?: boolean; train?: boolean }) => {
+      await need(projectId, 'change_project_settings', 'change the project rules');
+      await sc.requireProject(projectId);
+      const cur = await engine.featureSettings(projectId);
+      const useStaging = patch.useStaging ?? cur.useStaging;
+      const requireQa = useStaging && (patch.requireQa ?? cur.requireQa);
+      const out: Record<string, boolean | string> = { use_staging: useStaging, require_qa: requireQa };
+      if (patch.checksMode) {
+        if (!['full', 'cheap', 'none'].includes(patch.checksMode)) bad('Checks mode is full, cheap or none.');
+        out.checks_mode = patch.checksMode;
+      }
+      if (patch.enabled !== undefined) out.features_enabled = patch.enabled;
+      if (patch.train !== undefined) out.train_enabled = patch.train;
+      await setSettings(projectId, out, String(userId));
+      return { ...(await engine.featureSettings(projectId)) };
+    },
+  };
+}
+
+function stageNote(id: string, r: { useStaging: boolean; requireQa: boolean }): string {
+  if (id === 'live') return r.useStaging ? STAGE_WORDS.live!.note : 'Straight to prod, staging is not updated.';
+  if (id === 'building' && r.requireQa) return 'Tasks are approved into the feature. QA tests it on staging next.';
+  return STAGE_WORDS[id]?.note ?? '';
+}
+function nextLabel(next: string, r: { useStaging: boolean; requireQa: boolean }): string {
+  if (next === 'ready_for_qa') return 'Ready for QA';
+  if (next === 'on_staging') return 'Deploy to staging';
+  return 'Approve';
+}
+export type FeaturesApi = ReturnType<typeof featuresFor>;

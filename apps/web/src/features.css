@@ -1,0 +1,36 @@
+/* Features UI (OP #558). Colours are the theme's variables only. */
+.tm .ft { padding-bottom: 40px; }
+.tm .ft-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.tm .ft-eyebrow { color: var(--muted); font-size: 12.5px; }
+.tm .ft-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.tm .ft-chips a { text-decoration: none; color: inherit; }
+.tm .ft-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.tm .ft-main, .tm .ft-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.tm .ft-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.tm .ft-box h3 { margin: 0 0 8px; font-size: 15px; }
+.tm .ft-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .tm .ft-row h3 { margin: 0; margin-right: auto; }
+.tm .ft-note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.tm .ft-err { color: var(--bad); font-size: 13px; margin: 8px 0 0; }
+.tm .ft-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tm .ft-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin-top: 10px; }
+.tm .ft-sheet { padding: 4px 0; }
+.tm .ft-path { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tm .ft-path li { display: grid; gap: 2px; padding-left: 14px; border-left: 3px solid var(--line); }
+.tm .ft-path li.done { border-left-color: var(--ok); } .tm .ft-path li.cur { border-left-color: var(--accent); }
+.tm .ft-path li span { color: var(--muted); font-size: 13px; }
+.tm .ft-tasks, .tm .ft-hist, .tm .ft-pick, .tm .ft-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.tm .ft-task { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+.tm .ft-task.grey .ft-task-l { opacity: .55; }
+.tm .ft-task-a { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.tm .ft-hist li { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.tm .ft-hist .ft-when { color: var(--muted); font-size: 12px; }
+.tm .ft-hist q { color: var(--muted); quotes: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tm .ft-pick li { padding: 4px 0; }
+.tm .ft-list li { margin-bottom: 8px; }
+.tm .ft-li { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); cursor: pointer; font: inherit; transition: border-color .12s; }
+.tm .ft-li:hover, .tm .ft-li:focus-visible { background: var(--hover); border-color: var(--muted); outline: 0; }
+.tm .ft-li > .tm-ic:last-child { color: var(--muted); opacity: .7; flex: none; }
+.tm .ft-li-n { display: flex; flex-direction: column; margin-right: auto; min-width: 0; } .tm .ft-li-n span, .tm .ft-li-c { color: var(--muted); font-size: 12.5px; }
+.tm .ft-sel { margin: 10px 0; } .tm .ft-sel label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+@media (max-width: 720px) { .tm .ft-cols { grid-template-columns: minmax(0, 1fr); } .tm .ft-li { flex-wrap: wrap; } }
+.tm .ft-tabs { margin: 8px 0 12px; }

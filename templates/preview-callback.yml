@@ -1,0 +1,36 @@
+# Add this as the LAST step of an app's preview-deploy job, once the preview
+# URL is known. It tells OpenPocket the preview is live; OpenPocket then notifies the owner.
+#
+# Needs two Actions secrets on the app repo:
+#   OPENPOCKET_URL          e.g. https://your-instance.example.com
+#   OPENPOCKET_HOOK_SECRET  printed by `bash scripts/deploy.sh secrets`
+#
+# Add the second step (failure) right after it: a failing job skips the first one, so OpenPocket would not hear.
+# Replace steps.preview.outputs.url with wherever your job puts the URL.
+
+      - name: Tell OpenPocket the preview is ready
+        if: success() && startsWith(github.head_ref, 'feat/')
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+        run: |
+          curl -fsS -X POST "$OPENPOCKET_URL/hooks/preview" \
+            -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"repo\":\"${{ github.repository }}\",\"branch\":\"${{ github.head_ref }}\",\"url\":\"$PREVIEW_URL\",\"sha\":\"${{ github.event.pull_request.head.sha || github.sha }}\"}"
+
+      # Tells OpenPocket when the checks or the preview deploy fail, so it never waits on a step that was skipped.
+      # (OpenPocket also reads the result from GitHub itself; this makes it immediate.) Never fails the job.
+      - name: Tell OpenPocket the preview failed
+        if: failure() && startsWith(github.head_ref, 'feat/')
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+        run: |
+          jq -n --arg repo "${{ github.repository }}" --arg branch "${{ github.head_ref }}" --arg sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            '{repo:$repo, env:"preview", branch:$branch, sha:$sha, outcome:"failed", runUrl:$run}' \
+          | curl -sS -X POST "$OPENPOCKET_URL/hooks/deploy" \
+              -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+              -H "Content-Type: application/json" --data-binary @- || true

@@ -1,0 +1,38 @@
+{
+  "name": "OpenPocket",
+  "url": "https://openpocket.example.com",
+  "description": "Start coding tasks by voice and review them as pull requests.",
+  "hook_attributes": {
+    "url": "https://openpocket.example.com/hooks/github",
+    "active": true
+  },
+  "redirect_url": "https://openpocket.example.com/github/manifest-done",
+  "callback_urls": [
+    "https://openpocket.example.com/auth/github/callback"
+  ],
+  "setup_url": "https://openpocket.example.com/github/installed",
+  "setup_on_update": true,
+  "request_oauth_on_install": true,
+  "public": true,
+  "default_permissions": {
+    "contents": "write",
+    "pull_requests": "write",
+    "issues": "write",
+    "actions": "read",
+    "checks": "read",
+    "statuses": "read",
+    "metadata": "read",
+    "workflows": "write",
+    "secrets": "write",
+    "administration": "write"
+  },
+  "default_events": [
+    "installation",
+    "installation_repositories",
+    "pull_request",
+    "issue_comment",
+    "check_suite",
+    "workflow_run",
+    "github_app_authorization"
+  ]
+}

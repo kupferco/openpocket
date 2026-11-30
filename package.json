@@ -1,0 +1,37 @@
+{
+  "name": "openpocket",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "api": "npm run dev -w @openpocket/api",
+    "web": "npm run dev -w @openpocket/web",
+    "build": "node scripts/build-agent.mjs && npm run build -w @openpocket/web && npm run build -w @openpocket/api",
+    "typecheck": "npm run typecheck -w @openpocket/api && npm run typecheck -w @openpocket/web && npm run typecheck -w @openpocket/agent",
+    "start": "npm run start -w @openpocket/api",
+    "deploy": "bash scripts/deploy.sh",
+    "deploy:init": "bash scripts/deploy.sh init",
+    "deploy:secrets": "bash scripts/deploy.sh secrets",
+    "deploy:envs": "bash scripts/deploy.sh envs",
+    "deploy:ci": "bash scripts/deploy.sh ci",
+    "deploy:ci-setup": "bash scripts/deploy.sh ci-setup",
+    "seed": "npm run seed -w @openpocket/api",
+    "setup": "npm run setup -w @openpocket/api",
+    "doctor": "npm run doctor -w @openpocket/api",
+    "test": "npm test -w @openpocket/api && npm test -w @openpocket/web && npm test -w @openpocket/agent && npm run test:scripts",
+    "test:scripts": "tsx --test scripts/*.test.mjs",
+    "tests:affected": "node scripts/affected-tests.mjs",
+    "test:affected": "node scripts/affected-tests.mjs",
+    "actions:usage": "node scripts/actions-usage.mjs",
+    "ui:check": "node scripts/ui-check.mjs",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0"
+  }
+}

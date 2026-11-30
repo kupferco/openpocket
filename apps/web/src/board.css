@@ -1,0 +1,111 @@
+/* Task board, list and chips (task 540). Matches the sketch: eight columns on one desktop screen, no sideways scroll. */
+.tm .tm-wrap.bwide, .tm .tm-top-in.bwide { max-width: 1360px; }
+.tm .tm-top-f { display: flex; gap: 6px; margin-left: 12px; min-width: 0; flex: 1; }
+.tm .tm-top-f .tm-sel { height: 30px; width: 120px; flex: none; }
+.tm .bd-new { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; margin-right: 4px; white-space: nowrap; }
+
+/* Board / List tabs (underlined) and the Active / Backlog / Live / Archive switch (segmented) on one line. */
+.tm .bd-bar { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.tm .bd-views { display: flex; gap: 16px; }
+.tm .bd-views button { height: 36px; border-radius: 0; padding: 0 2px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tm .bd-views button.on { color: var(--ink); border-bottom-color: var(--ink); }
+.tm .bd-views button.dis { opacity: .45; cursor: not-allowed; }
+.tm .bd-seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 4px; flex: none; }
+.tm .bd-seg button { height: 28px; padding: 0 11px; border-radius: 0; font-size: 12.5px; border-right: 1px solid var(--line); white-space: nowrap; }
+.tm .bd-seg button:last-child { border-right: 0; }
+.tm .bd-seg button.on { background: var(--ink); color: var(--bg); }
+
+.tm .bd-board { display: flex; gap: 6px; align-items: flex-start; max-width: 100%; min-width: 0; padding-bottom: 6px; }
+.tm .bd-col { background: var(--hover, rgba(127,127,127,.1)); border-radius: 10px; padding: 6px; min-height: 220px; flex: 1 1 0; min-width: 118px; box-sizing: border-box; }
+.tm .bd-col.empty { flex: 0 1 108px; min-width: 108px; }
+.tm .bd-col h4 { margin: 2px 2px 8px; font-size: 12px; font-weight: 650; display: flex; justify-content: space-between; gap: 4px; white-space: nowrap; }
+.tm .bd-card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px; margin-bottom: 6px; cursor: pointer; min-width: 0; }
+.tm .bd-t { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; margin-bottom: 5px; min-width: 0; }
+.tm .bd-t .ttitle { text-align: left; font-weight: 600; font-size: 12.5px; padding: 0; height: auto; min-width: 0; max-width: 100%; overflow-wrap: break-word; word-break: normal; }
+.tm .bd-t .ref { color: var(--muted); font-size: 11px; flex: none; }
+.tm .bd-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.tm .bd-chip { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; line-height: 1.5; background: var(--hover, rgba(127,127,127,.12)); color: var(--ink); max-width: 100%; white-space: nowrap; }
+/* Only real links (Preview, Review) are blue and underlined; Where, stage, type and risk stay plain chips even when clickable. */
+.tm .bd-chip.link.bd-preview, .tm .bd-chip.link.bd-review { text-decoration: underline; color: var(--accent); }
+.tm .bd-chip.link { cursor: pointer; }
+.tm .bd-chip.bd-type, .tm .bd-chip.bd-risk { color: var(--muted); }
+
+.tm .bd-list { min-width: 0; }
+.tm .bd-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.tm .bd-tabs { display: flex; gap: 4px; overflow-x: auto; white-space: nowrap; margin-bottom: 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tm .bd-filters::-webkit-scrollbar, .tm .bd-tabs::-webkit-scrollbar { display: none; }
+.tm .bd-f, .tm .bd-tabs button { flex: 0 0 auto; height: 28px; padding: 0 10px; border-radius: 99px; background: var(--hover, rgba(127,127,127,.12)); font-size: 12px; }
+.tm .bd-f.on, .tm .bd-tabs button.on { background: var(--ink); color: var(--bg); }
+.tm .bd-tabs button.on .tm-cnt { color: inherit; }
+.tm .bd-table { width: 100%; border-collapse: collapse; }
+.tm .bd-table td:first-child, .tm .bd-table th:first-child { min-width: 150px; }
+.tm .bd-table td:last-child, .tm .bd-table th:last-child { min-width: 170px; }
+.tm .bd-table td:last-child .bd-chip { display: inline-block; white-space: nowrap; }
+.tm .bd-table td .ttitle { text-align: left; overflow-wrap: break-word; word-break: normal; padding: 0; height: auto; }
+/* Squeeze: lower-priority columns go first. */
+@media (max-width: 1100px) { .tm .bd-table .c-type { display: none; } }
+@media (max-width: 960px) { .tm .bd-table .c-proj { display: none; } }
+.tm .bd-table th, .tm .bd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
+.tm .bd-table th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.tm .bd-table td .bd-chip { margin-right: 3px; }
+.tm .bd-table tr.click { cursor: pointer; }
+.tm .bd-stagename { font-weight: 600; }
+.tm .bd-stagename::after { content: ' · '; font-weight: 400; }
+.tm .bd-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; cursor: pointer; }
+.tm .bd-row small { margin-left: auto; color: var(--muted); font-weight: 600; flex: none; }
+.tm .bd-phone .bd-card { margin-bottom: 8px; }
+.tm .bd-none { padding: 8px 2px; }
+
+@media (max-width: 700px) {
+  .tm .tm-top-f { margin-left: 6px; gap: 4px; }
+  .tm .tm-top-f .tm-sel { width: 82px; font-size: 12px; }
+  .tm .tm-crumb b, .tm .tm-crumb .sep { display: none; }
+  .tm .bd-new { width: 30px; padding: 0; justify-content: center; }
+  .tm .bd-new-t { display: none; }
+  .tm .bd-seg button { padding: 0 7px; font-size: 11.5px; }
+  .tm .bd-views { gap: 12px; }
+}
+.tm .tm-main.bwide .tasks-col { max-width: none; }
+
+.tm .bd-status { display: flex; flex-direction: column; gap: 1px; margin-bottom: 5px; min-width: 0; font-size: 11.5px; }
+.tm .bd-sline { color: var(--ink); font-weight: 500; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.tm .bd-upd { color: var(--muted); }
+.tm .bd-table .bd-status { margin: 2px 0 0; font-weight: 400; }
+
+/* Pulsing yellow light before the Where chip while something runs; steady with reduced motion. */
+.tm .bd-live { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #e6b800; box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 0 5px #e6b800; vertical-align: middle; animation: bd-live-pulse 1.4s ease-in-out infinite; }
+@keyframes bd-live-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .tm .bd-live { animation: none; } }
+
+/* OP #566: what a waiting task waits for */
+.bd-waitwhy { display: block; font-size: 0.85em; color: var(--muted, #6b7280); margin-top: 2px; }
+.waitlink { font: inherit; padding: 0; }
+.aftermark { font-size: 0.8em; white-space: nowrap; }
+
+/* Untracked pull requests (OP #582): rows and cards in Needs action with their own actions. */
+.tm .untracked-list { display: contents; }
+.tm .bd-card.untracked, .tm .bd-row.untracked, .tm .bd-table tr.untracked { cursor: pointer; }
+.tm .untracked .ttitle { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.tm .untracked-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.tm .untracked-actions .bd-chip { margin-right: auto; }
+
+/* OP #584: Task settings sits inside the task modal on desktop and tablet; the phone keeps its bottom sheet. */
+.task-settings { margin: 12px 0; min-width: 0; }
+.task-settings .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* OP #585: taskless PRs are compact rows in the table, actions where the links are. */
+.tm .bd-table tr.untracked .untracked-actions { margin-top: 0; gap: 6px; }
+.tm .bd-table tr.untracked .untracked-actions .bd-chip { margin-right: 0; }
+.tm .bd-table tr.untracked .bd-sline { display: block; }
+.tm .bd-table tr.untracked .bd-chips { margin-bottom: 2px; }
+/* OP #585: the taskless PR modal. */
+.tm .untracked-modal { display: grid; gap: 12px; min-width: 0; }
+.tm .untracked-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.tm .untracked-facts dt { color: var(--muted, #6b7280); }
+.tm .untracked-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tm .untracked-note { display: grid; gap: 4px; }
+.tm .untracked-note textarea { font: inherit; min-height: 5rem; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ctl); background: var(--bg); color: var(--ink); box-sizing: border-box; width: 100%; resize: vertical; }
+.tm .untracked-modal .untracked-actions { margin-top: 0; }
+.tm .untracked-modal .untracked-actions .bd-chip { margin-right: 0; }
+.tm .untracked-checks { margin: 0; font-weight: 600; }
+.bd-release { margin: 0 0 8px; }
+.bd-release .muted { font-size: 0.85em; margin: 4px 0 0; }

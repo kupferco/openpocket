@@ -1,0 +1,1 @@
+{"branch":{"id":"br-fixture-1","project_id":"proj-fixture","parent_id":"br-seed","name":"preview/pr-7","current_state":"init"},"endpoints":[{"id":"ep-fixture-1","host":"ep-fixture-1.example.neon.tech","branch_id":"br-fixture-1"}],"operations":[{"id":"op-1","status":"running"}]}

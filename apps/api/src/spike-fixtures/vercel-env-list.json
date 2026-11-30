@@ -1,0 +1,1 @@
+{"envs":[{"id":"env_fixture1","key":"DATABASE_URL","type":"encrypted","target":["preview"],"gitBranch":"feat/x"},{"id":"env_fixture2","key":"DATABASE_URL","type":"encrypted","target":["production"]}]}
