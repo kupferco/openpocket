@@ -209,7 +209,7 @@ export function Empty({ icon, title, text, action }: { icon: string; title: stri
 }
 
 // One modal for everything: same width, title and X, optional tabs, fixed height from the top, the body scrolls. No footer.
-export function Modal({ title, eyebrow, onClose, tabs, tab, onTab, children }: { title: string; eyebrow?: string; onClose: () => void; tabs?: string[]; tab?: string; onTab?: (t: string) => void; children: ReactNode }) {
+export function Modal({ title, eyebrow, onClose, tabs, tab, onTab, children }: { title: string; eyebrow?: ReactNode; onClose: () => void; tabs?: string[]; tab?: string; onTab?: (t: string) => void; children: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k);

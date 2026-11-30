@@ -6,6 +6,7 @@ import { createProject, findProject, getProject, findProjectByRepo, listProjects
 import { listTasks } from './repos/tasks.js';
 import { backfillPullTitles, slugify, startTask } from './service.js';
 import { announce } from './activity.js';
+import { PROD_ENV_VARIABLE, approvalChangeNote, prodEnvironmentFor } from './prodenv.js';
 import { autopilotSentence, autopilotWarnings, mergeAutopilot, type AutopilotSettings } from './autopilot.js';
 import { getTemplate } from './repos/autopilot.js';
 import { enforceProject } from './userlimitsdb.js';
@@ -51,6 +52,8 @@ export async function addProject(input: AddProjectInput, userId = 1, orgId?: num
     autopilot: template?.settings,
   }, userId, orgId);
   await storeContract(project, { contract, names: workflowNames, webhookId }).catch((err) => console.error('store contract failed', err));
+  // OP #661: a new project says which environment its prod job uses; existing projects are never touched here.
+  await github.setVariable({ owner, name }, PROD_ENV_VARIABLE, prodEnvironmentFor(project.prodApproval)).catch((err) => steps.push(`Checklist: could not set the repo variable ${PROD_ENV_VARIABLE} (${(err as Error).message})`));
   if (input.extraSecrets?.length) return { project: (await updateProject(project.id, { extraSecrets: parseExtraSecrets(input.extraSecrets) })) ?? project, steps };
   return { project, steps };
 }
@@ -204,6 +207,19 @@ export async function setEnhancedSecurity(projectId: number, on: boolean, via: T
     title: `${before.name}: enhanced security switched ${on ? 'on' : 'off'}`,
     body: `Enhanced security was switched ${on ? 'on' : 'off'} ${via === 'web' ? 'in the web app' : 'through MCP'}.${on ? '' : ' Deploy codes now appear in the assistant\'s replies again.'}`,
   });
+  return after;
+}
+
+// OP #661: the one place the final production approval changes. Points the workflow's environment at the right
+// GitHub environment first (a failure changes nothing), stores the choice, and writes it to History.
+export async function setProdApproval(projectId: number, to: ProdApproval, via: string, userId?: number): Promise<Project | null> {
+  const before = await getProject(projectId, userId);
+  if (!before) return null;
+  const note = approvalChangeNote(before.prodApproval, to, via);
+  if (!note) return before;
+  await github.setVariable({ owner: before.repoOwner, name: before.repoName }, PROD_ENV_VARIABLE, prodEnvironmentFor(to));
+  const after = await updateProject(projectId, { prodApproval: to });
+  await announce({ projectId, kind: 'info', title: `${before.name}: final production approval changed`, body: note });
   return after;
 }
 

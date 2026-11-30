@@ -9,7 +9,7 @@
 import { retryPreviewSlot, stopPreviewSlot, listMachines, addMachine, updateMachine, removeMachine, repairMachine, getProjectPlacement, setProjectPlacement, setTaskAsleep, taskLivePreview, type MachinePatch } from './machines.js';
 import type { AsleepChoice } from './placement.js';
 import { config } from './config.js';
-import { dismissDropped, missingSecrets, setExtraSecrets, addProject, enablePreviewLogin, enableScreenshots, setAutoDeploy, setEnhancedSecurity, setPreviewKind, setAutopilot, applyAutopilotTemplate, type AddProjectInput, type ToggleSource } from './projects.js';
+import { dismissDropped, missingSecrets, setExtraSecrets, addProject, enablePreviewLogin, enableScreenshots, setAutoDeploy, setEnhancedSecurity, setProdApproval, setPreviewKind, setAutopilot, applyAutopilotTemplate, type AddProjectInput, type ToggleSource } from './projects.js';
 import { previewOpenLink, previewSecretNames, recentOpens, removePreviewSecret, setPreviewSecrets } from './previewslots.js';
 import { previewDataStatus, queueSharedMigrate, resetPreviewData } from './sharedpreviewwire.js';
 import { getSettings, setSettings, checkPatch, userDefaults, setUserDefaults } from './repos/settings.js';
@@ -225,6 +225,10 @@ export function scope(userId: number, orgId?: number) {
         return setAutopilot(id, patch, via, source, userId);
       },
       applyAutopilotTemplate: (templateId: number, ids: number[] | 'all', via: ToggleSource) => applyAutopilotTemplate(templateId, ids, via, userId),
+      setProdApproval: async (id: number, to: 'github_approval' | 'voice_confirm', via: string) => {
+        await project(id);
+        return setProdApproval(id, to, via, userId);
+      },
       setAutoDeploy: async (id: number, on: boolean, via: ToggleSource) => {
         await project(id);
         return setAutoDeploy(id, on, via, userId);
