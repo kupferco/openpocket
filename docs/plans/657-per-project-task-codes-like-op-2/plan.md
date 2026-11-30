@@ -82,7 +82,7 @@ Risks: (a) two meanings of one number during the switch (`#461` and `OP-461` are
 Context: `docs/roadmap.md` says no alias; `renameProjectCode` always keeps the old code as an alias and `resolveRef` uses it. Old references in notes, PR bodies and history say `VIB-n`.
 Assumed: Switch to `OP` and keep the alias (it costs nothing and nothing breaks); only stop showing it. This changes the roadmap line, not the plan #650 answer.
 Type: business
-Answer: _open_
+Answer: Owner decision: no alias. Switch VIB to OP and do not keep VIB-12 working as an alias. This matches the roadmap and plan #650 Q9.
 
 ### Q2. When tasks get their per-project number, should existing tasks keep their old global number (OP-656 stays 656) or be renumbered from 1 per project?
 Context: keeping avoids every old link, PR title and note changing; renumbering gives short numbers (OP-1) but old text says another number.
