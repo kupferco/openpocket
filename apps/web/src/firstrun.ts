@@ -1,9 +1,9 @@
 // Pure rules of the first-run journey (OP #519): four setup steps, then a tooltip tour on the board.
 export const SETUP_STEPS = [
   { id: 'signin', label: 'Sign in', badge: 'GitHub' },
-  { id: 'install', label: 'Install the app', badge: 'GitHub App' },
-  { id: 'ai', label: 'Choose your AI', badge: 'AI' },
-  { id: 'project', label: 'Start a project', badge: 'Vercel' },
+  { id: 'install', label: 'Allow access', badge: 'GitHub' },
+  { id: 'ai', label: 'Choose your AI', badge: 'AI provider' },
+  { id: 'project', label: 'Start a project', badge: 'Hosting provider' },
 ] as const;
 
 export type TourView = 'board' | 'admin';
@@ -48,9 +48,12 @@ export type Setup = {
   step: number; ai: { copilot: boolean; key: boolean }; keyOk: boolean; copilotOk: boolean; mode: 'new' | 'existing';
   name: string; types: AppType[]; slug: string; code: string; slugEdited: boolean; codeEdited: boolean;
   pick: string | null; host: 'now' | 'skip' | null; hostConnected: boolean;
+  /** "A CAD project" / "Something else": ticked in the form only. The project data holds website and mobile (apps/api firstrun.ts APP_TYPES), so these two are not saved. */
+  also: ExtraType[];
 };
+export type ExtraType = 'cad' | 'other';
 
-export const freshSetup = (): Setup => ({ step: 0, ai: { copilot: false, key: false }, keyOk: false, copilotOk: false, mode: 'new', name: '', types: ['website'], slug: '', code: '', slugEdited: false, codeEdited: false, pick: null, host: null, hostConnected: false });
+export const freshSetup = (): Setup => ({ step: 0, ai: { copilot: false, key: false }, keyOk: false, copilotOk: false, mode: 'new', name: '', types: ['website'], slug: '', code: '', slugEdited: false, codeEdited: false, pick: null, host: null, hostConnected: false, also: [] });
 
 // The same rules as the server (apps/api/src/firstrun.ts): repo name and task key suggested from the project name.
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -63,12 +66,19 @@ export function suggestSlug(name: string): string {
 export function suggestCode(name: string): string {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return '';
-  const initials = words.map((w) => w[0]).join('');
-  return (initials.length >= 2 ? initials : words[0]!).slice(0, 4);
+  // Several words: the initials of up to four of them. One word: its first three letters.
+  return words.length > 1 ? words.slice(0, 4).map((w) => w[0]).join('') : words[0]!.slice(0, 3);
 }
 
-/** Can the person leave this step with "Next"? Steps 0 and 1 are button-driven, so always. */
-export function canContinue(s: Setup): boolean {
+/** The help under Task key; the example follows the key (BO until one is typed). */
+export function taskKeyHelp(code: string): string {
+  const k = code.trim() || 'BO';
+  return `The short code in front of every task number in this project, like ${k}-1, ${k}-2. You can change it later in project settings.`;
+}
+
+/** Can the person leave this step with "Next"? Step 0 is button-driven; step 1 waits for the GitHub install. */
+export function canContinue(s: Setup, installed = true): boolean {
+  if (s.step === 1) return installed;
   if (s.step === 2) return (s.ai.copilot || s.ai.key) && (!s.ai.key || s.keyOk) && (!s.ai.copilot || s.copilotOk);
   if (s.step === 3) {
     const project = s.mode === 'new' ? s.name.trim().length > 1 && s.types.length > 0 && SLUG_RE.test(s.slug) && CODE_RE.test(s.code) : !!s.pick;

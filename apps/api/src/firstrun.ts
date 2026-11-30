@@ -36,12 +36,12 @@ export function suggestSlug(name: string): string {
   return name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
 }
 
-/** Task key suggested from the project name (tasks are numbered KEY-1, KEY-2): the initials, else the first letters. */
+/** Task key suggested from the project name (tasks are numbered KEY-1, KEY-2): the initials of up to four words, or the first three letters of one word. */
 export function suggestCode(name: string): string {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return '';
-  const initials = words.map((w) => w[0]).join('');
-  return (initials.length >= 2 ? initials : words[0]!).slice(0, 4);
+  // Several words: the initials of up to four of them. One word: its first three letters.
+  return words.length > 1 ? words.slice(0, 4).map((w) => w[0]).join('') : words[0]!.slice(0, 3);
 }
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
