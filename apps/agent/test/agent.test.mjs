@@ -451,3 +451,10 @@ test('a locked mirror config is recognised so git is retried', async () => {
   assert.ok(isConfigLockError({ stderr: "error: could not lock config file /m.git/config: File exists\nfatal: unable to write upstream branch configuration" }));
   assert.ok(!isConfigLockError(new Error('rejected: non-fast-forward')));
 });
+
+test('the switcher carries the old per-project number so old ?task= links still resolve', () => {
+  const project = { projectId: 5, label: 'pond', versions: [{ taskId: 639, number: 639, legacy: 468, title: 'Dev script' }, { taskId: 700, number: 700, title: 'New' }] };
+  const state = switcherState(project, new Map(), 'p.example.com');
+  assert.deepEqual(state.map((v) => [v.number, v.legacy]), [[639, 468], [700, null]]);
+  assert.ok(state[0].host.startsWith('t639--pond.'));
+});
