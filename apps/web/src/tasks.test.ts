@@ -567,7 +567,9 @@ test('a diagnosis card: Turn into fix task first, then Ask more, Close and Appro
   const d = task('diagnosis', { state: 'pr_open', taskType: 'diagnosis', diagnosisConfidence: 'likely', diagnosisFixes: 2 });
   const keys = actionsFor(d);
   assert.deepEqual(keys.slice(0, 4), ['fix_task', 'fix', 'close', 'deploy_prod']);
-  assert.deepEqual(keys.slice(0, 4).map((k) => (k === 'fix' ? sendBackLabel(d) : actionLabel(k, d))), ['Turn into fix task', 'Ask more', 'Close', 'Approve findings']);
+  assert.deepEqual(keys.slice(0, 4).map((k) => (k === 'fix' ? sendBackLabel(d) : actionLabel(k, d))), ['Turn into fix task', 'Ask more', 'Merge and close', 'Approve findings']);
+  assert.equal(actionLabel('close', { ...d, runActive: true }), 'Close');
+  assert.equal(actionLabel('close', { ...d, taskType: 'change' }), 'Close');
   assert.equal(ACTION_LABEL.fix_task, 'Turn into fix task');
   assert.equal(taskKind(d), 'diagnosis');
   assert.equal(kindText(d), 'Diagnosis');

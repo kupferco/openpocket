@@ -39,7 +39,6 @@ export const PERMISSIONS = {
   'steer_task': NOT_VIEWER,
   'stop_task': NOT_VIEWER,
   'close_task': NOT_VIEWER,
-  'merge_and_close_task': NOT_VIEWER,
   'answer_plan': NOT_VIEWER,
   // Approving is decided by the approval rules; the role only says who may be named at all.
   'be_named_approver': [...NOT_VIEWER, 'qa'],

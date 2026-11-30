@@ -3507,14 +3507,10 @@ export async function checkProdInvariant(): Promise<number> {
   return diffs.length;
 }
 
-// OP #660: one action for a finished plan or diagnosis: squash-merge its pull request (a document only, nothing deploys)
+// OP #660: Close on a finished plan or diagnosis: squash-merge its pull request (a document only, nothing deploys)
 // and mark the task done right here, not through a webhook. Open plan questions need `confirmOpen`.
-export async function mergeAndCloseTask(taskId: number, confirmOpen = false): Promise<string> {
-  const { task, project } = await loadTask(taskId);
+async function mergeAndClose(task: Task, project: Project, pr: { number: number }, confirmOpen: boolean): Promise<string> {
   const repo = repoOf(project);
-  const pr = task.prNumber || task.branch ? await github.findTaskPull(repo, task.branch, task.prNumber) : null;
-  const blocked = mergeCloseBlocker(task, pr, confirmOpen);
-  if (blocked) throw new Error(blocked);
   const open = task.taskType === 'planning' ? openQuestions(task) : 0;
   const m = await github.squashMergePull(repo, pr!.number, mergeSubject([task.id], task.title, pr!.number), await mergeTrailers(task.id, 'prod'));
   if (!m.ok) throw new Error(m.conflict ? 'The pull request has a merge conflict with main. Send it back to fix.' : `GitHub would not merge it: ${m.message}`);
@@ -3530,14 +3526,21 @@ export async function mergeAndCloseTask(taskId: number, confirmOpen = false): Pr
   return `Merged pull request #${pr!.number} into ${project.defaultBranch} and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing was deployed.`;
 }
 
-// Closes the task's pull request WITHOUT merging, whatever it contains. A
-// running session is stopped first. The branch is kept, so the PR can be
+// Closes the task's pull request WITHOUT merging, whatever it contains, except a finished plan or diagnosis:
+// its pull request only adds a document, so Close squash-merges it and marks the task done (OP #660).
+// A running session is stopped first. The branch is kept, so the PR can be
 // reopened. Closing the PR is what makes the app's pipeline delete the
 // task's preview. Never merges or deploys.
-export async function closeTask(taskId: number): Promise<string> {
+export async function closeTask(taskId: number, confirmOpen = false): Promise<string> {
   const { task, project } = await loadTask(taskId);
   const repo = repoOf(project);
   const pr = await github.findPull(repo, task.branch);
+  if ((task.taskType === 'planning' || task.taskType === 'diagnosis') && pr && !['backlog', 'awaiting'].includes(task.state)) {
+    // Only a finished one merges; running, failed checks or no open PR keep the plain close.
+    const merge = mergeCloseBlocker(task, pr, confirmOpen);
+    if (merge === null && pr.state === 'open') return mergeAndClose(task, project, pr, confirmOpen);
+    if (merge?.startsWith('needs_confirm:')) throw new Error(merge);
+  }
   const blocked = closeBlocker(task, pr);
   if (blocked) throw new Error(blocked);
   let stopped = false;
