@@ -7,7 +7,7 @@
 // deploy report deadline is 20 minutes and a missed one stalls the batch, keeping the lock (Q7).
 
 import { RetryLater, type Handler, type JobStore } from './jobs.js';
-import { BLOCKED_MARK, shouldAnnounceBlocked } from './prodlock.js';
+import { BLOCKED_MARK, lockHolderLine, shouldAnnounceBlocked } from './prodlock.js';
 import { IN_FLIGHT_STATES, FINAL_STATES, LIVE_MEMBER_STATES, batchMoveAllowed } from './trainlifecycle.js';
 
 export type BatchStatus = 'open' | 'departing' | 'merging' | 'deploying' | 'stalled' | 'done' | 'failed' | 'cancelled';
@@ -254,10 +254,20 @@ async function stepOpen(repo: TrainRepo, deps: TrainDeps, b: Batch, me: string, 
   }
   if (await deps.prodRunBusy?.(b)) return blockedWait(repo, b, live, now, events, 'Waiting for the prod deploy that is running to finish');
   const r = await repo.transition(b.id, ['open'], 'departing');
-  if (r === 'blocked') return blockedWait(repo, b, live, now, events, "Waiting for the project's prod lock: an earlier deploy has not reported yet"); // another deploy in flight: stay open
+  if (r === 'blocked') return blockedWait(repo, b, live, now, events, await holderLine(repo, b, now)); // another deploy in flight: stay open
   if (r === 'stale') return { kind: 'wait', runAt: now + 1000, events };
   const next = await repo.getBatch(b.id);
   return stepDeparting(repo, deps, next ?? { ...b, status: 'departing' }, me, events);
+}
+
+// Which batch holds the project's lock, and for how long (never silent: it goes in the note and the log).
+async function holderLine(repo: TrainRepo, b: Batch, now: number): Promise<string> {
+  const h = (await repo.nonFinal()).find((x) => x.projectId === b.projectId && x.id !== b.id && ['departing', 'merging', 'deploying', 'stalled'].includes(x.status));
+  if (!h) return "Waiting for the project's prod lock: an earlier deploy has not reported yet";
+  const taskIds = (await repo.members(h.id)).filter((m) => m.state === 'merged').map((m) => m.taskId);
+  const line = lockHolderLine({ batchId: h.id, taskIds, status: h.status, since: h.mergedAt }, now);
+  console.log(`prod train: batch ${b.id} of project ${b.projectId} is blocked. ${line}`);
+  return line;
 }
 
 // Held behind another deploy: keep looking, and say so once after BLOCKED_ANNOUNCE_MS (the sweep frees a lock GitHub has a verdict for).
