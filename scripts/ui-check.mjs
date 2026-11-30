@@ -126,7 +126,7 @@ const go = async (page, re) => {
   if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('tab', { name: new RegExp('^' + name) }).click();
 };
 const TASKS_SEL = '.tm-task, tr.click, .bd-row, .card.task, .tgroup';
-const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for #/ }).first().click(); await page.getByRole('dialog').waitFor(); };
+const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await page.getByRole('dialog').waitFor(); };
 const closeDialog = async (page) => { await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'detached' }); };
 // An action that sits behind the dialog's More menu (or is the main button).
 const moreAction = async (page, name) => {
@@ -206,7 +206,7 @@ async function run() {
         await route.fulfill({ response: res, json: list });
       });
       const list = await (await dl.request.get(`${BASE}/api/tasks`)).json().catch(() => []);
-      const ids = [list[0]?.id, list[1]?.id, 999999].filter((x) => x);
+      const ids = [list[0]?.id, list[0]?.ref, list[1]?.id, 999999].filter((x) => x);
       for (const id of ids) {
         await dl.goto(`${BASE}/?task=${id}`);
         await dl.locator('.tm-avbtn').waitFor().catch(() => {});
@@ -369,7 +369,7 @@ async function run() {
       await dlg.waitFor({ state: 'detached' });
     }
     // OP #584: Task settings opens inside the modal on desktop (a bottom sheet only on a phone); nothing outside is covered.
-    const rows = page.getByRole('button', { name: /^Show details for #/ });
+    const rows = page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ });
     for (let i = 0, n = Math.min(await rows.count(), 8); i < n; i++) {
       await rows.nth(i).click();
       await page.getByRole('dialog').waitFor();
@@ -432,7 +432,7 @@ async function run() {
       // A Coding card: title, number and only the where / type / link chips (no stage chip, no status sentence).
       const card = page.locator('.bd-card', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
       await card.waitFor();
-      if (!/#\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its number`);
+      if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
       if (!/^(Agent|Actions): /.test(await card.locator('.bd-where').innerText())) fail(`${tag}: running card does not say where it runs`);
       if (await card.locator('button:not(.ttitle), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
@@ -550,9 +550,9 @@ async function run() {
     }
 
     // Every task opened in turn (one dialog at a time), so any long content is covered.
-    const n = await page.getByRole('button', { name: /^Show details for #/ }).count();
+    const n = await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).count();
     for (let i = 0; i < Math.min(n, 25); i++) {
-      await page.getByRole('button', { name: /^Show details for #/ }).nth(i).click();
+      await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).nth(i).click();
       await page.getByRole('dialog').waitFor();
       const o = await overflow(page);
       if (o.scroll > o.inner) fail(`${tag} task ${i} opened: overflow ${o.scroll} > ${o.inner}`);
@@ -622,13 +622,13 @@ async function run() {
     await contrast(page, `${tag} history`);
     await page.screenshot({ path: `${shots}${file}-history-collapsed.png` });
     if (p.name === 'desktop') await alignment(page, `${tag} history`, '.hgrid .thead > *', '.hgrid .trow.main');
-    await page.getByRole('button', { name: /^Show details for #/ }).first().click();
+    await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click();
     await noOverflow(page, `${tag} history expanded`);
     await contrast(page, `${tag} history expanded`);
     await page.screenshot({ path: `${shots}${file}-history-expanded.png` });
-    const hn = await page.getByRole('button', { name: /^(Show|Hide) details for #/ }).count();
+    const hn = await page.getByRole('button', { name: /^(Show|Hide) details for [A-Z][A-Z0-9]+-\d+/ }).count();
     for (let i = 0; i < Math.min(hn, 25); i++) {
-      await page.getByRole('button', { name: /^(Show|Hide) details for #/ }).nth(i).click();
+      await page.getByRole('button', { name: /^(Show|Hide) details for [A-Z][A-Z0-9]+-\d+/ }).nth(i).click();
       const o = await overflow(page);
       if (o.scroll > o.inner) fail(`${tag} history row ${i} expanded: overflow ${o.scroll} > ${o.inner}`);
     }

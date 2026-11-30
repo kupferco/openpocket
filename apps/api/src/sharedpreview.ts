@@ -97,3 +97,10 @@ export async function ensureTaskBranch(p: SharedPorts, pr: number): Promise<{ ki
   if (!b) { b = await p.createBranch(name, seed.id); kind = 'created'; }
   return { kind, branch: name, uri: await p.connectionUri(b.id) };
 }
+
+// OP #666: the preview database is made BEFORE a version's server starts. A version whose database url does not exist yet is
+// held back (the job making it is queued; the next heartbeat starts the version) when this project can have one made. A project
+// that cannot (no Neon seed, no PREVIEW_DATABASE_URL) needs none from us and starts as before.
+export function holdForDatabase<T extends { taskId: number }>(start: T[], withUrl: ReadonlySet<number>, canBeMade: boolean): T[] {
+  return canBeMade ? start.filter((t) => withUrl.has(t.taskId)) : start;
+}

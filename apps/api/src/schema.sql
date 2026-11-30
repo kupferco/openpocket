@@ -1097,7 +1097,7 @@ $fn$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS tasks_created_by_trg ON tasks;
 CREATE TRIGGER tasks_created_by_trg BEFORE INSERT ON tasks FOR EACH ROW EXECUTE FUNCTION fill_created_by();
 
--- Task numbers per project, Jira-style: VIB-12. Each project has a short code and its own counter.
+-- Task numbers per project, Jira-style: OP-12. Each project has a short code and its own counter.
 -- Existing tasks keep their current number (the user's number, else the id) with the project's prefix;
 -- new tasks continue from the highest number in their project.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS code TEXT;
@@ -1445,7 +1445,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS preview_slots_version ON preview_slots (runner
 CREATE INDEX IF NOT EXISTS preview_slots_by_project ON preview_slots (project_id, state);
 
 -- Features engine (OP #555, plan #554 part 1; releases.ts). A feature is a group of tasks that ship together; "release" in code and tables.
--- A task with no feature is a solo release (a feature of one), made only for projects with the setting features_enabled.
+-- A task with no feature is a solo release (a feature of one), made for every project (OP #669: there is no switch).
 CREATE TABLE IF NOT EXISTS releases (
   id                  BIGSERIAL PRIMARY KEY,
   project_id          BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1614,6 +1614,8 @@ CREATE TABLE IF NOT EXISTS untracked_prs (
 -- on GitHub (the PR label op-github-preview overrides OPENPOCKET_PREVIEW_HOST); 'machine' = keep trying there, for the round in start_failure_round.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS start_failure_choice TEXT CHECK (start_failure_choice IN ('github','machine'));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS start_failure_round INT;
+-- OP #666: the owner chose to approve this round without a preview (the preview could not start). Recorded in History, never automatic.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approve_without_preview_round INT;
 ALTER TABLE untracked_prs ADD COLUMN IF NOT EXISTS preview_url TEXT;
 
 -- OP #638 (plan #633 part 3): what the tests of a round cost, shown in the task card History and read later by the task flow

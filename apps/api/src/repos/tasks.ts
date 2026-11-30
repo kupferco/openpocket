@@ -1,3 +1,4 @@
+import { formatRef, rememberRef, type RefCandidate, type RefLookup } from '../taskref.js';
 import { whyItWaits } from '../prodlock.js';
 import { partsOf, substateOf, type Parts } from '../parts.js';
 import { resolveTaskApprovers } from './approvals.js';
@@ -59,7 +60,7 @@ function queueOf(r: { train_view: { status: string; closesAt: string | null; wai
   const closes = v.status === 'open' && v.closesAt ? Date.parse(v.closesAt) : null;
   const window = closes !== null && closes > Date.now();
   const blockedByTask = v.status === 'open' && r.queued_after ? Number(r.queued_after) : null;
-  const blockedByFeature = v.status === 'open' && r.going_out_feature ? Number(r.going_out_feature) : null;
+  const blockedByFeature = null; // a feature going out no longer holds the train (OP #669)
   const why = whyItWaits({ batchStatus: v.status, windowClosesAt: closes, now: Date.now(), waitingForChecks: !!v.waitingChecks, blockedByTask, blockedByFeature });
   const phase = v.status !== 'open' ? 'running' : window && blockedByTask === null && blockedByFeature === null ? 'window' : 'waiting';
   return { phase, closesAt: window ? new Date(closes!).toISOString() : null, why: v.status !== 'open' ? 'Its batch is merging now' : why, mates: v.mates };
@@ -80,7 +81,7 @@ export interface Task {
   id: number;
   /** The number the owner sees as "#n": their own sequence in multi mode, the id in single mode. */
   number: number;
-  /** Jira-style reference, the project's code and its own counter: VIB-12. */
+  /** Jira-style reference, the project's code and its own counter: OP-12. */
   ref: string;
   userId: number;
   projectId: number;
@@ -129,6 +130,8 @@ export interface Task {
   hostOfflineChoice: 'github' | 'wait' | null;
   startFailureChoice: 'github' | 'machine' | null;
   startFailureRound: number | null;
+  /** OP #666: the owner chose to approve this round without a preview. */
+  approveWithoutPreview: boolean;
   hostOfflineRound: number | null;
   hostOfflineAskedAt: string | null;
   // What the automatic guess says, shown next to the switch.
@@ -278,6 +281,7 @@ interface Row {
   host_offline_choice: 'github' | 'wait' | null;
   start_failure_choice: 'github' | 'machine' | null;
   start_failure_round: number | null;
+  approve_without_preview_round: number | null;
   host_offline_round: number | null;
   host_offline_asked_at: Date | null;
   preview_guess: boolean | null;
@@ -376,7 +380,6 @@ interface Row {
   round_count: string | number;
   job_open?: boolean;
   train_view: { status: string; closesAt: string | null; waitingChecks?: boolean; mates: { id: number; title: string }[] } | null;
-  going_out_feature?: string | number | null;
   schema_wait: 'prod' | 'staging' | null;
   queued_after: string | number | null;
   created_at: Date;
@@ -393,7 +396,6 @@ const select = `
          (SELECT count(*) FROM task_rounds r WHERE r.task_id = t.id) AS round_count,
          EXISTS (SELECT 1 FROM runner_jobs rj WHERE rj.task_id = t.id AND rj.status IN ('queued', 'leased')) AS job_open,
          (SELECT d.id FROM tasks d WHERE t.state = 'prod_queued' AND d.project_id = t.project_id AND d.id <> t.id AND d.state = 'merged' AND d.prod_state IN ('deploying', 'approval', 'schema') ORDER BY d.id LIMIT 1) AS queued_after,
-         (SELECT r.number FROM releases r WHERE t.state = 'prod_queued' AND r.project_id = t.project_id AND r.state = 'going_out' ORDER BY r.number LIMIT 1) AS going_out_feature,
          CASE WHEN t.state = 'merged' AND t.prod_state = 'schema' THEN 'prod'
               WHEN t.state = 'on_staging' AND EXISTS (SELECT 1 FROM schema_waits w WHERE w.project_id = t.project_id AND w.env = 'prod' AND w.sha = t.deploy_sha AND w.resolved_at IS NULL AND w.approved_at IS NULL) THEN 'prod'
               WHEN t.state = 'on_staging' AND EXISTS (SELECT 1 FROM schema_waits w WHERE w.project_id = t.project_id AND w.env = 'staging' AND w.resolved_at IS NULL AND w.approved_at IS NULL) THEN 'staging'
@@ -407,10 +409,12 @@ function map(raw: Row): Task {
   const manualGuide = r.manual
     ? buildGuide({ id: Number(r.id), title: r.title, branch: r.branch, prUrl: r.pr_url, projectName: r.project_name, repo: r.project_repo }, r.manual)
     : null;
+  const ref = formatRef(r.project_code, r.project_number ?? r.id);
+  rememberRef(Number(r.id), ref);
   return {
     id: Number(r.id),
     number: config.mode === 'single' ? Number(r.id) : (r.user_seq ?? Number(r.id)),
-    ref: `${r.project_code ?? 'PRJ'}-${r.project_number ?? r.id}`,
+    ref,
     userId: Number(r.user_id),
     projectId: Number(r.project_id),
     projectSlug: r.project_slug,
@@ -459,6 +463,7 @@ function map(raw: Row): Task {
     hostOfflineChoice: r.host_offline_choice ?? null,
     startFailureChoice: r.start_failure_choice ?? null,
     startFailureRound: r.start_failure_round ?? null,
+    approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length,
     hostOfflineRound: r.host_offline_round ?? null,
     hostOfflineAskedAt: r.host_offline_asked_at ? r.host_offline_asked_at.toISOString() : null,
     previewGuess: r.preview_guess ?? null,
@@ -537,7 +542,7 @@ function map(raw: Row): Task {
     status: taskStatus({
       state: r.state, runActive: r.run_active, jobOpen: !!r.job_open, lastNote: r.last_note, summary: r.summary, followups: followups.length,
       previewUrl: r.preview_url, checks: r.checks, checksDetail: r.checks_detail, conflicts: r.conflicts,
-      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
+      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
       manual: r.manual ? r.manual.reason : null,
       parked: !!r.backlog_prev_state, backlogReason: r.backlog_reason,
       failure: r.failure,
@@ -818,6 +823,7 @@ export interface TaskPatch {
   hostOfflineChoice?: 'github' | 'wait' | null;
   startFailureChoice?: 'github' | 'machine' | null;
   startFailureRound?: number | null;
+  approveWithoutPreviewRound?: number | null;
   hostOfflineRound?: number | null;
   hostOfflineAskedAt?: string | null;
   previewGuessed?: boolean | null;
@@ -925,6 +931,7 @@ export async function updateTask(id: number, patch: TaskPatch, why: TransitionWh
     hostOfflineChoice: 'host_offline_choice',
     startFailureChoice: 'start_failure_choice',
     startFailureRound: 'start_failure_round',
+    approveWithoutPreviewRound: 'approve_without_preview_round',
     hostOfflineRound: 'host_offline_round',
     hostOfflineAskedAt: 'host_offline_asked_at',
     previewGuessed: 'preview_guess',
@@ -1168,4 +1175,22 @@ export async function listStaleChecks(minAgeMs: number): Promise<number[]> {
          OR (checks = 'failed' AND state IN ('prod_queued', 'waiting_checks'))
        ) ORDER BY id`, [minAgeMs]);
   return rows.map((r) => Number(r.id));
+}
+
+// Lookups for `resolveTaskArg` (taskref.ts), limited to the tasks this user may see.
+export function refLookupFor(userId: number, orgId?: number): RefLookup {
+  const visible = async (ids: { id: string; code: string | null; n: string | null }[]): Promise<RefCandidate[]> => {
+    const out: RefCandidate[] = [];
+    for (const r of ids) {
+      const id = Number(r.id);
+      if (await getTask(id, userId, orgId)) out.push({ id, ref: formatRef(r.code, r.n ?? r.id) });
+    }
+    return out;
+  };
+  const q = `SELECT t.id, p.code, t.project_number AS n FROM tasks t JOIN projects p ON p.id = t.project_id`;
+  return {
+    byRef: async (code, number) => visible((await pool.query(`${q} WHERE upper(p.code) = $1 AND t.project_number = $2`, [code, number])).rows),
+    byNumber: async (number) => visible((await pool.query(`${q} WHERE t.project_number = $1`, [number])).rows),
+    byId: async (id) => (await visible((await pool.query(`${q} WHERE t.id = $1`, [id])).rows))[0] ?? null,
+  };
 }

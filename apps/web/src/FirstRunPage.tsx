@@ -245,7 +245,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
       setRun({ stage: 2, label: STAGES[2] });
       if (s.host === 'now' && s.hostConnected) await api.firstRunLinkVercel(made.projectId);
       setRun({ stage: total, label: made.note ?? 'Your project is ready' });
-      // The board, with the tooltip tour (App.tsx BoardTour). A note (preview, task key taken) stays a moment to be read.
+      // The board, with the tooltip tour (App.tsx BoardTour). A note (preview, task code taken) stays a moment to be read.
       setTimeout(() => { location.href = '/?tour=1'; }, made.note ? 2500 : 400);
     } catch (e) {
       setRun((r) => ({ stage: r?.stage ?? 0, label: r?.label ?? STAGES[0], error: (e as Error).message }));

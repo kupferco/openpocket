@@ -1,8 +1,9 @@
+import { refOrId } from './taskref.js';
 // Features engine (OP #555, plan #554 part 1): the pure rules. A feature is a group of tasks that ship together;
 // "release" in code and tables. Storage is repos/releases.ts, the work on GitHub is releaseengine.ts.
 //
 // Decisions this file carries (owner's answers, plan #554):
-//  - a task with no feature is a solo feature (one kind of deploy); only for projects with `features_enabled`;
+//  - a task with no feature is a solo feature (one kind of deploy); for every project (OP #669);
 //  - approving a task into a feature merges its branch with a merge commit, never a squash;
 //  - a rejected or taken-out task stays listed ("Put back in");
 //  - several open features per project, but they go out one after another;
@@ -171,24 +172,6 @@ export function nextHeldBy(tasks: { state: ReleaseTaskState }[]): string | null 
   if (waiting) return `${waiting} task${waiting === 1 ? '' : 's'} still waiting, decide ${waiting === 1 ? 'it' : 'them'} first or leave ${waiting === 1 ? 'it' : 'them'} out.`;
   if (!tasks.some((t) => t.state === 'in_feature')) return 'No task is in this feature yet.';
   return null;
-}
-
-// ---- One feature going out at a time --------------------------------------------------------------------------------
-
-export interface QueueView { id: number; number: number; state: ReleaseState; solo: boolean; goOutRequestedAt: string | null }
-
-/** Why this feature must wait to go out; null when it may start. Going out = from Next until Live or taken back. */
-export function goingOutBlocker(all: QueueView[], id: number): string | null {
-  const other = all.find((r) => r.id !== id && r.state === 'going_out');
-  return other ? `Feature #${other.number} is going out. This one starts when it is live.` : null;
-}
-
-/** The feature that goes next when the one going out is done: the earliest request (solo features included). */
-export function nextToGoOut(all: QueueView[]): QueueView | null {
-  if (all.some((r) => r.state === 'going_out')) return null;
-  const waiting = all.filter((r) => r.state === 'open' && r.goOutRequestedAt);
-  waiting.sort((a, b) => Date.parse(a.goOutRequestedAt!) - Date.parse(b.goOutRequestedAt!) || a.id - b.id);
-  return waiting[0] ?? null;
 }
 
 // ---- Merges and reverts -----------------------------------------------------------------------------------------------

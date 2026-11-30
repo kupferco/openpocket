@@ -8,9 +8,9 @@ Plan #650, phases 2 to 5. Tools: `scripts/export-fresh.sh`, `scripts/cutover-che
 
 - Fresh-history copy of `main`; no rename or history rewrite of the old repo.
 - The existing public repo `NEW` is deleted and re-created **private**; it becomes public as the very last step, after the scans pass.
-- Before deleting it, everything the owner uses is copied: its landing page is already in `landing/`, `LICENSE` and `CONTRIBUTING.md` are in the tree.
+- Before deleting it, everything the owner uses is copied: its landing page is already in `site/`, `LICENSE` and `CONTRIBUTING.md` are in the tree.
   Check the old repo once more for anything else (`gh api repos/NEW/contents`, its Vercel project and its settings) before the delete.
-- Screenshots are not copied and not stored in any repo. The project code becomes `OP` at the cut-over, no alias.
+- Screenshots are not copied and not stored in any repo. The project code is already `OP` (OP #665: switched once by `codeswitch.ts` when the server started, no alias kept, recorded as an activity entry "Task code changed from VIB to OP"). Nothing to do at the cut-over; the old `VIB-n` refs no longer resolve.
 - `OLD` is renamed `viber-archive`, made private and archived, and kept forever.
 
 ## Phase 1: before you start
@@ -48,7 +48,7 @@ Plan #650, phases 2 to 5. Tools: `scripts/export-fresh.sh`, `scripts/cutover-che
    Switch the project code to `OP` here.
 5. `node scripts/cutover-check.mjs --repo NEW --old OLD --url SERVICE_URL` must be clean (the old repo line proves it no longer deploys).
 6. Start a tiny docs task in `NEW` and take it to Live. Ask Claude through the GitHub connector to read the repo, a PR and the Actions run.
-7. Point the landing page's Vercel project at `NEW` with Root Directory `landing` (`docs/deploy-landing-page.md`).
+7. Point the landing page's Vercel project at `NEW` with Root Directory `site` (`docs/deploy-landing-page.md`).
 
 ## Phase 5: make public, retire the old repo
 

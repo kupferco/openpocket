@@ -4,9 +4,11 @@ import { pool } from './db.js';
 import { testPassword } from './testuser.js';
 import { clampHostSlots, dropdown, isServed, listedVersions, parseSlotReport, planHost, previewLink, type Plan, type Slot, type VersionTask } from './previewhost.js';
 import { config } from './config.js';
+import { formatRef } from './taskref.js';
 import { PREVIEW_TOKEN_MS, projectLabel, signPreviewToken, switcherUrl } from './previewaddress.js';
 import { needsOwnDatabase } from './sharedpreview.js';
-import { previewDbUrl, queuePreviewDatabase } from './sharedpreviewwire.js';
+import { previewDbUrl, queuePreviewDatabase, databaseCanBeMade } from './sharedpreviewwire.js';
+import { holdForDatabase } from './sharedpreview.js';
 import { getSettings } from './repos/settings.js';
 import { decrypt, encrypt, sign } from './crypto.js';
 import { checkPreviewSecretName, sealTo, type Sealed } from './previewsecrets.js';
@@ -26,9 +28,8 @@ export async function hostFor(projectId: number): Promise<{ machineId: number; n
 // The tasks of a project as the rules see them.
 export async function versionTasks(projectId: number): Promise<VersionTask[]> {
   const tasks = await taskVersions(projectId);
-  // OP #557: with features on, each open feature with tasks merged in is one more version (the whole feature), listed first.
-  const settings = await getSettings(projectId);
-  return settings?.features_enabled === true ? [...featureVersions(await featuresForHost(projectId)), ...tasks] : tasks;
+  // OP #557: each open feature with tasks merged in is one more version (the whole feature), listed first. Always on (OP #669).
+  return [...featureVersions(await featuresForHost(projectId)), ...tasks];
 }
 
 // The project's open features as the host rules see them: how many tasks are merged in, whether any of them is visual.
@@ -42,13 +43,13 @@ export async function featuresForHost(projectId: number): Promise<FeatureForHost
 }
 
 async function taskVersions(projectId: number): Promise<VersionTask[]> {
-  const { rows } = await pool.query<{ id: string; project_number: string | null; title: string; branch: string; head_sha: string | null; needs_preview: boolean | null; state: string; prod_state: string | null; archived: boolean; task_type: string | null; pr_number: string | null }>(
-    `SELECT id, project_number, title, branch, head_sha, needs_preview, state, prod_state, (archive_override = 'archived') AS archived, task_type, pr_number
-       FROM tasks WHERE project_id = $1 AND state NOT IN ('closed') ORDER BY id DESC LIMIT 200`, [projectId]);
+  const { rows } = await pool.query<{ id: string; project_number: string | null; code: string | null; title: string; branch: string; head_sha: string | null; needs_preview: boolean | null; state: string; prod_state: string | null; archived: boolean; task_type: string | null; pr_number: string | null }>(
+    `SELECT t.id, t.project_number, p.code, t.title, t.branch, t.head_sha, t.needs_preview, t.state, t.prod_state, (t.archive_override = 'archived') AS archived, t.task_type, t.pr_number
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.project_id = $1 AND t.state NOT IN ('closed') ORDER BY t.id DESC LIMIT 200`, [projectId]);
   return rows.map((t) => {
     const ended = t.archived || t.prod_state === 'live' || t.state === 'merged' || t.state === 'closed';
     const stage = ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'stopped'].includes(t.state) ? 'ready' : ['queued', 'working', 'awaiting_push', 'prod_queued'].includes(t.state) ? 'in_progress' : 'other';
-    return { taskId: Number(t.id), number: Number(t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
+    return { taskId: Number(t.id), number: Number(t.id), ref: formatRef(t.code, t.project_number ?? t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
   });
 }
 
@@ -179,10 +180,14 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
       const code = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [pid])).rows[0]?.code ?? null;
       (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, projects: [] }).projects.push({
         projectId: pid, repo, label: projectLabel(code, pid, codes),
-        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^#\d+ /, '').replace(/^Whole feature #\d+ /, ''), ...(v.kind === 'feature' ? { feature: true } : {}) })),
+        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^Whole feature #\d+ /, '').replace(/^[A-Za-z][A-Za-z0-9]{1,7}-\d+ /, '').replace(/^#\d+ /, ''), ...(tasks.find((t) => t.taskId === v.taskId)?.ref && v.kind !== 'feature' ? { ref: tasks.find((t) => t.taskId === v.taskId)!.ref } : {}), ...(v.kind === 'feature' ? { feature: true } : {}) })),
       });
     }
-    if (m.preview_key) await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb);
+    if (m.preview_key) {
+      const withUrl = await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb);
+      // The preview database is made BEFORE the server starts, for a project that can have one. One without a database starts as before.
+      plan.start = holdForDatabase(plan.start, withUrl, await databaseCanBeMade(pid));
+    }
     out.retry = [...(out.retry ?? []), ...mine.filter((s) => s.state === 'failed' && s.retryRequestedAt !== null && now - s.retryRequestedAt < RETRY_WINDOW_MS && plan.start.some((t) => t.taskId === s.taskId)).map((s) => s.taskId)];
     for (const t of plan.start) out.start.push({ projectId: pid, repo, branch: t.branch, taskId: t.taskId, number: t.number, sha: t.headSha });
     out.stop.push(...plan.stop.map((e) => ({ taskId: e.taskId, why: e.why })));
@@ -260,9 +265,10 @@ export function dbDigestsReported(load: Record<string, unknown> | null): Record<
 
 // Every version that runs or is about to gets its database url: its own branch for a database task, else the shared copy.
 // A copy that does not exist yet is queued (Neon, or `<app>_preview`) and the version starts without a url until it does.
-async function collectDb(out: PreviewAssignment, projectId: number, tasks: VersionTask[], plan: Plan, mine: Slot[], key: string, have: Record<string, string>): Promise<void> {
+async function collectDb(out: PreviewAssignment, projectId: number, tasks: VersionTask[], plan: Plan, mine: Slot[], key: string, have: Record<string, string>): Promise<Set<number>> {
+  const withUrl = new Set<number>();
   const ids = new Set<number>([...plan.start.map((t) => t.taskId), ...mine.filter((s) => s.state === 'warm' || s.state === 'starting').map((s) => s.taskId)]);
-  if (!ids.size) return;
+  if (!ids.size) return withUrl;
   const meta = (await pool.query<{ id: string; kind: string | null; change_type: string | null }>('SELECT id, kind, change_type FROM tasks WHERE id = ANY($1::bigint[])', [[...ids].filter((i) => !isFeatureSlotId(i))])).rows;
   const listed = new Set(listedVersions(tasks).map((t) => t.taskId));
   let sharedMissing = false;
@@ -272,6 +278,7 @@ async function collectDb(out: PreviewAssignment, projectId: number, tasks: Versi
     const url = await previewDbUrl(projectId, null);
     if (!url) { sharedMissing = true; continue; }
     const digest = dbDigest(url);
+    withUrl.add(id);
     (out.slotDb ??= {})[String(id)] = have[String(id)] === digest ? { digest } : { digest, sealed: sealTo(key, { DATABASE_URL: url }) };
   }
   for (const m of meta) {
@@ -281,9 +288,11 @@ async function collectDb(out: PreviewAssignment, projectId: number, tasks: Versi
     const url = (own ? await previewDbUrl(projectId, id) : null) ?? await previewDbUrl(projectId, null);
     if (!url) { if (own) await queuePreviewDatabase({ projectId, taskId: id }).catch(() => undefined); else sharedMissing = true; continue; }
     const digest = dbDigest(url);
+    withUrl.add(id);
     (out.slotDb ??= {})[String(id)] = have[String(id)] === digest ? { digest } : { digest, sealed: sealTo(key, { DATABASE_URL: url }) };
   }
   if (sharedMissing) await queuePreviewDatabase({ projectId, taskId: null }).catch(() => undefined);
+  return withUrl;
 }
 
 // The signed link that opens the project's fixed address for one signed-in user (plan #475 "Sign-in"). Null: the project has no

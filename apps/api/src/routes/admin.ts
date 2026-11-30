@@ -131,6 +131,7 @@ const newProject = z.object({
   stagingUrl: z.string().trim().url().nullable().optional(),
   prodApproval: z.enum(['github_approval', 'voice_confirm']).optional(),
   autopilotTemplateId: z.number().int().positive().optional(),
+  code: z.string().trim().optional(),
 });
 
 const autopilotPatch = z.object({
@@ -599,9 +600,9 @@ admin.post('/invites/accept', async (req, res) => {
 });
 admin.get('/refs/:ref', async (req, res) => {
   try {
-    const r = await S(res).orgAdmin.resolveRef(String(req.params.ref));
-    if (!r) { res.status(404).json({ error: 'No task with that ref.' }); return; }
-    res.json(r);
+    const r = await S(res).tasks.resolve(String(req.params.ref));
+    if (!r.ok) { res.status(404).json({ error: r.message }); return; }
+    res.json({ taskId: r.id });
   } catch (err) { fail(res, err); }
 });
 admin.put('/projects/:id/code', async (req, res) => {
@@ -974,7 +975,7 @@ admin.get('/untracked', async (req, res) => {
 });
 admin.post('/untracked/:id/track', act(async (id, body, sc) => {
   const t = await sc.untracked.track(id, typeof body?.note === 'string' ? body.note : undefined);
-  return { text: `Tracking it as #${t.number}. It gets checks, a preview and the normal way to go live.`, id: t.id };
+  return { text: `Tracking it as ${t.ref}. It gets checks, a preview and the normal way to go live.`, id: t.id };
 }));
 admin.get('/untracked/:id/preview', async (req, res) => {
   try {
@@ -1046,7 +1047,7 @@ admin.post('/tasks', async (req, res) => {
     const project = await sc.projects.get(b.projectId);
     if (!project) return void res.status(400).json({ error: 'Pick a project.' });
     const task = await sc.svc.startTask(project, b.title || sc.svc.deriveTitle(b.plan), b.plan, b.dependsOn, b.backlog === true, b.type ?? 'change', b.kind, undefined, undefined, b.featureId ?? null, { symptom: b.symptom, since: b.since });
-    res.json({ text: task.state === 'backlog' ? `Added #${task.id} to the backlog.` : task.state === 'awaiting' ? `Created #${task.id}; it starts when what it waits for is done.` : `Started #${task.id}.`, id: task.id });
+    res.json({ text: task.state === 'backlog' ? `Added ${task.ref} to the backlog.` : task.state === 'awaiting' ? `Created ${task.ref}; it starts when what it waits for is done.` : `Started ${task.ref}.`, id: task.id });
   } catch (err) {
     fail(res, err);
   }
@@ -1366,6 +1367,5 @@ admin.put('/projects/:id/feature-rules', act(async (id, body, sc) => ({
     useStaging: typeof body.useStaging === 'boolean' ? body.useStaging : undefined,
     requireQa: typeof body.requireQa === 'boolean' ? body.requireQa : undefined,
     checksMode: body.checksMode as 'full' | 'cheap' | 'none' | undefined,
-    enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
   }),
 })));

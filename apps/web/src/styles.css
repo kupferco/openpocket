@@ -573,6 +573,10 @@ li.task .pcard { grid-template-columns: auto auto auto minmax(0, 1fr) 44px; }
 .pill.kind-preview { background: var(--p-prev-bg); color: var(--p-prev-fg); }
 .pill.kind-review { background: var(--p-off-bg); color: var(--p-off-fg); }
 .pill.kind-database, .pill.kind-workflow { background: var(--p-run-bg); color: var(--p-run-fg); }
+.pill.kind-diagnosis { background: var(--p-stag-bg); color: var(--p-stag-fg); }
+.pill.kind-design { background: var(--p-prev-bg); color: var(--p-prev-fg); }
+.pill.kind-code { background: var(--p-off-bg); color: var(--p-off-fg); }
+.tm-type { margin-left: 6px; font-size: 0.7rem; padding: 0 6px; vertical-align: middle; }
 .kindalso .pill { font-weight: 500; }
 .pcard > .rprog { grid-column: 1 / -1; min-width: 0; padding: 6px 0 0; box-sizing: border-box; }
 .pcard > .rprog .rtext { font-size: 0.75rem; }

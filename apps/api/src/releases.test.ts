@@ -6,8 +6,8 @@ import { can } from './permissions.js';
 import { getDef, parseSetting, resolveSettings } from './settings.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanReason, featureCommentEvent, featureCommentsBrief, featureRevertPlan,
-  goingOutBlocker, mergeMessage, nextHeldBy, nextStage, nextToGoOut, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan,
-  type ApproveIntoInput, type QueueView,
+  mergeMessage, nextHeldBy, nextStage, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan,
+  type ApproveIntoInput,
 } from './releases.js';
 
 const read = (f: string) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
@@ -18,15 +18,16 @@ const base: ApproveIntoInput = {
   risk: 0.1, kind: 'preview', files: ['src/a.ts'], creatorId: 1, projectRiskLimit: 0.5,
 };
 
-test('the settings exist with off defaults, so existing projects do not change', () => {
+test('the staging and QA settings exist with off defaults; there is no features switch (OP #669)', () => {
   const s = resolveSettings({});
-  assert.equal(s.features_enabled, false);
+  assert.equal('features_enabled' in s, false);
   assert.equal(s.use_staging, false);
   assert.equal(s.require_qa, false);
   assert.equal(s.checks_mode, 'full');
   assert.equal(parseSetting('checks_mode', 'cheap'), 'cheap');
   assert.equal(parseSetting('checks_mode', 'fast'), undefined);
-  assert.equal(getDef('features_enabled')?.group, 'Features');
+  assert.equal(getDef('features_enabled'), undefined);
+  assert.equal(getDef('use_staging')?.group, 'Features');
 });
 
 test('branch names are release/<n>-<slug>', () => {
@@ -88,22 +89,12 @@ test('Next is held while tasks wait; rejected and taken-out tasks never block it
   assert.match(nextHeldBy([{ state: 'rejected' }]) ?? '', /No task is in this feature/);
 });
 
-test('several features can be open, but they go out one after another, in request order', () => {
-  const q = (id: number, state: QueueView['state'], at: string | null): QueueView => ({ id, number: id, state, solo: false, goOutRequestedAt: at });
-  assert.equal(goingOutBlocker([q(1, 'open', null), q(2, 'open', null)], 2), null);
-  assert.match(goingOutBlocker([q(1, 'going_out', null), q(2, 'open', null)], 2) ?? '', /Feature #1 is going out/);
-  assert.equal(goingOutBlocker([q(1, 'going_out', null)], 1), null);
-  assert.equal(nextToGoOut([q(1, 'going_out', null), q(2, 'open', '2026-11-27T10:00:00Z')]), null);
-  const next = nextToGoOut([q(1, 'live', null), q(2, 'open', '2026-11-27T11:00:00Z'), q(3, 'open', '2026-11-27T10:00:00Z'), q(4, 'open', null)]);
-  assert.equal(next?.id, 3);
-});
-
 test('merge commits carry the task, the reason when given, and Approved-by', () => {
-  const m = mergeMessage({ taskRef: 'VIB-12', taskTitle: 'Add button', featureNumber: 3, reason: 'looks right', approvedBy: ['Alex'] });
-  assert.equal(m.title, 'Merge VIB-12: Add button into feature #3');
+  const m = mergeMessage({ taskRef: 'OP-12', taskTitle: 'Add button', featureNumber: 3, reason: 'looks right', approvedBy: ['Alex'] });
+  assert.equal(m.title, 'Merge OP-12: Add button into feature #3');
   assert.match(m.body, /Reason: looks right/);
   assert.match(m.body, /Approved-by: Alex/);
-  assert.equal(mergeMessage({ taskRef: 'VIB-1', taskTitle: 't', featureNumber: 1, reason: null, approvedBy: [] }).body, '');
+  assert.equal(mergeMessage({ taskRef: 'OP-1', taskTitle: 't', featureNumber: 1, reason: null, approvedBy: [] }).body, '');
 });
 
 test('take out and whole-feature revert plans; a revert reopens the feature with its tasks', () => {

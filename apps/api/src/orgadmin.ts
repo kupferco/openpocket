@@ -6,7 +6,8 @@ import { can } from './permissions.js';
 import { webhookNotes, type HealthNote } from './webhookhealth.js';
 import { Refused } from './orgapi.js';
 import { writeAudit } from './repos/audit.js';
-import { ORG_POLICIES, cleanProjectCode, isPolicyChoice, isPolicyKey, isUserRole, policyRefusal, removalRefusal, roleChangeRefusal, type PolicyChoice, type PolicyKey } from './orgrules.js';
+import { forgetRefs } from './taskref.js';
+import { ORG_POLICIES, cleanProjectCode, codeClashMessage, isPolicyChoice, isPolicyKey, isUserRole, policyRefusal, removalRefusal, roleChangeRefusal, type PolicyChoice, type PolicyKey } from './orgrules.js';
 
 export interface PolicyState { key: PolicyKey; label: string; help: string; choice: PolicyChoice; locked: boolean; blocked: string | null }
 export interface HistoryItem { at: string; kind: 'transition' | 'comment' | 'audit'; text: string; actor: string; taskRef: string | null }
@@ -73,7 +74,7 @@ export function orgAdminFor(userId: number, currentOrgId?: number | null) {
       await pool.query(`UPDATE org_members SET status = 'removed', removed_at = now() WHERE org_id = $1 AND user_id = $2`, [p.orgId, memberId]);
       await pool.query(`DELETE FROM project_members WHERE user_id = $2 AND project_id IN (SELECT id FROM projects WHERE org_id = $1)`, [p.orgId, memberId]);
     },
-    // Rename a project code. Every ref is built from the code, so the batch rename is this one update; the old code stays as an alias.
+    // Rename a project code. Every ref is built from the code, so the batch rename is this one update. No alias is kept (owner decision, OP #665): the old ref stops resolving.
     renameProjectCode: async (projectId: number, code: unknown): Promise<{ code: string; previous: string }> => {
       const p = await manager(userId, currentOrgId);
       needManager(p);
@@ -87,12 +88,12 @@ export function orgAdminFor(userId: number, currentOrgId?: number | null) {
         const previous = cur.rows[0].code;
         if (previous === next) { await client.query('ROLLBACK'); return { code: next, previous }; }
         const clash = await client.query(
-          `SELECT 1 FROM projects WHERE org_id = $1 AND code = $2 AND id <> $3 UNION ALL SELECT 1 FROM project_code_aliases WHERE org_id = $1 AND code = $2 AND project_id <> $3`, [p.orgId, next, projectId]);
-        if (clash.rows.length) throw new Refused(`The code ${next} is already used in this organisation.`);
-        await client.query('DELETE FROM project_code_aliases WHERE org_id = $1 AND code = $2', [p.orgId, next]);
-        await client.query('INSERT INTO project_code_aliases (org_id, code, project_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [p.orgId, previous, projectId]);
+          `SELECT 1 FROM projects WHERE org_id = $1 AND code = $2 AND id <> $3`, [p.orgId, next, projectId]);
+        if (clash.rows.length) throw new Refused(codeClashMessage(next));
+        await client.query('DELETE FROM project_code_aliases WHERE project_id = $1 OR (org_id = $2 AND code = $3)', [projectId, p.orgId, next]);
         await client.query('UPDATE projects SET code = $2 WHERE id = $1', [projectId, next]);
         await client.query('COMMIT');
+        forgetRefs();
         return { code: next, previous };
       } catch (err) {
         await client.query('ROLLBACK').catch(() => undefined);
@@ -106,7 +107,7 @@ export function orgAdminFor(userId: number, currentOrgId?: number | null) {
       if (!m) return null;
       const { rows } = await pool.query<{ id: string; project_id: string; code: string; n: string }>(
         `SELECT t.id, t.project_id, pr.code, t.project_number AS n FROM tasks t JOIN projects pr ON pr.id = t.project_id
-         WHERE pr.org_id = $1 AND t.project_number = $3 AND (pr.code = $2 OR EXISTS (SELECT 1 FROM project_code_aliases a WHERE a.project_id = pr.id AND a.code = $2)) LIMIT 1`,
+         WHERE pr.org_id = $1 AND t.project_number = $3 AND pr.code = $2 LIMIT 1`,
         [p.orgId, m[1]!.toUpperCase(), Number(m[2])]);
       const r = rows[0];
       return r ? { taskId: Number(r.id), projectId: Number(r.project_id), currentRef: `${r.code}-${r.n}` } : null;

@@ -1,3 +1,4 @@
+import { refOrId } from './taskref.js';
 // The merge step of a prod batch, in request order. Pure: GitHub is passed in.
 
 export interface BatchTask {
@@ -43,7 +44,7 @@ export async function processBatch(tasks: BatchTask[], deps: BatchDeps): Promise
     const prev = out.merged.at(-1)?.task;
     const up = await deps.updateBranch(task);
     if (up.result === 'conflict') {
-      skip(prev ? `Conflicted with #${prev.id} in the same batch` : 'Has merge conflicts with main');
+      skip(prev ? `Conflicted with ${refOrId(prev)} in the same batch` : 'Has merge conflicts with main');
       continue;
     }
     if (up.result === 'error') { skip(`Couldn't update the branch: ${up.message ?? 'GitHub refused'}`); continue; }
@@ -89,7 +90,7 @@ export function migrationLines(tasks: { id: number; title: string; files: string
   const out: string[] = [];
   for (const t of tasks) {
     const db = t.files.filter((f) => /(^|\/)(migrations?|schema)\b|\.sql$/i.test(f));
-    if (db.length) out.push(`#${t.id} ${t.title}: ${db.join(', ')}`);
+    if (db.length) out.push(`${refOrId(t)} ${t.title}: ${db.join(', ')}`);
   }
   return out;
 }
