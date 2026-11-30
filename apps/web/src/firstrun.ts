@@ -52,9 +52,9 @@ export type Setup = {
 
 export const freshSetup = (): Setup => ({ step: 0, ai: { copilot: false, key: false }, keyOk: false, copilotOk: false, mode: 'new', name: '', types: ['website'], slug: '', code: '', slugEdited: false, codeEdited: false, pick: null, host: null, hostConnected: false });
 
-// The same rules as the server (apps/api/src/firstrun.ts): repo name and task key suggested from the project name.
+// The same rules as the server (apps/api/src/firstrun.ts): repo name and task code suggested from the project name.
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-export const CODE_RE = /^[A-Z][A-Z0-9]{1,5}$/;
+export const CODE_RE = /^[A-Z][A-Z0-9]{1,7}$/;
 
 export function suggestSlug(name: string): string {
   return name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');

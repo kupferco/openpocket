@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Task dependencies: a task can wait for another to reach a point. Pure, so
 // the service, the status line and the tests agree.
 
@@ -10,7 +11,7 @@ export const DEFAULT_CRITERION: Criterion = 'after_live';
 export const CRITERION_WORD: Record<Criterion, string> = { after_ready: 'ready', after_merged: 'merged', after_live: 'live' };
 
 // "#47 (live), #48 (ready)"
-export const depsText = (deps: Dep[]): string => deps.map((d) => `${d.project ? `${d.project} ` : ''}#${d.taskId} (${CRITERION_WORD[d.criterion]}${d.auto ? ', automatic' : ''})`).join(', ');
+export const depsText = (deps: Dep[]): string => deps.map((d) => `${d.project ? `${d.project} ` : ''}${idRef(d.taskId)} (${CRITERION_WORD[d.criterion]}${d.auto ? ', automatic' : ''})`).join(', ');
 
 export interface BlockerView {
   id: number;
@@ -34,12 +35,12 @@ export function checkDep(dep: Dep, b: BlockerView | null): DepResult {
   // Merged into main is enough: whatever the production deploy does afterwards does not matter here.
   if (dep.criterion === 'after_merged' && b.state === 'merged') return { kind: 'met' };
   if (dep.criterion === 'after_ready' && (READY_STATES.has(b.state) || b.statusKey === 'ready' || b.statusKey === 'staging')) return { kind: 'met' };
-  if (b.state === 'closed') return { kind: 'blocked', why: `#${b.id} was closed` };
+  if (b.state === 'closed') return { kind: 'blocked', why: `${idRef(b.id)} was closed` };
   if (b.state === 'failed' && b.fixing) return { kind: 'waiting' };
-  if (b.state === 'failed') return { kind: 'blocked', why: `#${b.id} failed` };
-  if (b.state === 'no_changes') return { kind: 'blocked', why: `#${b.id} made no changes` };
-  if (dep.criterion !== 'after_ready' && dep.criterion !== 'after_merged' && b.state === 'merged' && b.prodState === 'failed' && !b.fixing) return { kind: 'blocked', why: `the production deploy of #${b.id} failed` };
-  if (b.archiveOverride === 'archived') return { kind: 'blocked', why: `#${b.id} was archived` };
+  if (b.state === 'failed') return { kind: 'blocked', why: `${idRef(b.id)} failed` };
+  if (b.state === 'no_changes') return { kind: 'blocked', why: `${idRef(b.id)} made no changes` };
+  if (dep.criterion !== 'after_ready' && dep.criterion !== 'after_merged' && b.state === 'merged' && b.prodState === 'failed' && !b.fixing) return { kind: 'blocked', why: `the production deploy of ${idRef(b.id)} failed` };
+  if (b.archiveOverride === 'archived') return { kind: 'blocked', why: `${idRef(b.id)} was archived` };
   return { kind: 'waiting' };
 }
 

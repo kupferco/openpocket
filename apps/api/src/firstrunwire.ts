@@ -52,7 +52,7 @@ async function nameProject(userId: number, projectId: number, input: Extract<New
   } catch (err) {
     if ((err as { code?: string }).code !== '23505') throw err;
     const kept = (await pool.query<{ code: string }>('SELECT code FROM projects WHERE id = $1', [projectId])).rows[0]?.code;
-    return `The task key ${input.code} is already used, so it is ${kept}. You can change it in Admin, Projects.`;
+    return `The task code ${input.code} is already used, so it is ${kept}. You can change it in Admin, Projects.`;
   }
 }
 

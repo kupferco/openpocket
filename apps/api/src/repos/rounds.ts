@@ -1,3 +1,4 @@
+import { formatRef } from '../taskref.js';
 import { pool } from '../db.js';
 import { publish } from '../hub.js';
 import { conflictLine, conflictType, type AiResolution, type ConflictCounts, type ConflictEvent, type ConflictResolution } from '../conflicts.js';
@@ -12,6 +13,8 @@ export interface RoundFile { path: string; add: number; del: number }
 export interface Round {
   id: number;
   taskId: number;
+  /** The per-project ref of the task (OP-12), what History shows. */
+  taskRef: string;
   taskTitle: string;
   projectId: number;
   projectName: string;
@@ -46,14 +49,14 @@ export interface Round {
 }
 
 interface Row {
-  id: string; task_id: string; task_title: string; project_id: string; project_name: string; n: number;
+  id: string; task_id: string; task_title: string; project_code?: string | null; project_number?: string | null; project_id: string; project_name: string; n: number;
   kind: RoundKind; origin: RoundOrigin; brief: string; summary: string | null; final_answer: string | null; outcome: RoundOutcome; detail: string | null;
   checks: string | null; preview_url: string | null; files: RoundFile[] | null; run_url: string | null;
   pr_url: string | null; conflict: ConflictEvent | null; machine_name: string | null; coder: string | null; coder_model: string | null; coder_note: string | null; model: string | null; test_seconds: number | null; tests_selected: number | null; tests_total: number | null; started_at: Date; ended_at: Date | null;
 }
 
 const map = (r: Row): Round => ({
-  id: Number(r.id), taskId: Number(r.task_id), taskTitle: r.task_title, projectId: Number(r.project_id),
+  id: Number(r.id), taskId: Number(r.task_id), taskRef: formatRef(r.project_code, r.project_number ?? r.task_id), taskTitle: r.task_title, projectId: Number(r.project_id),
   projectName: r.project_name, n: r.n, kind: r.kind, origin: r.origin ?? 'owner', brief: r.brief, summary: r.summary, finalAnswer: r.final_answer, outcome: r.outcome,
   detail: r.detail, checks: r.checks, previewUrl: r.preview_url, files: r.files, runUrl: r.run_url,
   prUrl: r.pr_url, conflict: r.conflict, machineName: r.machine_name ?? null, coder: r.coder ?? null, coderModel: r.coder_model ?? null, coderNote: r.coder_note ?? null, model: r.model ?? null, testSeconds: r.test_seconds ?? null, testsSelected: r.tests_selected ?? null, testsTotal: r.tests_total ?? null, startedAt: r.started_at.toISOString(), endedAt: r.ended_at?.toISOString() ?? null,
@@ -258,7 +261,7 @@ export interface RoundFilter {
 }
 
 const SELECT = `
-  SELECT r.id, r.task_id, t.title AS task_title, t.project_id, p.name AS project_name, r.n, r.kind, r.origin, r.brief, r.summary, r.final_answer,
+  SELECT r.id, r.task_id, t.title AS task_title, p.code AS project_code, t.project_number, t.project_id, p.name AS project_name, r.n, r.kind, r.origin, r.brief, r.summary, r.final_answer,
          r.outcome, r.detail, r.checks, CASE WHEN t.state IN ('merged', 'closed') THEN NULL ELSE COALESCE(r.preview_url, CASE WHEN r.kind IN ${WORK} THEN t.preview_url END) END AS preview_url,
          r.files, r.run_url, t.pr_url, r.conflict, r.machine_name, r.coder, r.coder_model, r.coder_note,
          COALESCE((SELECT u.model FROM run_usage u WHERE u.round_id = r.id AND u.kind = 'session' AND u.model IS NOT NULL ORDER BY u.id DESC LIMIT 1), r.model) AS model,

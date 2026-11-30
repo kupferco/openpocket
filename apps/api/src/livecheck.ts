@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // After a prod deploy: every task marked Live must be in the commit that is now live.
 // Pure: the caller supplies the ancestry check (GitHub compare).
 
@@ -21,5 +22,5 @@ export async function missingFromLive(
 }
 
 export function missingNote(ids: number[]): string {
-  return `The live commit is missing ${ids.map((i) => `#${i}`).join(', ')}, which ${ids.length === 1 ? 'is' : 'are'} marked Live. An older deploy may have finished last: run the production deploy again.`;
+  return `The live commit is missing ${ids.map((i) => `${idRef(i)}`).join(', ')}, which ${ids.length === 1 ? 'is' : 'are'} marked Live. An older deploy may have finished last: run the production deploy again.`;
 }

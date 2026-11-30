@@ -1,6 +1,9 @@
+import { rememberRef } from '../../api/src/taskref';
 import { STUCK_ACTION } from '../../api/src/taskrules';
 export interface Project {
   id: number;
+  /** The task code: tasks are shown as CODE-n. */
+  code: string;
   slug: string;
   name: string;
   repoOwner: string;
@@ -59,6 +62,8 @@ export type { UntrackedPr };
 
 export interface Task {
   id: number;
+  /** The per-project ref people see and say (OP-625). */
+  ref: string;
   /** The "#n" the user sees: their own numbering. */
   number: number;
   projectId: number;
@@ -265,6 +270,7 @@ export interface Activity {
 export interface Round {
   id: number;
   taskId: number;
+  taskRef: string;
   taskTitle: string;
   projectId: number;
   projectName: string;
@@ -514,7 +520,8 @@ export const api = {
   rotateNotifyTopic: () => call<NotifyChannels>('/notify-channels/rotate', { method: 'POST' }),
   saveNotifyChannels: (p: { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean }) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify(p) }),
   notifyTest: () => call('/notify-test', { method: 'POST' }),
-  tasks: () => call<Task[]>('/tasks'),
+  tasks: async () => { const list = await call<Task[]>('/tasks'); for (const t of list) rememberRef(t.id, t.ref); return list; },
+  resolveRef: (ref: string) => call<{ taskId: number }>(`/refs/${encodeURIComponent(ref)}`),
   // Pull requests opened outside OpenPocket (OP #582).
   untracked: () => call<UntrackedPr[]>('/untracked'),
   trackUntracked: (id: number, note?: string) => call<{ text: string; id: number }>(`/untracked/${id}/track`, { method: 'POST', body: JSON.stringify({ note }) }),

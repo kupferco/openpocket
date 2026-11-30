@@ -61,7 +61,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #497: org policies, roles, weekly counts, org history, project code and archive. All through the caller's org principal.
   'GET /orgs/current/policies': ['orgAdmin.policies'], 'PUT /orgs/current/policies/:key': ['orgAdmin.setPolicy'],
   'PUT /orgs/current/members/:userId/role': ['orgAdmin.setRole'], 'DELETE /orgs/current/members/:userId': ['orgAdmin.removeMember'],
-  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['orgAdmin.resolveRef'],
+  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['tasks.resolve'],
   'PUT /projects/:id/code': ['orgAdmin.renameProjectCode'], 'PUT /projects/:id/archived': ['orgAdmin.setProjectArchived'],
   'GET /profile': ['orgs.profile'], 'PUT /profile': ['orgs.setProfileName'],
   'POST /login': PUBLIC, 'POST /logout': PUBLIC, 'GET /login-options': PUBLIC, 'GET /me': PUBLIC,
@@ -337,6 +337,9 @@ test('every scope function the matrix names is probed against another user', { s
       'svc.moveToBacklogMany': () => rejects(B.svc.moveToBacklogMany([1])),
       'svc.settleProdTasks': async () => assert.equal(await B.svc.settleProdTasks([]), false),
       'tasks.get': () => nothing(B.tasks.get(1)),
+      // OP #665: a ref of another user's task resolves to nothing, as if it did not exist.
+      'tasks.resolve': async () => { assert.equal((await B.tasks.resolve('PA-1')).ok, false); assert.equal((await B.tasks.resolve('1')).ok === true, true); },
+      'tasks.resolveArgs': async () => { const r = await B.tasks.resolveArgs({ task_id: 'PA-1' }); assert.equal(r.ok, false); },
       'tasks.list': async () => assert.deepEqual((await B.tasks.list()).map((t) => t.id), [2]),
       'tasks.update': () => rejects(B.tasks.update(1, { linkRev: 'x' })),
       'tasks.findByBranch': () => nothing(B.tasks.findByBranch('o', 'a', 'feat/a')),

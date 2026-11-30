@@ -39,6 +39,9 @@ export function cleanProjectCode(v: unknown): string {
   return c;
 }
 
+// The one message for a task code another project of the org already has (settings, Create project, first run, add_project).
+export const codeClashMessage = (code: string): string => `The task code ${code} is already used by another project in this organisation. Pick another one.`;
+
 // "BFA-12" (any case) into its code and number, or null.
 export function parseRef(ref: string): { code: string; number: number } | null {
   const m = /^([A-Za-z][A-Za-z0-9]{1,7})-(\d+)$/.exec(ref.trim());
