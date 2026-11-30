@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks and features</title>
+<style>
+  :root{--bg:#111;--card:#1b1b1b;--card2:#222;--line:#2b2b2b;--text:#ececec;--muted:#9a9a9a;--accent:#8e9bf5;--warn:#e0b44c;--ok:#5fc08a;--r:14px}
+  *{box-sizing:border-box}
+  html,body{max-width:100%;overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+  .aid{background:#000;border-bottom:1px dashed #444;padding:8px 20px;font-size:12px;color:#aaa}
+  .top{display:flex;align-items:center;gap:10px;padding:16px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .top b{font-size:17px}.top .sel{border:1px solid var(--line);border-radius:10px;padding:8px 14px;color:var(--muted);background:var(--card)}
+  .top .sp{flex:1}
+  .btn{background:var(--accent);color:#14163a;border:0;border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+  .btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+  .btn.red{background:transparent;color:#ef7b7b;border:1px solid var(--line)}
+  .btn[disabled]{opacity:.45;cursor:default}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px 60px;min-width:0}
+  .tabs{display:flex;gap:26px;border-bottom:1px solid var(--line);margin-top:18px}
+  .tabs span{padding:12px 0;color:var(--muted);cursor:pointer}.tabs .on{color:var(--text);border-bottom:2px solid var(--text)}
+  .sub2{display:flex;gap:18px;margin:14px 0 0}
+  .sub2 span{padding:6px 0;color:var(--muted);cursor:pointer}.sub2 .on{color:var(--text);border-bottom:2px solid var(--text)}
+  .row{display:flex;gap:10px;align-items:center}.right{margin-left:auto}
+  .muted{color:var(--muted)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;min-width:0;max-width:100%}
+  .card h3{margin:0 0 12px;font-size:17px}
+  .search{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 14px;color:var(--muted)}
+  .bar{display:flex;gap:10px;align-items:center;margin:14px 0 10px;flex-wrap:wrap}
+  .bar .search{flex:1;min-width:140px}
+  .fdd{position:relative}
+  .fbtn{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 14px;cursor:pointer;user-select:none;max-width:100%}
+  .fbtn.act{border-color:var(--accent);color:var(--accent)}
+  .panel{position:absolute;right:0;top:calc(100% + 6px);width:320px;max-width:calc(100vw - 28px);background:var(--card);border:1px solid #3a3a3a;border-radius:14px;padding:8px;z-index:6;display:none;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .panel.open{display:block}
+  .po{display:flex;gap:10px;align-items:flex-start;padding:9px 8px;border-radius:9px;cursor:pointer}
+  .po:hover{background:#222}
+  .cb{width:18px;height:18px;border:2px solid #555;border-radius:5px;flex:none;margin-top:2px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#14163a}
+  .po.on .cb{background:var(--accent);border-color:var(--accent)}
+  .po b{display:block;font-size:14px}.po small{display:block;color:var(--muted);font-size:12px}
+  .pfoot{display:flex;justify-content:space-between;padding:8px 8px 4px;font-size:13px;color:var(--accent);cursor:pointer;border-top:1px solid var(--line);margin-top:4px}
+  .chips{display:flex;gap:8px;margin:0 0 14px;overflow-x:auto;padding-bottom:4px;max-width:100%;min-width:0;-webkit-overflow-scrolling:touch}
+  .chip{border:1px solid var(--line);background:var(--card2);color:var(--muted);border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer;user-select:none;white-space:nowrap;flex:none}
+  .chip.on{background:#ececec;color:#111;border-color:#ececec}
+  .chip i{font-style:normal;opacity:.7;margin-left:4px}
+  table{width:100%;border-collapse:collapse;table-layout:auto}
+  th{font-weight:500;color:var(--muted);text-align:left;padding:8px 8px;font-size:13px}
+  td{padding:13px 8px;border-top:1px solid var(--line);vertical-align:top}
+  tr.task{cursor:pointer}tr.task:hover td{background:#202020}
+  .code{font-weight:700;font-size:15px}
+  .tag{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted);background:var(--card2)}
+  .ftag{color:var(--accent);font-size:13px;cursor:pointer}
+  .pill{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;background:var(--card)}
+  .pill.warn{color:var(--warn)}.pill.acc{color:var(--accent)}
+  .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+  .col{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+  .col h4{margin:2px 4px 10px;font-size:13px;color:var(--muted);font-weight:600;display:flex}
+  .col h4 span{margin-left:auto}
+  .tc{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px;cursor:pointer}
+  .tc small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+  .fc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-top:12px;cursor:pointer;min-width:0}
+  .fc:hover{border-color:#444}
+  .fc h3{margin:0;font-size:18px}
+  .counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .back{color:var(--accent);margin:18px 0 4px;display:inline-block;cursor:pointer}
+  h1{margin:6px 0 4px;font-size:32px;letter-spacing:-.5px;min-width:0}
+  .cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;margin-top:16px}
+  .cols>div{min-width:0}
+  .steps{border-left:3px solid var(--accent);padding-left:14px;margin-bottom:6px}
+  .steps.dim{border-color:var(--line);opacity:.7}
+  .steps b{display:block}.steps span{color:var(--muted);font-size:14px}
+  .prev{display:flex;gap:12px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:14px 0 4px;flex-wrap:wrap;min-width:0}
+  .prev .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+  .prev>div{min-width:0;flex:1 1 200px}
+  .prev b{display:block;font-size:14px}
+  .prev a{color:var(--accent);font-size:13px;word-break:break-all}
+  .prev small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+  .sec{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:14px 0 6px}
+  .sec:first-of-type{margin-top:2px}
+  .seg{display:flex;flex-direction:column;gap:8px}
+  .opt{border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;background:var(--card2);user-select:none;display:flex;align-items:center;gap:10px}
+  .opt .rd{width:16px;height:16px;border-radius:50%;border:2px solid #555;flex:none}
+  .opt.on .rd{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 45%,transparent 50%)}
+  .opt b{display:block;font-size:14px}.opt span.s{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+  .opt.on{border-color:var(--accent)}
+  .agentsel{position:relative}
+  .agentsel select{width:100%;max-width:100%;appearance:none;-webkit-appearance:none;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 44px 11px 14px;font:inherit;font-size:14px;cursor:pointer}
+  .agentsel:after{content:"";position:absolute;right:22px;top:50%;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:translateY(-70%) rotate(45deg);pointer-events:none}
+  .why{color:var(--muted);font-size:12px;margin-top:14px}
+  .lock{color:var(--warn);font-size:12px}
+  .toggle{width:46px;height:26px;border-radius:999px;background:#3a3a3a;position:relative;flex:none}
+  .toggle:after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#ddd}
+  .rule{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.rule:first-of-type{border-top:0}
+  .rule>div:first-child{min-width:0;flex:1}
+  .rule b{display:block}.rule span{color:var(--muted);font-size:13px}
+  .note{margin-top:12px;color:var(--muted);font-size:13px}
+  .runs{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  .runs .tag b{color:var(--text);font-weight:600}
+  .hdr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .hdr .pills{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+  .empty{padding:22px 8px;color:var(--muted);border-top:1px solid var(--line)}
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.62);display:none;align-items:flex-start;justify-content:center;padding-top:60px;z-index:10}
+  .overlay.open{display:flex}
+  .modal{width:640px;max-width:94vw;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 24px;max-height:84vh;overflow:auto}
+  .ctx{display:flex;gap:10px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:12px 0;font-size:13px;flex-wrap:wrap}
+  .ctx a{color:var(--accent);cursor:pointer}
+  .accd{border-top:1px solid var(--line);padding:12px 0;color:var(--muted);display:flex;justify-content:space-between}
+  .x{margin-left:auto;color:var(--muted);cursor:pointer;font-size:20px}
+  @media (max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+  @media (max-width:720px){
+    table,thead,tbody,tr,td{display:block;width:100%}
+    thead{display:none}
+    tr.task{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;background:var(--card)}
+    td{border-top:0;padding:3px 0}
+    .top{padding:12px 14px}.wrap{padding:0 14px 60px}
+    h1{font-size:24px}
+    .card{padding:14px 14px}
+    .row{flex-wrap:wrap}
+    .prev .right{margin-left:0}
+    .hdr .pills{margin-left:0}
+  }
+</style>
+</head>
+<body>
+<div class="aid">Sketch only, not part of the app. Fake data. Switch Tasks / Features, open a feature, change its machine and agent, click a stage chip, a task. Narrow the window for the phone layout: nothing should scroll sideways, and the right boxes stack below.</div>
+
+<div class="top">
+  <b>OpenPocket</b><span class="muted">&middot; <span id="crumb">Tasks</span></span>
+  <span class="sel">All projects</span><span class="sel">Type</span>
+  <span class="sp"></span>
+  <button class="btn" id="newBtn">+ New task</button>
+</div>
+
+<div class="wrap">
+  <div class="tabs"><span id="tTasks" class="on">Tasks</span><span id="tFeats">Features</span></div>
+
+  <!-- TASKS TAB -->
+  <div id="vTasks">
+    <div class="sub2"><span id="vList" class="on">List</span><span id="vBoard">Board</span></div>
+    <div class="bar">
+      <div class="search">Search tasks</div>
+      <div class="fdd">
+        <div class="fbtn" id="fbtn">Feature: All &#9662;</div>
+        <div class="panel" id="panel"></div>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div id="listView"></div>
+    <div id="boardView" style="display:none"></div>
+  </div>
+
+  <!-- FEATURES TAB -->
+  <div id="vFeats" style="display:none">
+    <div class="bar"><div class="search">Search features</div></div>
+    <div id="fcards"></div>
+  </div>
+
+  <!-- ONE FEATURE PAGE -->
+  <div id="vFeat" style="display:none">
+    <span class="back" id="backBtn">&lsaquo; Features</span>
+    <div class="muted" style="font-size:13px" id="fSub"></div>
+    <div class="hdr"><h1 id="fTitle"></h1><span class="pills"><span class="pill acc">Building</span><span class="pill" id="fPill"></span><span class="pill">Preview whole feature</span></span></div>
+
+    <div class="cols">
+      <div>
+        <div class="card">
+          <h3>Progress</h3>
+          <div class="steps"><b>Building</b><span>Tasks are being added and approved into the feature.</span></div>
+          <div class="steps dim"><b>Live</b><span>Straight to prod, staging is not updated.</span></div>
+          <div class="prev">
+            <span class="dot"></span>
+            <div><b>Feature preview <span class="muted" style="font-weight:400" id="fPrevWhere"></span></b><a>https://feature-preview.example.app</a><small>Updates each time a task is approved in.</small></div>
+            <button class="btn ghost right">Open preview</button>
+          </div>
+          <div class="row" style="margin-top:12px"><button class="btn ghost">Back</button><button class="btn" disabled>Approve feature</button></div>
+          <div class="note" id="fNote"></div>
+        </div>
+
+        <div class="card" style="margin-top:20px">
+          <div class="row" style="margin-bottom:12px"><h3 style="margin:0">Tasks in this feature</h3><span class="right"><button class="btn ghost">+ Add task</button></span></div>
+          <div class="chips" id="fchips"></div>
+          <div id="fTable"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h3>Runs with</h3>
+          <div class="sec">Machine</div>
+          <div class="seg" id="seg">
+            <div class="opt" data-w="Dani Mac Air"><span class="rd"></span><div><b>Dani Mac Air</b><span class="s">Local machine</span></div></div>
+            <div class="opt" data-w="GitHub"><span class="rd"></span><div><b>GitHub</b><span class="s">Built on GitHub Actions</span></div></div>
+            <div class="opt" data-w="Cloud"><span class="rd"></span><div><b>Cloud</b><span class="s">OpenPocket cloud agent</span></div></div>
+          </div>
+          <div class="sec">Agent</div>
+          <div class="agentsel">
+            <select id="agent">
+              <option>Claude Sonnet 5.5</option><option>Claude Opus 5.5</option><option>Claude Haiku 5.5</option>
+              <option>GitHub Copilot</option><option>OpenAI Codex</option><option>Google Gemini</option><option>Grok (not connected yet)</option>
+            </select>
+          </div>
+          <div class="why">One machine and one agent for the whole feature. Every task, its checks and the feature preview run here. <span class="lock">Locked while a task is running.</span></div>
+        </div>
+
+        <div class="card" style="margin-top:20px">
+          <h3>Project rules</h3>
+          <div class="rule"><div><b>Use staging</b><span>Features go to staging first, then to prod.</span></div><div class="toggle right"></div></div>
+          <div class="rule"><div><b>Require QA approval</b><span>Prod stays locked until QA approves.</span></div><div class="toggle right"></div></div>
+          <div class="note">Solo? Turn both off and the feature goes straight to prod.</div>
+        </div>
+
+        <div class="card" style="margin-top:20px">
+          <h3>Checks</h3>
+          <span class="muted" style="font-size:14px">Every round runs the full checks. The full run on the feature comes before staging or prod.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov" onclick="if(event.target===this)closeTask()">
+  <div class="modal">
+    <div class="row"><span class="muted" style="font-size:13px" id="m-code"></span><span class="x" onclick="closeTask()">&times;</span></div>
+    <h2 style="margin:6px 0 0;font-size:24px" id="m-title"></h2>
+    <div class="ctx"><span class="muted">Part of feature</span><a id="m-feat"></a><span class="right muted" id="m-fstat"></span><span style="flex-basis:100%"></span><span class="muted">Machine</span><b id="m-mach"></b><span class="muted">&middot; Agent</span><b id="m-agent"></b><span class="muted">(set by the feature)</span></div>
+    <div class="row" style="margin:6px 0 10px"><span class="pill warn" id="m-stage"></span><span class="pill">Preview</span></div>
+    <div class="muted" style="font-size:14px;margin-bottom:14px">The same window from the Tasks tab, the Board or a feature page. Approving only adds the task to its feature.</div>
+    <div class="row" style="flex-wrap:wrap"><button class="btn">Approve into feature</button><button class="btn red">Reject</button><button class="btn ghost">Take out</button></div>
+    <div style="margin-top:18px">
+      <div class="accd"><span>Preview</span><span>&rsaquo;</span></div>
+      <div class="accd"><span>Checks</span><span>&rsaquo;</span></div>
+      <div class="accd"><span>Changes</span><span>&rsaquo;</span></div>
+      <div class="accd"><span>History</span><span>&rsaquo;</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var STAGES=[['needs','Needs action'],['coding','Coding'],['checking','Checking'],['previewing','Previewing'],['awaiting','Awaiting'],['paused','Paused'],['infeature','In feature']];
+  var SN={};STAGES.forEach(function(s){SN[s[0]]=s[1];});
+  var FEATS=[
+    {id:21,name:'Landing and Sign Up',proj:'OpenPocket',mach:'Dani Mac Air',agent:'Claude Sonnet 5.5'},
+    {id:17,name:'Local preview for any project',proj:'OpenPocket',mach:'Dani Mac Air',agent:'Claude Opus 5.5'},
+    {id:22,name:'Task codes everywhere',proj:'OpenPocket',mach:'GitHub',agent:'Claude Sonnet 5.5'},
+    {id:5,name:'Pick-hole valve design',proj:'Pond',mach:'Cloud',agent:'Claude Sonnet 5.5'},
+    {id:3,name:'Price alerts',proj:'Housekeepeer',mach:'Cloud',agent:'OpenAI Codex'}
+  ];
+  var TASKS=[
+    ['OP-629','Landing page and signup',21,'needs','2 h ago'],
+    ['OP-632','Merge landing page into site',21,'needs','2 h ago'],
+    ['OP-625','Site or landing folder decision',21,'infeature','1 h ago'],
+    ['OP-628','Local preview works for any project',17,'infeature','30 min ago'],
+    ['OP-640','Preview log on failure',17,'checking','12 min ago'],
+    ['OP-641','Versions dropdown fix',17,'coding','4 min ago'],
+    ['OP-633','Show task codes everywhere',22,'checking','9 min ago'],
+    ['OP-634','Task code settings page',22,'coding','just now'],
+    ['PD-71','Pick-hole valve drawing',5,'previewing','25 min ago'],
+    ['PD-72','Seedling tray arm',5,'checking','40 min ago'],
+    ['HK-18','Price alert emails',3,'awaiting','3 h ago'],
+    ['HK-19','Shopping list sort',3,'paused','1 d ago']
+  ];
+  var sel={};FEATS.forEach(function(f){sel[f.id]=true;});
+  var stage='all',view='list',tab='tasks',fstage='all',curF=null;
+  function $(id){return document.getElementById(id);}
+  function F(id){return FEATS.filter(function(f){return f.id===id;})[0];}
+  function vis(){return TASKS.filter(function(t){return sel[t[2]];});}
+  function allSel(){return FEATS.every(function(f){return sel[f.id];});}
+
+  function renderPanel(){
+    var h='';
+    FEATS.forEach(function(f){
+      h+='<div class="po'+(sel[f.id]?' on':'')+'" data-f="'+f.id+'"><span class="cb">'+(sel[f.id]?'\u2713':'')+'</span><div><b>'+f.name+'</b><small>'+f.proj+' \u00b7 '+f.mach+'</small></div></div>';
+    });
+    h+='<div class="pfoot"><span id="pAll">'+(allSel()?'Clear all':'Select all')+'</span><span id="pDone">Done</span></div>';
+    $('panel').innerHTML=h;
+    $('panel').querySelectorAll('.po').forEach(function(e){e.addEventListener('click',function(ev){ev.stopPropagation();var id=+e.dataset.f;sel[id]=!sel[id];renderTasks();});});
+    $('pAll').addEventListener('click',function(ev){ev.stopPropagation();var a=allSel();FEATS.forEach(function(f){sel[f.id]=!a;});renderTasks();});
+    $('pDone').addEventListener('click',function(ev){ev.stopPropagation();$('panel').classList.remove('open');});
+    var n=FEATS.filter(function(f){return sel[f.id];}).length;
+    $('fbtn').textContent='Feature: '+(n===FEATS.length?'All':(n===1?FEATS.filter(function(f){return sel[f.id];})[0].name:n+' selected'))+' \u25be';
+    $('fbtn').classList.toggle('act',n!==FEATS.length);
+  }
+  function chipsHtml(list,cur){
+    var h='<span class="chip'+(cur==='all'?' on':'')+'" data-s="all">All <i>'+list.length+'</i></span>';
+    STAGES.forEach(function(s){var n=list.filter(function(t){return t[3]===s[0];}).length;h+='<span class="chip'+(cur===s[0]?' on':'')+'" data-s="'+s[0]+'">'+s[1]+' <i>'+n+'</i></span>';});
+    return h;
+  }
+  function tableHtml(list,cur,showFeat){
+    var r=list.filter(function(t){return cur==='all'||t[3]===cur;});
+    var h='<table><thead><tr><th>Task</th>'+(showFeat?'<th>Feature</th>':'')+'<th>Status</th><th>Updated</th><th>Where</th></tr></thead><tbody>';
+    r.forEach(function(t){var f=F(t[2]);
+      h+='<tr class="task" data-t="'+t[0]+'"><td><span class="code">'+t[0]+'</span> '+t[1]+'<div class="muted" style="font-size:12px">'+f.proj+'</div></td>'+(showFeat?'<td><span class="ftag" data-feat="'+f.id+'">'+f.name+'</span></td>':'')+'<td><span class="tag">'+SN[t[3]]+'</span></td><td class="muted">'+t[4]+'</td><td class="muted">'+f.mach+'</td></tr>';
+    });
+    h+='</tbody></table>';
+    if(!r.length)h+='<div class="empty">No tasks match. Pick another stage or feature.</div>';
+    return h;
+  }
+  function wireRows(root){
+    root.querySelectorAll('tr.task').forEach(function(e){e.addEventListener('click',function(){openTask(e.dataset.t);});});
+    root.querySelectorAll('.ftag').forEach(function(e){e.addEventListener('click',function(ev){ev.stopPropagation();openFeature(+e.dataset.feat);});});
+  }
+  function renderTasks(){
+    renderPanel();
+    $('chips').innerHTML=chipsHtml(vis(),stage);
+    $('chips').querySelectorAll('.chip').forEach(function(e){e.addEventListener('click',function(){stage=e.dataset.s;renderTasks();});});
+    $('listView').innerHTML=tableHtml(vis(),stage,true);wireRows($('listView'));
+    var cols=stage==='all'?STAGES:STAGES.filter(function(s){return s[0]===stage;});
+    var b='<div class="board">';
+    cols.forEach(function(s){var items=vis().filter(function(t){return t[3]===s[0];});
+      b+='<div class="col"><h4>'+s[1]+'<span>'+items.length+'</span></h4>';
+      items.forEach(function(t){b+='<div class="tc" data-t="'+t[0]+'"><b>'+t[0]+'</b> '+t[1]+'<small>'+F(t[2]).name+'</small></div>';});
+      b+='</div>';});
+    b+='</div>';
+    $('boardView').innerHTML=b;
+    $('boardView').querySelectorAll('.tc').forEach(function(e){e.addEventListener('click',function(){openTask(e.dataset.t);});});
+    $('listView').style.display=view==='list'?'':'none';
+    $('boardView').style.display=view==='board'?'':'none';
+    $('vList').classList.toggle('on',view==='list');$('vBoard').classList.toggle('on',view==='board');
+  }
+  function renderFeats(){
+    var h='';
+    FEATS.forEach(function(f){
+      var ts=TASKS.filter(function(t){return t[2]===f.id;});
+      var c='';STAGES.forEach(function(s){var n=ts.filter(function(t){return t[3]===s[0];}).length;if(n)c+='<span class="tag">'+s[1]+' '+n+'</span>';});
+      h+='<div class="fc" data-f="'+f.id+'"><div class="row" style="flex-wrap:wrap"><h3>'+f.name+'</h3><span class="muted">'+f.proj+'</span><span class="right pill acc">Building</span></div><div class="runs"><span class="tag">Machine <b>'+f.mach+'</b></span><span class="tag">Agent <b>'+f.agent+'</b></span></div><div class="counts">'+c+'</div></div>';
+    });
+    $('fcards').innerHTML=h;
+    $('fcards').querySelectorAll('.fc').forEach(function(e){e.addEventListener('click',function(){openFeature(+e.dataset.f);});});
+  }
+  function syncRuns(){
+    var f=F(curF);
+    $('fPill').textContent=f.mach+' \u00b7 '+f.agent;
+    $('fPrevWhere').textContent='\u00b7 built on '+f.mach;
+    $('seg').querySelectorAll('.opt').forEach(function(o){o.classList.toggle('on',o.dataset.w===f.mach);});
+    var a=$('agent');for(var i=0;i<a.options.length;i++){if(a.options[i].text.replace(' (not connected yet)','')===f.agent)a.selectedIndex=i;}
+  }
+  function openFeature(id){
+    curF=id;fstage='all';var f=F(id);
+    $('fSub').textContent='#'+id+' \u00b7 '+f.proj;$('fTitle').textContent=f.name;
+    var open=TASKS.filter(function(t){return t[2]===id&&t[3]==='needs';}).length;
+    $('fNote').textContent=open?open+' task'+(open>1?'s':'')+' still waiting, decide '+(open>1?'them':'it')+' first or leave '+(open>1?'them':'it')+' out.':'Nothing waiting for you in this feature.';
+    showTab('feature');syncRuns();renderFeature();
+  }
+  function renderFeature(){
+    var list=TASKS.filter(function(t){return t[2]===curF;});
+    $('fchips').innerHTML=chipsHtml(list,fstage);
+    $('fchips').querySelectorAll('.chip').forEach(function(e){e.addEventListener('click',function(){fstage=e.dataset.s;renderFeature();});});
+    $('fTable').innerHTML=tableHtml(list,fstage,false);wireRows($('fTable'));
+  }
+  function showTab(t){
+    tab=t;
+    $('vTasks').style.display=t==='tasks'?'':'none';
+    $('vFeats').style.display=t==='features'?'':'none';
+    $('vFeat').style.display=t==='feature'?'':'none';
+    $('tTasks').classList.toggle('on',t==='tasks');
+    $('tFeats').classList.toggle('on',t==='features'||t==='feature');
+    $('crumb').textContent=t==='tasks'?'Tasks':'Features';
+    $('newBtn').textContent=t==='tasks'?'+ New task':'+ New feature';
+    $('panel').classList.remove('open');
+    if(t==='features')renderFeats();
+  }
+  $('tTasks').addEventListener('click',function(){showTab('tasks');});
+  $('tFeats').addEventListener('click',function(){showTab('features');});
+  $('backBtn').addEventListener('click',function(){showTab('features');});
+  $('vList').addEventListener('click',function(){view='list';renderTasks();});
+  $('vBoard').addEventListener('click',function(){view='board';renderTasks();});
+  $('fbtn').addEventListener('click',function(ev){ev.stopPropagation();$('panel').classList.toggle('open');});
+  document.addEventListener('click',function(ev){if(!$('panel').contains(ev.target))$('panel').classList.remove('open');});
+  $('seg').querySelectorAll('.opt').forEach(function(o){o.addEventListener('click',function(){F(curF).mach=o.dataset.w;syncRuns();renderFeature();renderTasks();});});
+  $('agent').addEventListener('change',function(e){F(curF).agent=e.target.value.replace(' (not connected yet)','');syncRuns();});
+  function openTask(code){
+    var t=TASKS.filter(function(x){return x[0]===code;})[0],f=F(t[2]);
+    $('m-code').textContent=t[0]+' \u00b7 '+f.proj;$('m-title').textContent=t[1];
+    $('m-feat').textContent=f.name+' \u203a';$('m-feat').onclick=function(){closeTask();openFeature(f.id);};
+    $('m-fstat').textContent='Building';$('m-mach').textContent=f.mach;$('m-agent').textContent=f.agent;
+    $('m-stage').textContent=SN[t[3]];$('ov').classList.add('open');
+  }
+  function closeTask(){$('ov').classList.remove('open');}
+  renderTasks();renderFeats();showTab('tasks');
+</script>
+</body>
+</html>
