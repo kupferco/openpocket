@@ -1,8 +1,10 @@
+import { cleanProjectCode, codeClashMessage } from './orgrules.js';
+import { ensureOrg } from './repos/orgs.js';
 import { onboard, ensureWorkflow } from './onboard.js';
 import { storeContract } from './contractwire.js';
 import { parseExtraSecrets } from './extrasecrets.js';
 import * as github from './github.js';
-import { createProject, findProject, getProject, findProjectByRepo, listProjects, updateProject, type PreviewKind, type ProdApproval, type Project } from './repos/projects.js';
+import { createProject, projectCodeTaken, findProject, getProject, findProjectByRepo, listProjects, updateProject, type PreviewKind, type ProdApproval, type Project } from './repos/projects.js';
 import { listTasks } from './repos/tasks.js';
 import { backfillPullTitles, slugify, startTask } from './service.js';
 import { announce } from './activity.js';
@@ -20,6 +22,8 @@ export interface AddProjectInput {
   stagingUrl?: string | null;
   prodApproval?: ProdApproval;
   extraSecrets?: string[];
+  // The task code (2 to 8 letters or digits, like OP); without one it is made from the name.
+  code?: string;
   // Start from this autopilot template (id); without one autopilot is off.
   autopilotTemplateId?: number;
 }
@@ -36,6 +40,12 @@ const titleCase = (s: string) =>
 export async function addProject(input: AddProjectInput, userId = 1, orgId?: number): Promise<{ project: Project; steps: string[] }> {
   await enforceProject(userId);
   const [owner, name] = input.repo.split('/') as [string, string];
+  // Checked first, so a clash or a bad code does nothing to the repo.
+  let code: string | null = null;
+  if (input.code?.trim()) {
+    code = cleanProjectCode(input.code);
+    if (await projectCodeTaken(orgId ?? (await ensureOrg(userId)), code)) throw new Error(codeClashMessage(code));
+  }
   const existing = await findProjectByRepo(owner, name, userId);
   if (existing) throw new Error(`${existing.name} is already in OpenPocket.`);
   const { defaultBranch, steps, contract, workflowNames, webhookId } = await onboard({ owner, name }, input.extraSecrets ? parseExtraSecrets(input.extraSecrets) : []);
@@ -50,6 +60,7 @@ export async function addProject(input: AddProjectInput, userId = 1, orgId?: num
     stagingUrl: input.stagingUrl ?? null,
     prodApproval: input.prodApproval,
     autopilot: template?.settings,
+    code,
   }, userId, orgId);
   await storeContract(project, { contract, names: workflowNames, webhookId }).catch((err) => console.error('store contract failed', err));
   // OP #661: a new project says which environment its prod job uses; existing projects are never touched here.
@@ -88,11 +99,11 @@ export async function enablePreviewLogin(only?: string, userId?: number): Promis
         (t) => t.title === ROLLOUT_TITLE && !['failed', 'closed', 'no_changes'].includes(t.state),
       );
       if (existing) {
-        lines.push(`${p.name}: secret and rules updated; task #${existing.id} already exists.`);
+        lines.push(`${p.name}: secret and rules updated; task ${existing.ref} already exists.`);
         continue;
       }
       const task = await startTask(p, ROLLOUT_TITLE, rolloutBrief(p.name));
-      lines.push(`${p.name}: secret and rules set, task #${task.id} started.`);
+      lines.push(`${p.name}: secret and rules set, task ${task.ref} started.`);
     } catch (err) {
       lines.push(`${p.name}: failed, ${(err as Error).message}`);
     }
@@ -119,11 +130,11 @@ export async function enableScreenshots(only?: string, userId?: number): Promise
         (t) => t.title === SCREENSHOTS_TITLE && !['failed', 'closed', 'no_changes'].includes(t.state),
       );
       if (existing) {
-        lines.push(`${p.name}: task #${existing.id} already exists.`);
+        lines.push(`${p.name}: task ${existing.ref} already exists.`);
         continue;
       }
       const task = await startTask(p, SCREENSHOTS_TITLE, screenshotsBrief(p.name));
-      lines.push(`${p.name}: task #${task.id} started.`);
+      lines.push(`${p.name}: task ${task.ref} started.`);
     } catch (err) {
       lines.push(`${p.name}: failed, ${(err as Error).message}`);
     }

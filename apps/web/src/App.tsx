@@ -9,6 +9,7 @@ import { api, AUTOPILOT_CATEGORIES, type Milestone, type SpawnReply, type Autopi
 import { Viewer } from './Viewer';
 import type { CardChip } from '../../api/src/status';
 import './board.css';
+import { idRef, parseTaskRef } from '../../api/src/taskref';
 import { modelLabel } from '../../api/src/models';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
@@ -275,15 +276,23 @@ function HistoryPage({ taskFilter }: { taskFilter: number | null }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState(0);
   const [search, setSearch] = useState('');
-  const [task, setTask] = useState(taskFilter === null ? '' : String(taskFilter));
+  const [task, setTask] = useState(taskFilter === null ? '' : idRef(taskFilter));
   const [more, setMore] = useState(true);
   const [conflictLine, setConflictLine] = useState('');
   const [fileLines, setFileLines] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<number | null>(null);
   const narrow = useNarrow();
   const now = useTick(30_000);
-  const taskId = /^#?\d+$/.test(task.trim()) ? Number(task.trim().replace('#', '')) : undefined;
-  useEffect(() => setTask(taskFilter === null ? '' : String(taskFilter)), [taskFilter]);
+  // The task filter takes a ref (OP-12) or a global id.
+  const parsedTask = parseTaskRef(task);
+  const [refTask, setRefTask] = useState<{ ref: string; id: number } | null>(null);
+  useEffect(() => {
+    if (parsedTask?.kind !== 'ref') { setRefTask(null); return; }
+    const ref = `${parsedTask.code}-${parsedTask.number}`;
+    void api.resolveRef(ref).then((r) => setRefTask({ ref, id: r.taskId })).catch(() => setRefTask(null));
+  }, [parsedTask?.kind === 'ref' ? `${parsedTask.code}-${parsedTask.number}` : '']);
+  const taskId = parsedTask?.kind === 'id' ? parsedTask.id : parsedTask?.kind === 'ref' && refTask?.ref === `${parsedTask.code}-${parsedTask.number}` ? refTask.id : undefined;
+  useEffect(() => setTask(taskFilter === null ? '' : idRef(taskFilter)), [taskFilter]);
 
   const load = useCallback(async () => {
     const list = await api.rounds({ project: project || undefined, task: taskId, q: search });
@@ -307,7 +316,7 @@ function HistoryPage({ taskFilter }: { taskFilter: number | null }) {
     setMore(list.length >= PAGE);
   };
   const toggle = (id: number) => setExpanded((e) => (e === id ? null : id));
-  const head = (r: Round) => `#${r.taskId}, ${roundLabel(r)}`;
+  const head = (r: Round) => `${r.taskRef}, ${roundLabel(r)}`;
 
   return (
     <>
@@ -319,7 +328,7 @@ function HistoryPage({ taskFilter }: { taskFilter: number | null }) {
           </select>
           <input type="search" placeholder="Search rounds" value={search} aria-label="Search rounds"
             onChange={(e) => setSearch(e.target.value)} />
-          <input type="search" inputMode="numeric" className="taskfilter" placeholder="Task #" value={task} aria-label="Task number"
+          <input type="search" className="taskfilter" placeholder="Task, like OP-12" value={task} aria-label="Task"
             onChange={(e) => setTask(e.target.value)} />
         </div>
       </div>
@@ -337,7 +346,7 @@ function HistoryPage({ taskFilter }: { taskFilter: number | null }) {
             <div key={r.id} className="tgroup">
               <div className="trow main" role="row" onClick={headerClick(() => toggle(r.id))}>
                 <span role="cell" className="muted small"><time title={r.startedAt}>{short(r.startedAt, now)}</time></span>
-                <span role="cell" className="hnum">#{r.taskId}</span>
+                <span role="cell" className="hnum">{r.taskRef}</span>
                 <span role="cell" className="hround">
                   <span className="hlabel">{roundLabel(r)}</span>
                   <small className="muted oneline">{oneLine(r.brief, 120)}</small>
@@ -360,7 +369,7 @@ function HistoryPage({ taskFilter }: { taskFilter: number | null }) {
             <div key={r.id} className="tgroup">
               <div className="trow main" role="row" onClick={headerClick(() => toggle(r.id))}>
                 <span role="cell" className="nowrap"><time title={r.startedAt}>{when(r.startedAt, now)}</time></span>
-                <span role="cell" className="tnum">#{r.taskId}</span>
+                <span role="cell" className="tnum">{r.taskRef}</span>
                 <span role="cell"><span className="rlabel">{roundLabel(r)}</span><small className="muted subproj">{r.projectName}</small></span>
                 <span role="cell" className="oneline">{oneLine(r.brief, 160)}</span>
                 <span role="cell"><RoundPill round={r} /></span>
@@ -592,7 +601,7 @@ function RowChips({ task }: { task: Task }) {
     <>
       <RunsOnChip task={task} />
       <KindChip task={task} />
-      {!!task.overlapWith?.length && <Chip icon="alert" tip={task.overlap ?? undefined} className="overlapchip">Same files as {task.overlapWith.map((n) => `#${n}`).join(', ')}</Chip>}
+      {!!task.overlapWith?.length && <Chip icon="alert" tip={task.overlap ?? undefined} className="overlapchip">Same files as {task.overlapWith.map((n) => idRef(n)).join(', ')}</Chip>}
       {noPreview && !href && <span className="pill rowact disabled" aria-disabled="true" title={noPreview}>Preview ↗ <span className="muted small">{noPreview}</span></span>}
       {!act ? null : href
         ? <a className={cls} href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title={`${task.status.stage}: open`}>{label} ↗</a>
@@ -679,7 +688,7 @@ function ProdBatch({ task, onDone }: { task: Task; onDone: (message: string) => 
           : `Queued to go live. ${q?.why ?? 'Starting the deploy'}.`}
       </p>
       {mates.length > 0 && (
-        <p className="muted">Going live with {mates.map((m) => `#${m.id}`).join(', ')}: {mates.map((m) => m.title).join(', ')}</p>
+        <p className="muted">Going live with {mates.map((m) => idRef(m.id)).join(', ')}: {mates.map((m) => m.title).join(', ')}</p>
       )}
       {open && (
         <button type="button" className="ghost small" disabled={busy}
@@ -761,7 +770,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
   return (
     <div className="sheet-back" onClick={onClose}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={editing ? 'Edit backlog task' : 'Create task'} onClick={(e) => e.stopPropagation()}>
-        <h3>{editing ? `Edit #${editing.id}` : 'Create task'}</h3>
+        <h3>{editing ? `Edit ${editing.ref}` : 'Create task'}</h3>
         {(!editing || (editing.taskType !== 'planning' && editing.taskType !== 'diagnosis')) && (
           <label>Kind
             <select value={kind} onChange={(e) => setKind(e.target.value as Kind | '')}>
@@ -795,7 +804,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
         <label>Wait for another task (optional)
           <select value={depId} onChange={(e) => setDepId(Number(e.target.value))}>
             <option value={0}>Don't wait</option>
-            {blockers.map((t) => <option key={t.id} value={t.id}>#{t.number} {t.title}</option>)}
+            {blockers.map((t) => <option key={t.id} value={t.id}>{t.ref} {t.title}</option>)}
           </select>
         </label>
         {depId > 0 && (
@@ -847,7 +856,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
     }
   };
   const edit = useContext(EditTask);
-  const ref = `#${task.number} '${task.title}'`;
+  const ref = `${task.ref} '${task.title}'`;
   const ask = (q: string, fn: () => Promise<{ text: string }>) => {
     if (confirm(q)) void run(async () => (await fn()).text);
   };
@@ -989,7 +998,7 @@ function PickList({ others, task, q, picked, toggle }: { others: Task[]; task: T
               <li key={t.id}>
                 <label className="ra-row">
                   <input type="checkbox" checked={picked.includes(t.id)} onChange={() => toggle(t.id)} />
-                  <span className="ra-num">#{t.number}</span><span className="ra-title">{t.title}</span>
+                  <span className="ra-num">{t.ref}</span><span className="ra-title">{t.title}</span>
                   <span className={`pill ${stageClass(t.status.stage)}`}>{t.status.label}</span>
                 </label>
               </li>
@@ -1023,7 +1032,7 @@ function RunAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (deps: 
     <div className="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form className="sheet ra-sheet" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}
         onSubmit={(e) => { e.preventDefault(); if (picked.length && !crits) onSave(picked.map((n) => ({ task_id: n, criterion: crit })), custom ? instruction.trim() : ''); }}>
-        <h3 id={`${id}-t`}>Run after… · #{task.number}</h3>
+        <h3 id={`${id}-t`}>Run after… · {task.ref}</h3>
         <p className="muted sheet-note">It waits in Awaiting, then fixes itself. Taking the schedule off puts it back where it was.</p>
         <input type="search" className="ra-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by number or title" aria-label="Search tasks" />
         <ul className="ra-list">
@@ -1066,16 +1075,16 @@ function DeployAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (ids
   }, [onCancel]);
   const toggle = (n: number) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]));
   const w = approveWords(task);
-  const suggested = blockers.length ? `${w.verb} after #${blockers[0]}` : null;
+  const suggested = blockers.length ? `${w.verb} after ${idRef(blockers[0]!)}` : null;
   return (
     <div className="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form className={`sheet${picking ? ' ra-sheet' : ''}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}
         onSubmit={(e) => { e.preventDefault(); if (picked.length) onSave(picked, crit); }}>
-        <h3 id={`${id}-t`}>Approve · #{task.number}</h3>
+        <h3 id={`${id}-t`}>Approve · {task.ref}</h3>
         <p className="muted sheet-note">{w.note}</p>
         {!picking ? (
           <>
-            {suggested && <p className="sheet-note">#{blockers[0]} is deploying and database or workflow changes go one at a time. {suggested} is suggested.</p>}
+            {suggested && <p className="sheet-note">{idRef(blockers[0]!)} is deploying and database or workflow changes go one at a time. {suggested} is suggested.</p>}
             <div className="dp-opts">
               <button type="button" className={`tm-btn dp-btn${suggested ? '' : ' p'}`} onClick={() => onSave([], 'after_live')}>{w.now}</button>
               <button type="button" className={`tm-btn dp-btn${suggested ? ' p' : ''}`} onClick={() => (suggested ? onSave(blockers.slice(0, 1), 'after_live') : setPicking(true))}>{suggested ?? w.after}</button>
@@ -1151,7 +1160,7 @@ function SchemaSheet({ task, onApproved, onCancel }: { task: Task; onApproved: (
     <div className="sheet-back" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form className="sheet" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}
         onSubmit={(e) => { e.preventDefault(); if (/^\d{4}$/.test(typed)) void approve(); }}>
-        <h3 id={`${id}-t`}>Approve database change · #{task.number}</h3>
+        <h3 id={`${id}-t`}>Approve database change · {task.ref}</h3>
         {!info && !err && <p className="muted">Loading…</p>}
         {info && (
           <>
@@ -1205,8 +1214,8 @@ function FixTaskSheet({ task, onSave, onCancel }: { task: Task; onSave: (fixId: 
     <div className="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form className="sheet" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}
         onSubmit={(e) => { e.preventDefault(); if (picked) onSave(picked); }}>
-        <h3 id={`${id}-t`}>Deploy after another task · #{task.number}</h3>
-        <p className="muted sheet-note">Pick the task that fixes the deploy pipeline. #{task.number} goes live by itself when it is live.</p>
+        <h3 id={`${id}-t`}>Deploy after another task · {task.ref}</h3>
+        <p className="muted sheet-note">Pick the task that fixes the deploy pipeline. {task.ref} goes live by itself when it is live.</p>
         <input type="search" className="ra-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by number or title" aria-label="Search tasks" />
         <ul className="ra-list">
           {others.length === 0 && <li className="muted">No other open tasks in this project.</li>}
@@ -1214,7 +1223,7 @@ function FixTaskSheet({ task, onSave, onCancel }: { task: Task; onSave: (fixId: 
             <li key={t.id}>
               <label className="ra-row">
                 <input type="radio" name={`${id}-fix`} checked={picked === t.id} onChange={() => setPicked(t.id)} />
-                <span className="ra-num">#{t.number}</span><span className="ra-title">{t.title}</span>
+                <span className="ra-num">{t.ref}</span><span className="ra-title">{t.title}</span>
               </label>
             </li>
           ))}
@@ -1253,7 +1262,7 @@ function SendBackSheet({ task, onSend, onCancel }: { task: Task; onSend: (note: 
     <div className="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form className="sheet" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}
         onSubmit={(e) => { e.preventDefault(); if ((failed || trimmed) && (!later || picked.length)) onSend(trimmed, later ? picked : [], crit); }}>
-        <h3 id={`${id}-t`}>{sendBackLabel(task)} · #{task.number}</h3>
+        <h3 id={`${id}-t`}>{sendBackLabel(task)} · {task.ref}</h3>
         {failed && isFailed(task) && <p className="muted sheet-note">The failure reason is included automatically.</p>}
         <label htmlFor={`${id}-n`}>{failed ? 'Note (optional)' : 'What should change?'}</label>
         <textarea id={`${id}-n`} ref={area} rows={4} value={note} onChange={(e) => setNote(e.target.value)}
@@ -1530,7 +1539,7 @@ function DiagnosisPanel({ task }: { task: Task }) {
         </ol>
       )}
       {view.missing.length > 0 && <p className="muted small">The document is missing: {view.missing.join(', ')}.</p>}
-      {view.spawned.length > 0 && <p className="muted" role="status">Fix task made: #{view.spawned[0]}</p>}
+      {view.spawned.length > 0 && <p className="muted" role="status">Fix task made: {idRef(view.spawned[0]!)}</p>}
       {view.path && <p className="muted small plan-file"><code>{view.path}</code></p>}
       <Accordion title="Full findings"><div className="plan-doc"><Markdown text={view.text} /></div></Accordion>
     </div>
@@ -1612,10 +1621,10 @@ function QuestionCard({ q, locked, onSave }: { q: PlanView['questions'][number];
   );
 }
 
-// "#255-#260" for a run of numbers, else "#3, #7".
+// "OP-255-OP-260" for a run of tasks, else "OP-3, OP-7".
 const taskRange = (ids: number[]): string => {
   const s = [...ids].sort((a, b) => a - b);
-  return s.length > 1 && s.every((n, i) => n === s[0]! + i) ? `#${s[0]}-#${s[s.length - 1]}` : s.map((n) => `#${n}`).join(', ');
+  return s.length > 1 && s.every((n, i) => n === s[0]! + i) ? `${idRef(s[0]!)}-${idRef(s[s.length - 1]!)}` : s.map((n) => idRef(n)).join(', ');
 };
 
 // The plan's suggested split into change tasks, editable, in build order.
@@ -1839,9 +1848,9 @@ function TaskFiles({ task }: { task: Task }) {
   if (!v || !v.files.length) return null;
   const tag = (f: TaskFileView['files'][number]) => f.source === 'edit' ? (f.declaredFirst ? 'declared, edited' : 'edited, not declared first') : f.source === 'declared' ? 'declared, not edited yet' : 'on the pull request';
   return (
-    <Accordion title="Files" meta={<span className="muted small">{v.files.length}{v.overlaps.length ? ` · same as ${v.overlaps.map((o) => `#${o.taskId}`).join(', ')}` : ''}</span>} defaultOpen={v.overlaps.length > 0}>
+    <Accordion title="Files" meta={<span className="muted small">{v.files.length}{v.overlaps.length ? ` · same as ${v.overlaps.map((o) => idRef(o.taskId)).join(', ')}` : ''}</span>} defaultOpen={v.overlaps.length > 0}>
       {v.from !== 'reported' && <p className="muted small">The session reported no files, so this is the pull request's list.</p>}
-      {v.overlaps.map((o) => <p key={o.taskId} className="overlap muted" role="note">⚠ Task #{o.taskId} also changes {o.shared.slice(0, 3).join(', ')}{o.shared.length > 3 ? ` and ${o.shared.length - 3} more` : ''}.</p>)}
+      {v.overlaps.map((o) => <p key={o.taskId} className="overlap muted" role="note">⚠ Task {idRef(o.taskId)} also changes {o.shared.slice(0, 3).join(', ')}{o.shared.length > 3 ? ` and ${o.shared.length - 3} more` : ''}.</p>)}
       <ul className="taskfiles">
         {v.files.map((f) => <li key={f.path}><code>{f.path}</code> <span className="muted small">{tag(f)}</span></li>)}
       </ul>
@@ -1926,7 +1935,7 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   }, []);
   return (
     <div className="tm tm-layer">
-      <Modal eyebrow={<>{`#${task.number} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} onClose={onClose}>{children}</Modal>
+      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} onClose={onClose}>{children}</Modal>
     </div>
   );
 }
@@ -2076,7 +2085,7 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
     headline = what === 'archive' ? `${noun} archived` : what === 'to-backlog' ? `${noun} moved to the backlog` : `${noun} sent back to update`;
     detail = what === 'archive' ? 'Find them under Archived.' : what === 'to-backlog' ? 'Find them in the Backlog tab; Start brings them back.' : 'Each branch is updated from main and conflicts are resolved.';
   }
-  const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? `#${id}`;
+  const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? idRef(id);
   return (
     <section className={`bulknotice ${tone}`} role="status" aria-live="polite">
       <div className="bn-main">
@@ -2084,14 +2093,14 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
         {n > 0 && (
           <div className="bn-chips">
             {ids.map((id) => (
-              <button key={id} type="button" className="bn-chip" title={title(id)} aria-label={`#${id} ${title(id)}`} onClick={() => onOpen(id)}>#{id}</button>
+              <button key={id} type="button" className="bn-chip" title={title(id)} aria-label={`${idRef(id)} ${title(id)}`} onClick={() => onOpen(id)}>{idRef(id)}</button>
             ))}
           </div>
         )}
         {detail && <p className="bn-detail">{detail}</p>}
         {skipped.length > 0 && (
           <ul className="bn-skipped">
-            {skipped.map((s) => <li key={s.id}><button type="button" className="bn-chip" title={title(s.id)} onClick={() => onOpen(s.id)}>#{s.id}</button> left out: {s.reason}</li>)}
+            {skipped.map((s) => <li key={s.id}><button type="button" className="bn-chip" title={title(s.id)} onClick={() => onOpen(s.id)}>{idRef(s.id)}</button> left out: {s.reason}</li>)}
           </ul>
         )}
       </div>
@@ -2349,7 +2358,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       const m = await fn();
       if (m) setNotes((n) => ({ ...n, [id]: m }));
     } catch (e) {
-      setActionError(`#${id}: ${(e as Error).message}`);
+      setActionError(`${idRef(id)}: ${(e as Error).message}`);
     }
     // Success or not, read the real state; the spinner stays until it is applied.
     try { await load(true); } finally { setActingIds((a) => a.filter((x) => x !== id)); }
@@ -2425,7 +2434,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const tickAll = () => setSelected(allPicked ? [] : rows.map((t) => t.id));
   // Each ticked task waits for the one ticked before it (the order of the ticks), then fixes itself.
   const chain = async () => {
-    const order = picked.map((id) => `#${id}`).join(' → ');
+    const order = picked.map((id) => idRef(id)).join(' → ');
     if (!confirm(`Chain ${order}? The first stays as it is; each of the others waits until the one before is live, then merges main, resolves conflicts and checks by itself.`)) return;
     setBulkBusy(true);
     try {
@@ -2461,7 +2470,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     }
   };
   const tickbox = (t: Task) => (
-    <input type="checkbox" className="tick" checked={picked.includes(t.id)} onChange={() => tick(t.id)} onClick={(e) => e.stopPropagation()} aria-label={`Select #${t.id} ${t.title}`} />
+    <input type="checkbox" className="tick" checked={picked.includes(t.id)} onChange={() => tick(t.id)} onClick={(e) => e.stopPropagation()} aria-label={`Select ${t.ref} ${t.title}`} />
   );
 
   const expand = (t: Task) => (
@@ -2477,8 +2486,8 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         {acting.includes(t.id) && <span className="acting spinner" role="status" aria-label="Working on it" />}
         <div className="bd-t">
           {selecting && tickbox(t)}
-          <span className="ref tnum">#{t.number}</span>
-          <button type="button" className="tm-tt ttitle" aria-label={`Show details for #${t.number} ${t.title}`}>{t.title}</button>
+          <span className="ref tnum">{t.ref}</span>
+          <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>
         </div>
         {statusBlock(t)}
         <div className="bd-chips">{chipsOf(t, t0).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />)}</div>
@@ -2492,7 +2501,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     if (viewOf(t, t0) !== 'awaiting' || !w || !w.items.length) return statusDetail(t, t0);
     const lead = w.kind === 'deploy_after' ? 'Approved, deploys after' : w.kind === 'send_after' ? 'Follow-up waits for' : 'Waits for';
     return <>{lead} {w.items.map((i, k) => (
-      <span key={i.id}>{k > 0 && '; '}<button type="button" className="linkbtn waitlink" onClick={(e) => { e.stopPropagation(); setSearch(`#${i.number}`); }}>#{i.number}</button>{i.title && ` ${i.title}`}, {i.state.toLowerCase()}</span>
+      <span key={i.id}>{k > 0 && '; '}<button type="button" className="linkbtn waitlink" onClick={(e) => { e.stopPropagation(); setSearch(idRef(i.id)); }}>{idRef(i.id)}</button>{i.title && ` ${i.title}`}, {i.state.toLowerCase()}</span>
     ))}{w.total > w.items.length && ` +${w.total - w.items.length} more`}{w.merged && ' to be merged'}</>;
   };
   const statusBlock = (t: Task, withStage = false) => (
@@ -2503,7 +2512,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     </div>
   );
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, t0).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />);
-  const titleBtn = (t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for #${t.number} ${t.title}`}>{t.title}</button>;
+  const titleBtn = (t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>;
   const stageTabs = (
     <div className="bd-tabs" role="tablist" aria-label="Stage">
       {BOARD_STAGES.map((s) => (
@@ -2575,7 +2584,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           Select all shown ({rows.length})
         </label>
       )}
-      {bulkResult && <BulkNotice result={bulkResult} tasks={tasks} onClose={() => setBulkResult(null)} onOpen={(id) => { setSearch(`#${id}`); }} />}
+      {bulkResult && <BulkNotice result={bulkResult} tasks={tasks} onClose={() => setBulkResult(null)} onOpen={(id) => { setSearch(idRef(id)); }} />}
       {picked.length > 0 && (
         <div className="bulkbar" role="toolbar" aria-label="Bulk actions">
           <span className="bulkcount">{picked.length} selected</span>
@@ -2587,7 +2596,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           <button type="button" className="linkbtn" onClick={() => setSelected([])}>Clear</button>
         </div>
       )}
-      {focus !== null && !tasks.some((x) => x.id === focus) && <p className="notfound" role="alert"><strong>Task not found.</strong> <span className="muted">There is no task #{focus} here.</span></p>}
+      {focus !== null && !tasks.some((x) => x.id === focus) && <p className="notfound" role="alert"><strong>Task not found.</strong> <span className="muted">There is no task {idRef(focus)} here.</span></p>}
       <div className="tm tm-board">
         {active && blockerLines(activeRows).map((b) => <p key={b} className="blocker">{b}</p>)}
         {asBoard && !mobileBoard && (
@@ -2631,7 +2640,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                   {page.map((t) => (
                     <tr key={t.id} id={`task-${t.id}`} data-tour={t.id === page[0]?.id ? 'task' : undefined} className={`click${flash.includes(t.id) ? ' flash' : ''}`} onClick={(e) => open(e, t)}>
                       {selecting && <td>{tickbox(t)}</td>}
-                      <td><span className="ref tnum">#{t.number}</span> {titleBtn(t)} {afterMarker(t, rows) !== null && <span className="muted aftermark">after #{afterMarker(t, rows)}</span>} {acting.includes(t.id) && <span className="acting spinner inline" role="status" aria-label="Working on it" />}</td>
+                      <td><span className="ref tnum">{t.ref}</span> {titleBtn(t)} {afterMarker(t, rows) !== null && <span className="muted aftermark">after {idRef(afterMarker(t, rows)!)}</span>} {acting.includes(t.id) && <span className="acting spinner inline" role="status" aria-label="Working on it" />}</td>
                       <td className="c-proj">{t.projectName}</td>
                       {showStage && <td>{stageName(t, t0)}</td>}
                       <td><span>{statusText(t)}</span>{viewOf(t, t0) === 'awaiting' && t.waits?.reason && <span className="bd-waitwhy">{t.waits.reason}</span>}</td>
@@ -2647,7 +2656,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
             {rows.length > 0 && mobileList && page.map((t, i) => (
               <article key={t.id} id={`task-${t.id}`} data-tour={i === 0 ? 'task' : undefined} className={`bd-row click${flash.includes(t.id) ? ' flash' : ''}`} aria-busy={acting.includes(t.id)} onClick={(e) => open(e, t)}>
                 {acting.includes(t.id) && <span className="acting spinner" role="status" aria-label="Working on it" />}
-                <div className="bd-t">{selecting && tickbox(t)}<span className="ref tnum">#{t.number}</span>{titleBtn(t)}</div>
+                <div className="bd-t">{selecting && tickbox(t)}<span className="ref tnum">{t.ref}</span>{titleBtn(t)}</div>
                 {statusBlock(t, showStage)}
                 <div className="bd-chips">{cell(t, ['where', 'type', 'flag', 'preview', 'review', 'risk'])}</div>
               </article>
@@ -2694,10 +2703,15 @@ function AppInner() {
   const [tourModal, setTourModal] = useState(false); // the tour holds the first task open on its preview and approve steps
   const [tab, setTab] = useState<Tab>('tasks');
   // ?task=13 opens the Tasks tab with that row expanded.
+  // ?task=OP-12 (also op12, op 12) opens it too: the ref is resolved to the task once, a bare number stays the global id.
   const [focus, setFocus] = useState<number | null>(() => {
-    const n = Number(new URLSearchParams(location.search).get('task'));
-    return Number.isInteger(n) && n > 0 ? n : null;
+    const p = parseTaskRef(new URLSearchParams(location.search).get('task'));
+    return p?.kind === 'id' ? p.id : null;
   });
+  useEffect(() => {
+    const p = parseTaskRef(new URLSearchParams(location.search).get('task'));
+    if (p?.kind === 'ref') void api.resolveRef(`${p.code}-${p.number}`).then((r) => setFocus(r.taskId)).catch(() => undefined);
+  }, []);
   const [historyTask, setHistoryTask] = useState<number | null>(null);
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [adminKey, setAdminKey] = useState(0);

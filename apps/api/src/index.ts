@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { safeEqual } from './crypto.js';
 import { ensurePreviewDatabase, migrate, pool } from './db.js';
 import { seedPreview } from './seed.js';
+import { switchOwnProjectCode } from './codeswitch.js';
 import { backfillAllRounds } from './repos/rounds.js';
 import { backfillKinds } from './repos/kinds.js';
 import { backfillAgentManual } from './service.js';
@@ -160,6 +161,7 @@ await backfillAllRounds().catch((err) => console.error('round backfill failed', 
 await backfillKinds().catch((err) => console.error('kind backfill failed', err));
 await backfillAgentManual().catch((err) => console.error('manual backfill failed', err));
 await backfillRequests().catch((err) => console.error('request backfill failed', err));
+await switchOwnProjectCode().then((d) => d.length && console.log('Task code switched to OP')).catch((err) => console.error('task code switch failed', err));
 await backfillSoloReleases().catch((err) => console.error('solo feature backfill failed', err));
 if (config.isPreview) {
   const seeded = await seedPreview(pool, process.env.SEED_REV ?? 'dev');

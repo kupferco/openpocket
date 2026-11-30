@@ -36,7 +36,7 @@ export function suggestSlug(name: string): string {
   return name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
 }
 
-/** Task key suggested from the project name (tasks are numbered KEY-1, KEY-2): the initials, else the first letters. */
+/** Task code suggested from the project name (tasks are numbered KEY-1, KEY-2): the initials, else the first letters. */
 export function suggestCode(name: string): string {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return '';
@@ -45,7 +45,7 @@ export function suggestCode(name: string): string {
 }
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
-export const CODE_RE = /^[A-Z][A-Z0-9]{1,5}$/;
+export const CODE_RE = /^[A-Z][A-Z0-9]{1,7}$/;
 
 export type NewProjectInput =
   | { mode: 'new'; name: string; type: AppType; types: AppType[]; slug: string; code: string }
@@ -68,6 +68,6 @@ export function checkProjectInput(b: Record<string, unknown>): NewProjectInput |
   const slug = typeof b.slug === 'string' ? b.slug.trim() : '';
   if (!SLUG_RE.test(slug)) return { error: 'The slug uses lowercase letters, numbers and dashes.' };
   const code = typeof b.code === 'string' ? b.code.trim().toUpperCase() : '';
-  if (!CODE_RE.test(code)) return { error: 'The task key is 2 to 6 capital letters or numbers, starting with a letter.' };
+  if (!CODE_RE.test(code)) return { error: 'The task code is 2 to 8 letters or numbers, starting with a letter.' };
   return { mode: 'new', name, type: types[0]!, types, slug, code };
 }

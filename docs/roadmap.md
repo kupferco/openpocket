@@ -7,5 +7,5 @@ Later features, not in the current build.
 - **Other deploy targets for apps.** Vercel and others as deploy targets besides Cloud Run, parameterised in `templates/`.
 - **A private mirror is not planned.** The earlier idea of a private mirror with a publish script is dropped in favour of one repo.
 - **Landing page.** It lives in this repo (monorepo) rather than in a separate one.
-- **Task code.** The project task code changes from `VIB` to `OP` when the repository moves, with no alias kept for the old code.
+- **Task code.** Done in OP #665: OpenPocket's own task code is `OP` (it was `VIB`), switched once at start by `codeswitch.ts` with no alias kept, so `VIB-625` no longer resolves and `OP-625` is the same task. Numbers were not changed. Still to come: PR titles, commit subjects and run names use the ref (plan #657 steps 3 and 4).
 - **Screenshots stay outside the repo.** `ui:check` is the only source and keeps its output out of git.

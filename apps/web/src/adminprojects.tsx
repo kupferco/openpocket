@@ -2,6 +2,8 @@
 // phones, one modal per workspace or project with tabs. Replaces the old Projects screen; no old-style controls.
 import { useCallback, useEffect, useState } from 'react';
 import { api, AUTOPILOT_CATEGORIES, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type Project, type ProjectSettings, type StagingStatus, type WorkspaceRow } from './api';
+import { TASK_CODE_HELP, cleanCodeInput, codePreview, taskCodeProblem } from '../../api/src/taskref';
+import { suggestCode } from './firstrun';
 import { WorkspaceModal } from './team';
 import { ProjectApprovalsSection } from './teamproject';
 import { Btn, Check, DangerRow, DangerZone, Empty, Group, IconBtn, Inline, Modal, Radio, Row, Setting, Table, Toggle, useMobile } from './ui/ui';
@@ -188,6 +190,34 @@ function TestFrequencyFields({ project }: { project: Project }) {
   );
 }
 
+// The task code of a project (OP #665): every task is CODE-n. Owners and admins change it; the server says if another project has it.
+function TaskCodeField({ project, onChanged }: { project: Project; onChanged: () => void }) {
+  const [value, setValue] = useState(project.code);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  useEffect(() => setValue(project.code), [project.code]);
+  const problem = value === project.code ? null : taskCodeProblem(value);
+  const save = async () => {
+    setError(''); setNote('');
+    try {
+      const r = await api.renameProjectCode(project.id, value.trim().toUpperCase());
+      setNote(`Tasks are now ${r.code}-n. ${r.previous} no longer works.`);
+      onChanged();
+    } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Setting label="Task code" help={<>{TASK_CODE_HELP} Tasks show as <b>{codePreview(value, 1)}</b>. Existing tasks keep their numbers; the old code stops working.</>}>
+      <span className="tm-acts">
+        <input aria-label="Task code" className="mono" value={value} maxLength={8} style={{ width: '7em' }} onChange={(e) => { setValue(cleanCodeInput(e.target.value)); setError(''); setNote(''); }} />
+        <Btn disabled={value === project.code || !!problem} onClick={() => void save()}>Save</Btn>
+      </span>
+      {problem && value && <p className="error" role="alert">{problem}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {note && <p className="tm-note" role="status">{note}</p>}
+    </Setting>
+  );
+}
+
 function ProjectModal({ project: p, templates, onClose, onChanged }: { project: Project; templates: AutopilotTemplate[]; onClose: () => void; onChanged: () => void }) {
   const [tab, setTab] = useState('General');
   const [error, setError] = useState('');
@@ -203,6 +233,7 @@ function ProjectModal({ project: p, templates, onClose, onChanged }: { project: 
       {tab === 'General' && (
         <>
           <Setting label="Name"><Inline label="project name" value={p.name} onSave={(v) => v && v !== p.name && void patch({ name: v })} /></Setting>
+          <TaskCodeField project={p} onChanged={onChanged} />
           <Setting label="Repository" help={`Say “${p.slug}” to the assistant.`}><a className="tm-link mono" href={`https://github.com/${p.repoOwner}/${p.repoName}`} target="_blank" rel="noreferrer">{p.repoOwner}/{p.repoName}</a></Setting>
           <Setting label="Active" help="Off hides it from the assistant and stops new tasks."><Toggle on={p.enabled} label="Active" onChange={(v) => void patch({ enabled: v })} /></Setting>
           <Setting label="Web search for docs"><Toggle on={p.webSearch} label="Web search for docs" onChange={(v) => void patch({ webSearch: v })} /></Setting>
@@ -280,7 +311,8 @@ function ProjectModal({ project: p, templates, onClose, onChanged }: { project: 
 }
 
 function AddProjectModal({ templates, onClose, onAdded }: { templates: AutopilotTemplate[]; onClose: () => void; onAdded: () => void }) {
-  const [form, setForm] = useState({ repo: '', name: '', stagingUrl: '', githubApproval: false });
+  const [form, setForm] = useState({ repo: '', name: '', code: '', stagingUrl: '', githubApproval: false });
+  const [codeEdited, setCodeEdited] = useState(false);
   const [templateId, setTemplateId] = useState('');
   const [error, setError] = useState('');
   const [steps, setSteps] = useState<string[] | null>(null);
@@ -290,7 +322,7 @@ function AddProjectModal({ templates, onClose, onAdded }: { templates: Autopilot
     try {
       const r = await api.addProject({
         repo: form.repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, ''),
-        name: form.name.trim() || undefined, stagingUrl: form.stagingUrl.trim() || null,
+        name: form.name.trim() || undefined, code: form.code.trim() || undefined, stagingUrl: form.stagingUrl.trim() || null,
         prodApproval: form.githubApproval ? 'github_approval' : 'voice_confirm',
         autopilotTemplateId: templateId ? Number(templateId) : undefined,
       });
@@ -305,7 +337,10 @@ function AddProjectModal({ templates, onClose, onAdded }: { templates: Autopilot
       <p className="tm-note first">First tick the repo on OpenPocket's GitHub token: edit the token, add the repo under Repository access, save. <a className="tm-link" href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noreferrer">Open GitHub tokens</a></p>
       <div className="tm-org-flow">
         <label className="tm-fl">Repository<input autoFocus placeholder="acme/demo-app" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} /></label>
-        <label className="tm-fl">Name (optional)<input placeholder="Demo Ledger" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+        <label className="tm-fl">Name (optional)<input placeholder="Demo Ledger" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, ...(codeEdited ? {} : { code: suggestCode(e.target.value) }) })} /></label>
+        <label className="tm-fl">Task code (optional)<input aria-label="Task code" className="mono" placeholder="DL" maxLength={8} value={form.code} onChange={(e) => { setCodeEdited(true); setForm({ ...form, code: cleanCodeInput(e.target.value) }); }} /></label>
+        <p className="tm-note">{form.code ? `Tasks will be ${codePreview(form.code)}` : 'Without one, it is made from the name.'} {TASK_CODE_HELP}</p>
+        {form.code && taskCodeProblem(form.code) && <p className="error" role="alert">{taskCodeProblem(form.code)}</p>}
         <label className="tm-fl">Staging URL (optional)<input value={form.stagingUrl} onChange={(e) => setForm({ ...form, stagingUrl: e.target.value })} /></label>
         <Check checked={form.githubApproval} label="Also require approval in GitHub before production deploys" onChange={(v) => setForm({ ...form, githubApproval: v })} />
         {templates.length > 0 && (
@@ -315,7 +350,7 @@ function AddProjectModal({ templates, onClose, onAdded }: { templates: Autopilot
         )}
         <p className="tm-note">OpenPocket sets up the repo's secrets, workflow and CLAUDE.md rules itself.</p>
         {error && <p className="error" role="alert">{error}</p>}
-        <Btn primary disabled={busy || !form.repo.includes('/')} onClick={() => void submit()}>{busy ? 'Connecting…' : 'Connect'}</Btn>
+        <Btn primary disabled={busy || !form.repo.includes('/') || (!!form.code && !!taskCodeProblem(form.code))} onClick={() => void submit()}>{busy ? 'Connecting…' : 'Connect'}</Btn>
       </div>
     </Modal>
   );

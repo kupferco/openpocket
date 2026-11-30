@@ -26,6 +26,8 @@ export interface VersionTask {
   number: number;
   // The old per-project counter (tasks.project_number) that dropdowns used to show; old ?task= links still resolve through it.
   legacyNumber?: number;
+  // The per-project ref people see and say (OP-625): the dropdown label and page title. The number above stays in URLs and folders (OP #665).
+  ref?: string;
   title: string;
   branch: string;
   headSha: string | null;
@@ -66,7 +68,7 @@ export function listedVersions(tasks: VersionTask[]): VersionTask[] {
 export interface Version { kind: 'main' | 'task' | 'feature'; taskId: number | null; number: number | null; label: string }
 // The dropdown's entries: "main (live code)" at the top, then the listed tasks.
 export function dropdown(tasks: VersionTask[]): Version[] {
-  return [{ kind: 'main', taskId: null, number: null, label: 'main (live code)' }, ...listedVersions(tasks).map((t): Version => ({ kind: t.feature ? 'feature' : 'task', taskId: t.taskId, number: t.number, label: t.feature ? `Whole feature #${t.number - FEATURE_NUMBER_BASE} ${t.title}` : `#${t.number} ${t.title}` }))];
+  return [{ kind: 'main', taskId: null, number: null, label: 'main (live code)' }, ...listedVersions(tasks).map((t): Version => ({ kind: t.feature ? 'feature' : 'task', taskId: t.taskId, number: t.number, label: t.feature ? `Whole feature #${t.number - FEATURE_NUMBER_BASE} ${t.title}` : `${t.ref ?? `#${t.number}`} ${t.title}` }))];
 }
 
 export const clampWarm = (n: number | undefined): number => (Number.isInteger(n) && n! >= 0 && n! <= MAX_WARM_SLOTS ? n! : DEFAULT_WARM_SLOTS);

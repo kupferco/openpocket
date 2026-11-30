@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.8.0';
+export const VERSION = '1.8.1';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -108,7 +108,7 @@ export function switcherState(project, slots, domain) {
   return project.versions.map((v) => {
     const s = slots.get(v.taskId);
     const state = s?.state === 'warm' ? 'warm' : s?.state === 'starting' ? 'starting' : s?.state === 'failed' ? 'failed' : 'cold';
-    return { taskId: v.taskId, number: v.number, legacy: v.legacy ?? null, title: v.title, feature: v.number > FEATURE_BASE, state, reason: state === 'failed' ? s.reason ?? null : null, host: versionHost(project.label, v.number, domain) };
+    return { taskId: v.taskId, number: v.number, ref: v.ref ?? null, legacy: v.legacy ?? null, title: v.title, feature: v.number > FEATURE_BASE, state, reason: state === 'failed' ? s.reason ?? null : null, host: versionHost(project.label, v.number, domain) };
   });
 }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -137,11 +137,11 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
 var q=new URLSearchParams(location.search),pick=document.getElementById('pick'),frame=document.getElementById('frame'),msg=document.getElementById('msg'),st=document.getElementById('state'),retry=document.getElementById('retry'),tab=document.getElementById('tab');
 var versions=[],cur=Number(q.get('task'))||null,asked={},shown=null,path=q.get('path')||'/';
 if(!/^\/(?!\/)[^\s\\]*$/.test(path))path='/';
-function nm(v){return v.feature?'Whole feature #'+(v.number-100000000):'#'+v.number;}
+function nm(v){return v.feature?'Whole feature #'+(v.number-100000000):(v.ref||'#'+v.number);}
 function label(v){return nm(v)+' '+v.title+' ('+(v.state==='warm'?'ready':v.state==='starting'?'starting':v.state==='failed'?'failed':'not started')+')';}
 function build(){var keep=cur;pick.textContent='';if(!versions.length){var o=document.createElement('option');o.textContent='No versions need a preview';pick.appendChild(o);pick.disabled=true;return;}pick.disabled=false;if(cur&&!versions.some(function(v){return v.number===cur;})){var lv=versions.filter(function(v){return v.legacy===cur;})[0];if(lv)cur=lv.number;}versions.forEach(function(v){var o=document.createElement('option');o.value=v.number;o.textContent=label(v);pick.appendChild(o);});if(!cur||!versions.some(function(v){return v.number===cur;}))cur=versions[0].number;pick.value=cur;}
 function show(){var v=versions.find(function(x){return x.number===cur;});if(!v){frame.hidden=true;msg.hidden=false;msg.textContent=versions.length?'Pick a version.':'No versions need a preview right now.';st.textContent='';st.className='';retry.hidden=tab.hidden=true;return;}
-st.className=v.state;st.textContent=v.state==='warm'?'Ready':v.state==='starting'?'Starting…':v.state==='failed'?'Failed':'Starting…';retry.hidden=v.state!=='failed';
+document.title=nm(v)+' '+v.title+' · '+'${esc(i.label)}';st.className=v.state;st.textContent=v.state==='warm'?'Ready':v.state==='starting'?'Starting…':v.state==='failed'?'Failed':'Starting…';retry.hidden=v.state!=='failed';
 var url='https://'+v.host+path;
 if(v.state==='warm'){msg.hidden=true;frame.hidden=false;if(shown!==v.number){shown=v.number;frame.src=url;}tab.href=url;tab.hidden=false;return;}
 frame.hidden=true;tab.hidden=true;shown=null;msg.hidden=false;

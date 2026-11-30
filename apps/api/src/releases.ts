@@ -1,3 +1,4 @@
+import { refOrId } from './taskref.js';
 // Features engine (OP #555, plan #554 part 1): the pure rules. A feature is a group of tasks that ship together;
 // "release" in code and tables. Storage is repos/releases.ts, the work on GitHub is releaseengine.ts.
 //

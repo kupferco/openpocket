@@ -13,9 +13,9 @@ test('OP #552 names: a fixed address per project, one origin per version, and ba
 });
 
 test('OP #552 project label: made from the code, unique across orgs, never empty', () => {
-  assert.equal(projectLabel('VIB', 3), 'vib');
+  assert.equal(projectLabel('OP', 3), 'op');
   assert.equal(projectLabel('My App!', 3), 'my-app');
-  assert.equal(projectLabel('vib', 7, ['vib', 'VIB']), 'vib-7');
+  assert.equal(projectLabel('op', 7, ['op', 'OP']), 'op-7');
   assert.equal(projectLabel('vib', 7, ['vib', 'abc']), 'vib');
   assert.equal(projectLabel(null, 9), 'p9');
   assert.equal(projectLabel('---', 9), 'p9');
