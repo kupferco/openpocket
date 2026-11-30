@@ -88,7 +88,7 @@ Answer: Owner decision: no alias. Switch VIB to OP and do not keep VIB-12 workin
 Context: keeping avoids every old link, PR title and note changing; renumbering gives short numbers (OP-1) but old text says another number.
 Assumed: Keep the old numbers for existing tasks (option A); new projects start at 1; OpenPocket continues at OP-657.
 Type: business
-Answer: _open_
+Answer: Owner decision: keep the old numbers for existing tasks (option A), no renumbering and no alias. OpenPocket continues at OP-657. New projects start at 1 with their own counter (for example PFM-1, PFM-2).
 
 ### Q3. Should new PR titles, commit subjects and run names become `OP-12: title` instead of `OpenPocket #12: title`?
 Context: it makes the prefix match the code and fit other projects, but every title matcher and the apps' run-name expression must understand both forms for a while.
