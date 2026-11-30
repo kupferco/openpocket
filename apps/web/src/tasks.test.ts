@@ -614,3 +614,23 @@ test('every approve offers the now/after sheet, with wording per type (#624)', (
   assert.equal(approveWords(mk({ taskType: 'diagnosis' })).now, 'Merge now');
   assert.equal(approveWords(mk({ changeType: 'app' })).after, 'Go live after…');
 });
+
+// OP #665: the per-project ref is the one number people see and type.
+import { matchesSearch } from './tasks.ts';
+import { forgetRefs, rememberRef } from '../../api/src/taskref.ts';
+
+test('search finds a task by its ref in any spoken form, and a bare number by id or per-project number', () => {
+  const t = task('working', { id: 663, ref: 'OP-625', title: 'Site or landing folder decision' } as Partial<Task>);
+  for (const q of ['OP-625', 'op625', 'op 625', 'Op-625', '#663', '663', '625']) assert.equal(matchesSearch(t, q), true, q);
+  for (const q of ['OP-7', 'VIB-625', '66']) assert.equal(matchesSearch(t, q), false, q);
+  assert.equal(matchesSearch(t, 'landing'), true);
+});
+
+test('dependency text names tasks by ref once the ref is known, else #id', () => {
+  forgetRefs();
+  const deps = [{ taskId: 663, criterion: 'after_live' as const }];
+  assert.equal(chainText(deps), 'after #663 is live');
+  rememberRef(663, 'OP-625');
+  assert.equal(chainText(deps), 'after OP-625 is live');
+  forgetRefs();
+});

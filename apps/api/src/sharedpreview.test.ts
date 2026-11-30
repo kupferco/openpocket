@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { databaseBranchFor, ensureShared, ensureTaskBranch, migrateShared, needsOwnDatabase, resetShared, sharedDatabaseName, SHARED_BRANCH, type SharedPorts } from './sharedpreview.js';
+import { holdForDatabase, databaseBranchFor, ensureShared, ensureTaskBranch, migrateShared, needsOwnDatabase, resetShared, sharedDatabaseName, SHARED_BRANCH, type SharedPorts } from './sharedpreview.js';
 import type { AtlasRunner } from './atlasplan.js';
 import type { NeonBranchLite } from './neonpreview.js';
 
@@ -83,4 +83,11 @@ test('OP #552 databases without Neon: <app>_preview', () => {
   assert.equal(sharedDatabaseName('Shopper'), 'shopper_preview');
   assert.equal(sharedDatabaseName('my-app.v2'), 'my_app_v2_preview');
   assert.equal(sharedDatabaseName('!!!'), 'app_preview');
+});
+
+test('OP #666: a version waits for its preview database; a project without one starts at once', () => {
+  const start = [{ taskId: 1 }, { taskId: 2 }];
+  assert.deepEqual(holdForDatabase(start, new Set([2]), true), [{ taskId: 2 }]);
+  assert.deepEqual(holdForDatabase(start, new Set(), true), []);
+  assert.deepEqual(holdForDatabase(start, new Set(), false), start);
 });

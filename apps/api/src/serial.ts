@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // One-at-a-time task kinds (plan-conflict-strategy part 5). Pure, so the service,
 // the card note and the tests agree.
 //  - database and workflow tasks run one at a time per project: a new one waits until
@@ -52,7 +53,7 @@ export interface Subject { id: number | null; kind: Kind | null; kindAlso: Kind[
 
 export interface AutoWait { deps: Dep[]; reason: string | null; notice?: string | null }
 
-const list = (ids: number[]): string => ids.map((i) => `#${i}`).join(', ');
+const list = (ids: number[]): string => ids.map((i) => `${idRef(i)}`).join(', ');
 const auto = (ids: number[]): Dep[] => ids.map((taskId) => ({ taskId, criterion: 'after_live' as const, auto: true }));
 
 // What a task about to start has to wait for. Empty when it may run in parallel.

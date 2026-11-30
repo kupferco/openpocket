@@ -65,7 +65,7 @@ export async function announce(e: Announcement, wantPush = false): Promise<void>
   try {
     const project = await getProject(e.projectId);
     const task = e.taskId ? await getTask(e.taskId) : null;
-    if (project && task) title = formatTitle({ project: project.name, taskId: task.number, taskTitle: task.title }, statusOf(e, project.name, task.title));
+    if (project && task) title = formatTitle({ project: project.name, taskId: task.number, ref: task.ref, taskTitle: task.title }, statusOf(e, project.name, task.title));
     else if (project && push) title = formatTitle({ project: project.name }, e.status ?? e.title);
     userId = project?.userId ?? null;
     // R-D: the lifecycle table decides (quiet states, "tell me when it goes live"); the older class settings only matter in the rest.

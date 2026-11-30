@@ -1,6 +1,9 @@
+import { rememberRef } from '../../api/src/taskref';
 import { STUCK_ACTION } from '../../api/src/taskrules';
 export interface Project {
   id: number;
+  /** The task code: tasks are shown as CODE-n. */
+  code: string;
   slug: string;
   name: string;
   repoOwner: string;
@@ -59,6 +62,8 @@ export type { UntrackedPr };
 
 export interface Task {
   id: number;
+  /** The per-project ref people see and say (OP-625). */
+  ref: string;
   /** The "#n" the user sees: their own numbering. */
   number: number;
   projectId: number;
@@ -118,7 +123,7 @@ export interface Task {
   checksChip?: string | null;
   hostOffline?: { prompt: string; options: { id: 'github' | 'wait'; label: string }[]; choice: 'github' | 'wait' | null } | null;
   // OP #596: a version failed to start on the preview machine; the person chooses, nothing moves to GitHub without a yes.
-  startFailure?: { title: string; why: string; note: string; options: { id: 'github' | 'machine'; label: string }[] } | null;
+  startFailure?: { title: string; why: string; log?: string; note: string; options: { id: 'github' | 'machine' | 'approve'; label: string }[] } | null;
   // Why a new run is held by a usage limit ("Paused: monthly usage limit reached"), else null.
   usagePause?: string | null;
   stuck?: { what: string; marked: boolean; button: string } | null;
@@ -263,6 +268,7 @@ export interface Activity {
 export interface Round {
   id: number;
   taskId: number;
+  taskRef: string;
   taskTitle: string;
   projectId: number;
   projectName: string;
@@ -511,7 +517,8 @@ export const api = {
   rotateNotifyTopic: () => call<NotifyChannels>('/notify-channels/rotate', { method: 'POST' }),
   saveNotifyChannels: (p: { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean }) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify(p) }),
   notifyTest: () => call('/notify-test', { method: 'POST' }),
-  tasks: () => call<Task[]>('/tasks'),
+  tasks: async () => { const list = await call<Task[]>('/tasks'); for (const t of list) rememberRef(t.id, t.ref); return list; },
+  resolveRef: (ref: string) => call<{ taskId: number }>(`/refs/${encodeURIComponent(ref)}`),
   // Pull requests opened outside OpenPocket (OP #582).
   untracked: () => call<UntrackedPr[]>('/untracked'),
   trackUntracked: (id: number, note?: string) => call<{ text: string; id: number }>(`/untracked/${id}/track`, { method: 'POST', body: JSON.stringify({ note }) }),
@@ -544,7 +551,7 @@ export const api = {
   taskModels: (id: number) => call<{ task: Pick<Task, 'models'> }>(`/tasks/${id}`),
   requestFullCheck: (id: number) => call<{ text: string }>(`/tasks/${id}/full-check`, { method: 'POST' }),
   setChecksMode: (id: number, mode: 'full' | 'cheap' | 'none' | null) => call<{ text: string }>(`/tasks/${id}/checks-mode`, { method: 'POST', body: JSON.stringify({ mode }) }),
-  answerStartFailure: (id: number, choice: 'github' | 'machine') => call<{ text: string }>(`/tasks/${id}/start-failure`, { method: 'POST', body: JSON.stringify({ choice }) }),
+  answerStartFailure: (id: number, choice: 'github' | 'machine' | 'approve') => call<{ text: string }>(`/tasks/${id}/start-failure`, { method: 'POST', body: JSON.stringify({ choice }) }),
   answerHostOffline: (id: number, choice: 'github' | 'wait') => call<{ text: string }>(`/tasks/${id}/host-offline`, { method: 'POST', body: JSON.stringify({ choice }) }),
   setPreviewChoice: (id: number, preview: boolean | null) => call<{ text: string }>(`/tasks/${id}/preview-choice`, { method: 'POST', body: JSON.stringify({ preview }) }),
   rerunPreview: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-preview`, { method: 'POST' }),

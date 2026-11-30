@@ -215,7 +215,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
       setRun({ stage: 2, label: STAGES[2] });
       if (s.host === 'now' && s.hostConnected) await api.firstRunLinkVercel(made.projectId);
       setRun({ stage: total, label: made.note ?? 'Your project is ready' });
-      // The board, with the tooltip tour (App.tsx BoardTour). A note (preview, task key taken) stays a moment to be read.
+      // The board, with the tooltip tour (App.tsx BoardTour). A note (preview, task code taken) stays a moment to be read.
       setTimeout(() => { location.href = '/?tour=1'; }, made.note ? 2500 : 400);
     } catch (e) {
       setRun((r) => ({ stage: r?.stage ?? 0, label: r?.label ?? STAGES[0], error: (e as Error).message }));
@@ -276,8 +276,8 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
             <Check checked={s.types.includes('mobile')} onChange={(v) => setType('mobile', v)} label={<span><b>A mobile app</b><small>For phones, iPhone and Android</small></span>} />
           </div>
           <label>Repo name<input value={s.slug} aria-label="Repo name" placeholder="bakery-orders" onChange={(e) => set({ slug: e.target.value.toLowerCase(), slugEdited: true })} /></label>
-          <label>Task key<input value={s.code} aria-label="Task key" placeholder="BO" maxLength={6} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: true })} /></label>
-          <p className="tm-muted">Tasks are numbered {s.code || 'KEY'}-1, {s.code || 'KEY'}-2.{fr.canCreateRepo ? ' A new private repo is made for it on GitHub.' : ''}</p>
+          <label>Task code<input value={s.code} aria-label="Task code" placeholder="BO" maxLength={8} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: true })} /></label>
+          <p className="tm-muted">Tasks are numbered {s.code || 'CODE'}-1, {s.code || 'CODE'}-2...{fr.canCreateRepo ? ' A new private repo is made for it on GitHub.' : ''}</p>
         </div>
       ) : (
         <div className="ob-form">

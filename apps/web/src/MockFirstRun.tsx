@@ -42,7 +42,7 @@ function Onboarding({ s, set, done }: { s: Setup; set: (p: Partial<Setup>) => vo
             <Check checked={s.types.includes('mobile')} onChange={(v) => setType('mobile', v)} label={<span><b>A mobile app</b><small>For phones, iPhone and Android</small></span>} />
           </div>
           <label>Repo name<input value={s.slug} aria-label="Repo name" placeholder="bakery-orders" onChange={(e) => set({ slug: e.target.value.toLowerCase(), slugEdited: true })} /></label>
-          <label>Task key<input value={s.code} aria-label="Task key" placeholder="BO" maxLength={6} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: true })} /></label>
+          <label>Task code<input value={s.code} aria-label="Task code" placeholder="BO" maxLength={8} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: true })} /></label>
           <p className="tm-muted">Tasks are numbered {s.code || 'KEY'}-1, {s.code || 'KEY'}-2.</p>
         </div>
       ) : (

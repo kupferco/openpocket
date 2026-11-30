@@ -90,11 +90,11 @@ test('Next is held while tasks wait; rejected and taken-out tasks never block it
 });
 
 test('merge commits carry the task, the reason when given, and Approved-by', () => {
-  const m = mergeMessage({ taskRef: 'VIB-12', taskTitle: 'Add button', featureNumber: 3, reason: 'looks right', approvedBy: ['Alex'] });
-  assert.equal(m.title, 'Merge VIB-12: Add button into feature #3');
+  const m = mergeMessage({ taskRef: 'OP-12', taskTitle: 'Add button', featureNumber: 3, reason: 'looks right', approvedBy: ['Alex'] });
+  assert.equal(m.title, 'Merge OP-12: Add button into feature #3');
   assert.match(m.body, /Reason: looks right/);
   assert.match(m.body, /Approved-by: Alex/);
-  assert.equal(mergeMessage({ taskRef: 'VIB-1', taskTitle: 't', featureNumber: 1, reason: null, approvedBy: [] }).body, '');
+  assert.equal(mergeMessage({ taskRef: 'OP-1', taskTitle: 't', featureNumber: 1, reason: null, approvedBy: [] }).body, '');
 });
 
 test('take out and whole-feature revert plans; a revert reopens the feature with its tasks', () => {

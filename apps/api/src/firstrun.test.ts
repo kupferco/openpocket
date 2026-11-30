@@ -17,7 +17,7 @@ test('the step is the first one not done, read from real state', () => {
   assert.equal(currentStep({ signedIn: true, installed: true, ai: { ...ai, key: true, last4: 'abcd' } }), 3);
 });
 
-test('repo name and task key are suggested from the name; the form is checked', () => {
+test('repo name and task code are suggested from the name; the form is checked', () => {
   assert.equal(suggestSlug('Bakery Orders!'), 'bakery-orders');
   assert.equal(suggestCode('Bakery orders'), 'BO');
   assert.equal(suggestCode('Bakery'), 'BAKE');
@@ -26,7 +26,7 @@ test('repo name and task key are suggested from the name; the form is checked', 
   assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', types: [], slug: 'bakery', code: 'BAK' }) as { error: string }).error, /website/);
   assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', type: 'other', slug: 'bakery', code: 'BAK' }) as { error: string }).error, /website, a mobile app or both/);
   assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', type: 'website', slug: 'Bad slug', code: 'BAK' }) as { error: string }).error, /slug/);
-  assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', type: 'website', slug: 'bakery', code: '1X' }) as { error: string }).error, /task key/);
+  assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', type: 'website', slug: 'bakery', code: '1X' }) as { error: string }).error, /task code/);
   assert.deepEqual(checkProjectInput({ mode: 'existing', repo: 'acme/shop', installationId: 77 }), { mode: 'existing', repo: 'acme/shop', installationId: 77 });
   assert.ok('error' in checkProjectInput({ mode: 'existing', repo: 'not a repo', installationId: 77 }));
 });

@@ -1,3 +1,4 @@
+import { formatRef, rememberRef, type RefCandidate, type RefLookup } from '../taskref.js';
 import { whyItWaits } from '../prodlock.js';
 import { partsOf, substateOf, type Parts } from '../parts.js';
 import { resolveTaskApprovers } from './approvals.js';
@@ -80,7 +81,7 @@ export interface Task {
   id: number;
   /** The number the owner sees as "#n": their own sequence in multi mode, the id in single mode. */
   number: number;
-  /** Jira-style reference, the project's code and its own counter: VIB-12. */
+  /** Jira-style reference, the project's code and its own counter: OP-12. */
   ref: string;
   userId: number;
   projectId: number;
@@ -129,6 +130,8 @@ export interface Task {
   hostOfflineChoice: 'github' | 'wait' | null;
   startFailureChoice: 'github' | 'machine' | null;
   startFailureRound: number | null;
+  /** OP #666: the owner chose to approve this round without a preview. */
+  approveWithoutPreview: boolean;
   hostOfflineRound: number | null;
   hostOfflineAskedAt: string | null;
   // What the automatic guess says, shown next to the switch.
@@ -278,6 +281,7 @@ interface Row {
   host_offline_choice: 'github' | 'wait' | null;
   start_failure_choice: 'github' | 'machine' | null;
   start_failure_round: number | null;
+  approve_without_preview_round: number | null;
   host_offline_round: number | null;
   host_offline_asked_at: Date | null;
   preview_guess: boolean | null;
@@ -405,10 +409,12 @@ function map(raw: Row): Task {
   const manualGuide = r.manual
     ? buildGuide({ id: Number(r.id), title: r.title, branch: r.branch, prUrl: r.pr_url, projectName: r.project_name, repo: r.project_repo }, r.manual)
     : null;
+  const ref = formatRef(r.project_code, r.project_number ?? r.id);
+  rememberRef(Number(r.id), ref);
   return {
     id: Number(r.id),
     number: config.mode === 'single' ? Number(r.id) : (r.user_seq ?? Number(r.id)),
-    ref: `${r.project_code ?? 'PRJ'}-${r.project_number ?? r.id}`,
+    ref,
     userId: Number(r.user_id),
     projectId: Number(r.project_id),
     projectSlug: r.project_slug,
@@ -457,6 +463,7 @@ function map(raw: Row): Task {
     hostOfflineChoice: r.host_offline_choice ?? null,
     startFailureChoice: r.start_failure_choice ?? null,
     startFailureRound: r.start_failure_round ?? null,
+    approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length,
     hostOfflineRound: r.host_offline_round ?? null,
     hostOfflineAskedAt: r.host_offline_asked_at ? r.host_offline_asked_at.toISOString() : null,
     previewGuess: r.preview_guess ?? null,
@@ -535,7 +542,7 @@ function map(raw: Row): Task {
     status: taskStatus({
       state: r.state, runActive: r.run_active, jobOpen: !!r.job_open, lastNote: r.last_note, summary: r.summary, followups: followups.length,
       previewUrl: r.preview_url, checks: r.checks, checksDetail: r.checks_detail, conflicts: r.conflicts,
-      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
+      previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
       manual: r.manual ? r.manual.reason : null,
       parked: !!r.backlog_prev_state, backlogReason: r.backlog_reason,
       failure: r.failure,
@@ -816,6 +823,7 @@ export interface TaskPatch {
   hostOfflineChoice?: 'github' | 'wait' | null;
   startFailureChoice?: 'github' | 'machine' | null;
   startFailureRound?: number | null;
+  approveWithoutPreviewRound?: number | null;
   hostOfflineRound?: number | null;
   hostOfflineAskedAt?: string | null;
   previewGuessed?: boolean | null;
@@ -923,6 +931,7 @@ export async function updateTask(id: number, patch: TaskPatch, why: TransitionWh
     hostOfflineChoice: 'host_offline_choice',
     startFailureChoice: 'start_failure_choice',
     startFailureRound: 'start_failure_round',
+    approveWithoutPreviewRound: 'approve_without_preview_round',
     hostOfflineRound: 'host_offline_round',
     hostOfflineAskedAt: 'host_offline_asked_at',
     previewGuessed: 'preview_guess',
@@ -1166,4 +1175,22 @@ export async function listStaleChecks(minAgeMs: number): Promise<number[]> {
          OR (checks = 'failed' AND state IN ('prod_queued', 'waiting_checks'))
        ) ORDER BY id`, [minAgeMs]);
   return rows.map((r) => Number(r.id));
+}
+
+// Lookups for `resolveTaskArg` (taskref.ts), limited to the tasks this user may see.
+export function refLookupFor(userId: number, orgId?: number): RefLookup {
+  const visible = async (ids: { id: string; code: string | null; n: string | null }[]): Promise<RefCandidate[]> => {
+    const out: RefCandidate[] = [];
+    for (const r of ids) {
+      const id = Number(r.id);
+      if (await getTask(id, userId, orgId)) out.push({ id, ref: formatRef(r.code, r.n ?? r.id) });
+    }
+    return out;
+  };
+  const q = `SELECT t.id, p.code, t.project_number AS n FROM tasks t JOIN projects p ON p.id = t.project_id`;
+  return {
+    byRef: async (code, number) => visible((await pool.query(`${q} WHERE upper(p.code) = $1 AND t.project_number = $2`, [code, number])).rows),
+    byNumber: async (number) => visible((await pool.query(`${q} WHERE t.project_number = $1`, [number])).rows),
+    byId: async (id) => (await visible((await pool.query(`${q} WHERE t.id = $1`, [id])).rows))[0] ?? null,
+  };
 }
