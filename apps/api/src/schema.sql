@@ -1097,7 +1097,7 @@ $fn$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS tasks_created_by_trg ON tasks;
 CREATE TRIGGER tasks_created_by_trg BEFORE INSERT ON tasks FOR EACH ROW EXECUTE FUNCTION fill_created_by();
 
--- Task numbers per project, Jira-style: VIB-12. Each project has a short code and its own counter.
+-- Task numbers per project, Jira-style: OP-12. Each project has a short code and its own counter.
 -- Existing tasks keep their current number (the user's number, else the id) with the project's prefix;
 -- new tasks continue from the highest number in their project.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS code TEXT;

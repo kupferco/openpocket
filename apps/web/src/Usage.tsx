@@ -1,3 +1,4 @@
+import { idRef } from '../../api/src/taskref';
 import { useEffect, useState } from 'react';
 import { api, type UsageLine, type UsageReport, type UsageRow } from './api';
 
@@ -127,7 +128,7 @@ export function UsagePage() {
         {r.tasks.length > 0 && (
           <>
             <h3>Biggest tasks this month</h3>
-            <ul className="usage-rows">{r.tasks.map((t) => <li key={t.id}><span>#{t.id} {t.title}</span><span>{tokensText(rowTokens(t))} tokens · {usdText(t.costUsd)}</span></li>)}</ul>
+            <ul className="usage-rows">{r.tasks.map((t) => <li key={t.id}><span>{idRef(t.id)} {t.title}</span><span>{tokensText(rowTokens(t))} tokens · {usdText(t.costUsd)}</span></li>)}</ul>
           </>
         )}
         {r.month.runs === 0 && <p className="muted">No agent runs recorded yet this month.</p>}

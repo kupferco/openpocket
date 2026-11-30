@@ -7,15 +7,18 @@ import { codeChannelFor, type CodeChannelName } from './codechannels.js';
 // never thrown, because a missed ping must not fail a task.
 
 // A task's notification reads: number, project, what happened, what to do.
-// Title "#15 Demo Ledger: Preview ready", body "<one plain sentence>\n<next step>".
+// Title "OP-15 Demo Ledger: Preview ready", body "<one plain sentence>\n<next step>".
 // Never brief text. Without a task it is "Project — status". All pushes build their title here.
 export interface Subject {
   project: string;
   taskId?: number | null;
+  /** The per-project ref (OP-12), what people see and say; without it the global id is shown as #n. */
+  ref?: string | null;
   taskTitle?: string | null; // kept for callers; no longer part of the push title
 }
 
 export function formatTitle(s: Subject, status: string): string {
+  if (s.ref) return `${s.ref} ${s.project}: ${status}`;
   if (s.taskId) return `#${s.taskId} ${s.project}: ${status}`;
   return `${s.project}${s.taskId ? ` #${s.taskId}` : ''} — ${status}`;
 }

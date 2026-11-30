@@ -1,3 +1,4 @@
+import { idRef } from '../../api/src/taskref';
 import { useEffect, useRef, useState } from 'react';
 import { phaseLabel } from './tasks';
 import { Btn } from './ui/ui';
@@ -72,7 +73,7 @@ export function RunLogPage() {
   return (
     <div className="runlog">
       <p><a href={`/?task=${taskId}`}>← Back to the task</a></p>
-      <h1>{info ? `#${info.number} ${info.title}` : `Task #${taskId}`}</h1>
+      <h1>{info ? `${idRef(taskId)} ${info.title}` : `Task ${idRef(taskId)}`}</h1>
       {err && <p className="error" role="alert">{err}</p>}
       {info && <p className="runlog-model" data-run-model>Model: {info.model || 'unknown'}</p>}
       {r && (

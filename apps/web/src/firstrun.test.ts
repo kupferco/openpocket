@@ -35,7 +35,7 @@ test('AI step needs a choice, and the chosen option really set up', () => {
 test('project step needs a project and a hosting choice (Vercel connected, or skipped)', () => {
   const s = { ...freshSetup(), step: 3, name: 'Bakery', types: ['website' as const], slug: 'bakery', code: 'BAK' };
   assert.equal(canContinue({ ...s, host: 'skip', slug: 'Bad Slug' }), false, 'repo name must be a slug');
-  assert.equal(canContinue({ ...s, host: 'skip', code: 'x' }), false, 'task key must be 2-6 capitals');
+  assert.equal(canContinue({ ...s, host: 'skip', code: 'x' }), false, 'task code must be 2-8 letters or digits');
   assert.equal(freshSetup().host, null, 'neither hosting choice is selected at first');
   assert.equal(canContinue(s), false);
   assert.equal(canContinue({ ...s, host: 'skip' }), true);
@@ -45,7 +45,7 @@ test('project step needs a project and a hosting choice (Vercel connected, or sk
   assert.equal(canContinue({ ...s, mode: 'existing', pick: 'Recipe Box', host: 'skip' }), true);
 });
 
-test('repo name and task key are suggested from the project name', () => {
+test('repo name and task code are suggested from the project name', () => {
   assert.equal(suggestSlug('Bakery Orders!'), 'bakery-orders');
   assert.equal(suggestSlug('  Café  Menu '), 'cafe-menu');
   assert.equal(suggestCode('Bakery orders'), 'BO');

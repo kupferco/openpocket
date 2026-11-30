@@ -84,7 +84,7 @@ test('the new env names work and win over the old ones', () => {
 // The old name may only remain in the alias layer, in live infrastructure names
 // (services, secrets, databases, labels, the staging environment) and in history notes.
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const ALLOWED_FILES = [/^CLAUDE\.md$/, /^docs\/diagnoses\//, /^docs\/plans\//, /^README\.md$/, /scrub\.test\.ts$/, /\.png$/, /legacy\.test\.ts$/, /apps\/api\/src\/legacy\.ts$/, /^\.github\/workflows\/viber\.yml$/, /config-guard\.test\.ts$/, /^docs\/move-to-openpocket\.md$/];
+const ALLOWED_FILES = [/^CLAUDE\.md$/, /^docs\/diagnoses\//, /^docs\/plans\//, /^README\.md$/, /scrub\.test\.ts$/, /\.png$/, /legacy\.test\.ts$/, /apps\/api\/src\/legacy\.ts$/, /^\.github\/workflows\/viber\.yml$/, /config-guard\.test\.ts$/, /taskrefdb\.test\.ts$/, /^docs\/move-to-openpocket\.md$/];
 const INFRA = new RegExp(
   [
     `${old}-viber-staging`, `${old}_${old}_staging`, `${old}-staging`, `${old}_staging`, `${old}-preview`, `${old}_preview`,

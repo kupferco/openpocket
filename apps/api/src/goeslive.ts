@@ -1,3 +1,5 @@
+import { idRef } from './taskref.js';
+import { refOrId } from './taskref.js';
 // "Goes live with": a merged task whose production deploy failed waits for the task that fixes it.
 // When the fix is Live the original is Live too (the fix builds on main, so it contains the original's
 // merge); when the fix fails, is closed or archived the link is dropped and the original needs the owner again.
@@ -5,14 +7,14 @@ import { checkAfter, type BlockerView } from './deployafter.js';
 
 export type GoesLiveResult = { kind: 'live' } | { kind: 'waiting' } | { kind: 'dropped'; why: string };
 
-export const goesLiveLine = (fixId: number): string => `Goes live with #${fixId}`;
+export const goesLiveLine = (fixId: number): string => `Goes live with ${idRef(fixId)}`;
 
 // Why a task can't be linked to a fixing task, or null.
 export function cannotGoLiveWith(t: { id: number; state: string; prodState: string | null; projectId: number }, fix: { id: number; projectId: number } | null, fixId: number): string | null {
-  if (!fix) return `There's no task #${fixId}.`;
-  if (fix.id === t.id) return `#${t.id} can't go live with itself.`;
-  if (fix.projectId !== t.projectId) return `#${fixId} is in another project.`;
-  if (t.state !== 'merged' || t.prodState !== 'failed') return `#${t.id} is not a merged task whose production deploy failed.`;
+  if (!fix) return `There's no task ${idRef(fixId)}.`;
+  if (fix.id === t.id) return `${refOrId(t)} can't go live with itself.`;
+  if (fix.projectId !== t.projectId) return `${idRef(fixId)} is in another project.`;
+  if (t.state !== 'merged' || t.prodState !== 'failed') return `${refOrId(t)} is not a merged task whose production deploy failed.`;
   return null;
 }
 

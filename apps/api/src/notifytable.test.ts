@@ -84,7 +84,7 @@ const TABLE: Record<string, Row> = {
   "service.ts: 'Deploy failed' / `The production deploy failed: ${why(task)}`": owner,
   "service.ts: `${project.name}: ${task ? `": auto,
   "service.ts: 'Deploy failed' / `The ${where} deploy failed: ${why(task)}`": owner,
-  "service.ts: 'Deploy failed' / `It was waiting for the fix #${fixId}, but ${r.why}.`": owner,
+  "service.ts: 'Deploy failed' / `It was waiting for the fix ${idRef(fixId)}, but ${r.why}.`": owner,
   "service.ts: 'Auto-deploy cancelled' / `It was not deployed by itself: ${why}.`": owner,
   "service.ts: `Now a ${u.kind} change` / `It was a ${u.changedFrom} task, but ${u.reason}, so it is now a ${u.ki": { cls: 'owner', push: 'always', setting: 'risky_kind' },
   "projects.ts: `${before.name}: auto-deploy switched ${on ? 'on' : 'off'}`": auto,

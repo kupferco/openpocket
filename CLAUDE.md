@@ -97,12 +97,23 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   (never "tenant"; a workspace is a grouping inside an org, see the next entry). Every user always has one, made by a trigger on `users` (solo user = org of one, owner); `org_id` sits on projects
   and every owned table, filled by trigger from `user_id` and checked by a test. `user_id` still means "who did it". Projects are unique per
   `(org_id, repo_owner, repo_name)`. Roles: org `owner`/`admin`, project `project_admin`/`contributor`/`viewer` (`project_members`); no approver role,
-  approvers come from approval rules later. `can(role, action)` is the one table. Task refs are `VIB-12` (`projects.code`, own counter
-  `projects.task_counter`, `tasks.project_number`; `task.ref`), the old `#n` stays. Attribution: `tasks.created_by_user_id`,
+  approvers come from approval rules later. `can(role, action)` is the one table. Task refs are `OP-12` (`projects.code`, own counter
+  `projects.task_counter`, `tasks.project_number`; `task.ref`), see the next entry for how they are shown. Attribution: `tasks.created_by_user_id`,
   `task_transitions.actor_user_id`, `task_comments.author_user_id`. Single mode boots only with one active org (`checkSingleModeOrg`).
   Reads still filter on `user_id`; switching `scope` to the org principal comes with the members page.
   Builds on 429's tables (`orgs`, `org_members`, `org_id` on projects and installations, the backfill, `repos/orgs.ts` `ensureOrg`): this part adds only `org_invites`,
   `project_members`, the roles and `can()`, `org_id` on the other owned tables, attribution, project codes and per-project numbers.
+- **One number for people: the task ref** (OP #665, plan #657 steps 1, 2, 4, 5; `taskref.ts` pure rules shared with the web, `mcptaskarg.ts`, `codeswitch.ts`, `docs/plans/657-per-project-task-codes-like-op-2/plan.md`).
+  People see and say `OP-625`, always with its code, never `#625`. The real rule: `tasks.id` is global and machine-read; `tasks.project_number` is per project: tasks that existed when
+  the counters were made kept their old number (`COALESCE(user_task_number, id)`), every later task takes the project's next number (`assign_project_task_number`), so a new task
+  has a ref that differs from its id (task 663 is OP-625). Nothing is renumbered. Typed forms `OP-12`, `op12`, `op 12`, `OP-012` resolve through `parseTaskRef`; a bare number
+  is the global id (a JSON number never guessed; a string such as "12" asks which project when another project has a task 12). Every MCP tool takes a ref wherever it takes a task id
+  (`taskIdArg`, resolved once in `build` of `mcp.ts`; a test fails when a tool keeps a raw numeric task id); `GET /refs/:ref` and `?task=OP-12` resolve it. Display: `Task.ref`, `Round.taskRef`,
+  `idRef(id)` (a small id-to-ref cache filled whenever a task is read) for text that only holds an id, notifications (`formatTitle` `ref`), MCP replies (ref first, `(id N)` after), the preview
+  host dropdown and page title (agent 1.8.1). Still the global id on purpose: URLs and `?task=` links written by OpenPocket, workflow dispatch inputs, webhook payloads, PR titles
+  (`OpenPocket #n:`), commit subjects, run names, PR bodies and trailers, branch names, plan and diagnosis folders, preview folders and addresses (`t<id>--`), brief lines. The task code is
+  a project setting (project modal "Task code", Create project, first-run "Task code", `add_project` `code`): 2 to 8 letters or digits, unique per org (`codeClashMessage`), changed with
+  `renameProjectCode`, which keeps NO alias. `codeswitch.ts` renamed OpenPocket's own `VIB` to `OP` once at start (activity entry "Task code changed from VIB to OP").
 - **Workspaces, org selection and profile** (OP #496, part 2 of plan #482; `orgapi.ts`, `scope(userId, orgId)`, `web/src/team.tsx`, end of `schema.sql`). `workspaces`
   sit between an org and its projects: every org gets one default workspace named like it (trigger on `orgs`), `projects.workspace_id` is filled by trigger, existing
   projects were backfilled. No moving projects between workspaces or orgs yet (button disabled, "Coming later", `docs/roadmap.md`). The current org is the
@@ -281,8 +292,8 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   Multi mode in production refuses to boot without `PUBLIC_URL` (https), the five `GITHUB_APP_*`, `GITHUB_WEBHOOK_SECRET` and `STARTER_TEMPLATE` (previews exempt). `deploy.sh` with
   `OPENPOCKET_MODE=multi` skips the subscription token and ntfy topic and takes `HOSTED_PUBLIC_URL`. Signup is open, no allow-list. The hosted address is a free `*.vercel.app` name the owner claims
   (it must proxy to Cloud Run, an open point in the doc). Not yet: a run against a real staging with a fresh GitHub account.
-- **Legal pages (no landing page in this repo)** (plan #481 part 3, OP #502; `site/`, `site/README.md`, `LANDING_URL`). A dependency-free static site in this monorepo, deployed as its own Vercel project with Root Directory `site`:
-  `/terms`, `/privacy`, also served by the app without sign-in (`routes/landing.ts`), linked from `/signup` and the org admin. The landing page is `landing/` (a Vite site copied from the earlier public repo in OP #653, own Vercel project with Root Directory `landing`); do not invent another. `node site/build.mjs` fills `APP_URL`, `CONTACT_EMAIL`, `LEGAL_UPDATED`. A signed-out visitor at the root `/` is redirected (302, server side, `index.ts`) to `LANDING_URL` (default `https://getopenpocket.vercel.app`, the existing landing site; empty turns it off); `/?login=1` stays the sign-in screen and `/signup` works as before. Legal text is a plain-language draft for the owner to review. Domain setup and the `*.vercel.app` name are the owner's manual steps; `openpocket.vercel.app` is not ours and is left alone.
+- **Public site: landing page and legal pages in `site/`** (plan #481 part 3, OP #502; `site/`, `site/README.md`, `LANDING_URL`). One Vite site in this monorepo (OP #670, `landing/` is gone), deployed as its own Vercel project with Root Directory `site`: `site/index.html` is the landing page, `site/landing/style.css` its styles, `build.mjs` runs Vite and then adds the legal pages. The file `routes/landing.ts` serves the legal pages from `site/src`, not the landing page (name kept on purpose). The landing links to `/guides` on the app, no docs section on the site.
+  `/terms`, `/privacy`, also served by the app without sign-in (`routes/landing.ts`), linked from `/signup` and the org admin. Do not invent another site. `node site/build.mjs` (after `npm ci` in `site/`) fills `APP_URL`, `CONTACT_EMAIL`, `LEGAL_UPDATED`. A signed-out visitor at the root `/` is redirected (302, server side, `index.ts`) to `LANDING_URL` (default `https://getopenpocket.vercel.app`, the existing landing site; empty turns it off); `/?login=1` stays the sign-in screen and `/signup` works as before. Legal text is a plain-language draft for the owner to review. Domain setup and the `*.vercel.app` name are the owner's manual steps; `openpocket.vercel.app` is not ours and is left alone.
 - **Diagnosis tasks** (OP #602, part of plan #510; `diagnosis.ts` pure rules, `diagscript.ts`, `scripts/diag-logs.sh`, `docs/task-types.md`). `task_type = 'diagnosis'` follows
   the planning path (`rowsFor`, `diagnosisStatus`, status key `diagnosis` "Findings ready", no preview, merged = Live at once). The session writes only
   `docs/diagnoses/<n>-<slug>/`; the workflow detects the brief's `OpenPocket-Task-Type: diagnosis` line, removes push credentials from the session, denies write commands and
@@ -306,7 +317,7 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
 - **Fresh-copy export and public CI** (OP #653, part 3 of plan #650; `scripts/export-fresh.sh`, `scripts/cutover-check.mjs`, `docs/move-to-openpocket.md`, `.github/workflows/gitleaks.yml`,
   `scripts/pre-commit-config.example.yaml`). `export-fresh.sh` makes a one-commit copy of `main` (no overlay file, no screenshots) with the GitHub no-reply identity and scans it; it pushes only with `--push`.
   `cutover-check.mjs` reads variables, environments, branch protection, secrets, the workload-identity binding, token access and the webhook (pure checks are tested); App and connector are manual lines.
-  `openpocket.yml` tells every session that commit messages state the change and never quote the brief. The landing page lives in `landing/` (copied from the old public repo); `LICENSE` is exempt from the term guard.
+  `openpocket.yml` tells every session that commit messages state the change and never quote the brief. The landing page lives in `site/` (copied from the old public repo); `LICENSE` is exempt from the term guard.
   The pre-commit config ships as an example file and is copied to `.pre-commit-config.yaml` by the export.
 - **Archive is automatic and manual.** 7 days after Live or Closed (never Paused),
   or by hand, for any task with nothing running or queued (failed ones too;

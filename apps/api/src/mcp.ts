@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
 import { TASK_GROUPS, GROUP_LABEL, PAGE_SIZE, UNFILTERED_LIMIT, groupOf, groupCounts, type TaskGroup } from './taskgroups.js';
 import { cleanComment, commentsText } from './comments.js';
@@ -6,6 +7,7 @@ import type { Request, Response } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { taskIdArg } from './mcptaskarg.js';
 import { config } from './config.js';
 import { possessive } from './owner.js';
 import { rawLines, summarize } from './progress.js';
@@ -40,7 +42,7 @@ import { SKETCH_KINDS, VERSION_SOFT_CAP } from './sketchrules.js';
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 
 const line = (t: Task & { waits?: WaitsInfo | null; waitsLine?: string | null }) =>
-  `#${t.number} ${t.projectName}: "${t.title}"${t.kind ? ` [${kindTag(t)}]` : ''}${t.status.waiting !== null || ['ready', 'nopreview', 'manual', 'plan', 'diagnosis', 'fixing', 'diagnose', 'redeploy', 'findings'].includes(t.status.key) ? ` {${NEEDS_LABEL[needsGroup({ kind: t.kind ?? null, kindAlso: t.kindAlso, changeType: t.changeType, schemaWait: t.schemaWait, statusKey: t.status.key, manual: t.manual, agentSteps: t.agentSteps, models: t.models, previewUrl: t.previewUrl, needsPreview: t.needsPreview })]}}` : ''}${t.requestSummary ? `, ${t.requestSummary}` : ''} [${boardGroup(t.status)}] (${t.status.label.replace('…', '')}${t.status.activity && t.status.activity.label !== t.status.label ? `, ${t.status.activity.label}` : ''}${t.status.reason ? `: ${t.status.reason}` : ''}. Next: ${t.status.next})` +
+  `${t.ref} (id ${t.id}) ${t.projectName}: "${t.title}"${t.kind ? ` [${kindTag(t)}]` : ''}${t.status.waiting !== null || ['ready', 'nopreview', 'manual', 'plan', 'diagnosis', 'fixing', 'diagnose', 'redeploy', 'findings'].includes(t.status.key) ? ` {${NEEDS_LABEL[needsGroup({ kind: t.kind ?? null, kindAlso: t.kindAlso, changeType: t.changeType, schemaWait: t.schemaWait, statusKey: t.status.key, manual: t.manual, agentSteps: t.agentSteps, models: t.models, previewUrl: t.previewUrl, needsPreview: t.needsPreview })]}}` : ''}${t.requestSummary ? `, ${t.requestSummary}` : ''} [${boardGroup(t.status)}] (${t.status.label.replace('…', '')}${t.status.activity && t.status.activity.label !== t.status.label ? `, ${t.status.activity.label}` : ''}${t.status.reason ? `: ${t.status.reason}` : ''}. Next: ${t.status.next})` +
   `${t.failure && (['fixing', 'diagnose', 'redeploy', 'manual'].includes(t.status.key)) ? ` ${failureSpeech(t.failure)}` : ''}` +
   `${t.manualGuide ? ` ${t.manualGuide.summary} Prompt to paste into Claude Code:\n${t.manualGuide.prompt}\nDetails:\n${manualDetails(t.manualGuide, t.manual?.commands ?? [])}\n` : t.manual?.commands.length ? ` Commands to run:\n${t.manual.commands.join('\n')}\n` : ''}` +
   `${t.state === 'awaiting' ? ` ${t.waitsLine ? `${t.waitsLine}. ` : ''}${t.waits?.reason ? `Why: ${t.waits.reason} ` : ''}Awaiting ${depsText(t.dependsOn)}.${t.depBlock ? ` ${t.depBlock}` : ''}` : ''}` +
@@ -56,7 +58,7 @@ async function resolveTask(
   keep: (t: Task) => boolean = () => true,
   none = 'No tasks in progress',
 ): Promise<Task | string> {
-  if (taskId) return (await sc.tasks.get(taskId)) ?? `There's no task #${taskId}.`;
+  if (taskId) return (await sc.tasks.get(taskId)) ?? `There's no task ${idRef(taskId)}.`;
   const p = project ? await sc.projects.find(project) : null;
   if (project && !p) return `I don't know a project called "${project}".`;
   const active = (await sc.tasks.list({ projectId: p?.id, activeOnly: true, limit: 1000 })).filter(keep);
@@ -68,7 +70,7 @@ async function resolveTask(
 const depsSchema = z
   .array(
     z.object({
-      task_id: z.number().int(),
+      task_id: taskIdArg(),
       criterion: z.enum(['after_ready', 'after_merged', 'after_live']).optional().describe('after_live (default): once merged and live in production. after_merged: once its pull request is merged into main, without waiting for the production deploy; the task starts from main, so it has that code. after_ready: once its preview is ready; builds on its branch.'),
     }),
   )
@@ -92,6 +94,12 @@ function build(sc: Scope): McpServer {
   (server as unknown as { registerTool: typeof register }).registerTool = (name, cfg, cb) =>
     register(name, cfg, async (...a) => {
       try {
+        // A task given as a ref ("OP-12", "op 12") becomes the global id here, among the tasks this user may see.
+        if (a[0] && typeof a[0] === 'object') {
+          const r = await sc.tasks.resolveArgs(a[0]);
+          if (!r.ok) return text(r.message);
+          a[0] = r.args;
+        }
         return await cb(...a);
       } catch (err) {
         if (err instanceof NotFound) return text(err.message);
@@ -443,6 +451,7 @@ function build(sc: Scope): McpServer {
         name: z.string().optional().describe('Display name, e.g. "Demo Ledger". Defaults from the repo name'),
         staging_url: z.string().optional().describe('Where merged work can be seen, if known'),
         autopilot_template: z.string().optional().describe('Name of an autopilot template to start the project from. Without one autopilot is off'),
+        code: z.string().optional().describe('The task code, 2 to 8 letters or digits starting with a letter, like OP: tasks are then OP-1, OP-2. Defaults from the name. Must not be used by another project in the organisation'),
         prod_approval: z
           .enum(['github_approval', 'voice_confirm'])
           .optional()
@@ -453,7 +462,7 @@ function build(sc: Scope): McpServer {
           ),
       },
     },
-    async ({ repo, name, staging_url, prod_approval, autopilot_template }) => {
+    async ({ repo, name, staging_url, prod_approval, autopilot_template, code }) => {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return text('I need the repo as owner/name, like acme/demo-app.');
       try {
         let templateId: number | undefined;
@@ -462,8 +471,8 @@ function build(sc: Scope): McpServer {
           if (!t) return text(`I don't know an autopilot template called "${autopilot_template}".`);
           templateId = t.id;
         }
-        const { project } = await sc.projects.add({ repo, name, stagingUrl: staging_url ?? null, prodApproval: prod_approval, autopilotTemplateId: templateId });
-        return text(`${project.name} is connected. Say "${project.slug}" when you start a task on it.`);
+        const { project } = await sc.projects.add({ repo, name, stagingUrl: staging_url ?? null, prodApproval: prod_approval, autopilotTemplateId: templateId, code });
+        return text(`${project.name} is connected, its tasks are ${project.code}-1, ${project.code}-2 and so on. Say "${project.slug}" when you start a task on it.`);
       } catch (err) {
         return text(`Couldn't add it: ${(err as Error).message}`);
       }
@@ -545,16 +554,16 @@ function build(sc: Scope): McpServer {
       try {
         const task = await sc.svc.startTask(p, title, plan, depends_on, backlog === true, type ?? 'change', kind, undefined, undefined, feature_id ?? null, { symptom, since });
         if (task.state === 'backlog') {
-          return text(`Added task #${task.number} to the backlog on ${p.name}. It has not started${task.dependsOn.length ? `; when started it will wait for ${depsText(task.dependsOn)}` : ''}. Say "start task ${task.id}" to start it.`);
+          return text(`Added task ${task.ref} to the backlog on ${p.name}. It has not started${task.dependsOn.length ? `; when started it will wait for ${depsText(task.dependsOn)}` : ''}. Say "start task ${task.id}" to start it.`);
         }
         if (task.state === 'awaiting') {
-          return text(`Created task #${task.number} on ${p.name}. ${task.waitReason ? `${task.waitReason} ` : ''}It is Awaiting ${depsText(task.dependsOn)} and starts by itself. You'll be notified when it does.`);
+          return text(`Created task ${task.ref} on ${p.name}. ${task.waitReason ? `${task.waitReason} ` : ''}It is Awaiting ${depsText(task.dependsOn)} and starts by itself. You'll be notified when it does.`);
         }
         if (task.taskType === 'diagnosis') {
-          return text(`${DIAGNOSIS_STARTED} Task #${task.number} on ${p.name}, branch ${task.branch}. You'll get a notification when the findings are ready.`);
+          return text(`${DIAGNOSIS_STARTED} Task ${task.ref} on ${p.name}, branch ${task.branch}. You'll get a notification when the findings are ready.`);
         }
         return text(
-          `Started task #${task.number} on ${p.name}, branch ${task.branch}. ` +
+          `Started task ${task.ref} on ${p.name}, branch ${task.branch}. ` +
             `${(task as { waitNotice?: string | null }).waitNotice ? `${(task as { waitNotice?: string | null }).waitNotice} ` : ''}` +
             `You'll get a notification with the link when it's ready.`,
         );
@@ -573,7 +582,7 @@ function build(sc: Scope): McpServer {
         'fixes lists the numbers of the suggested fixes to do (see task_status); leave it out for all of them. The task is put in the Backlog so it can be edited first; ' +
         'pass start: true to start it now. Never call this on your own: the owner decides what gets built. Pass task_id, or a project for its one diagnosis.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         fixes: z.array(z.number().int()).optional().describe('Numbers of the suggested fixes to do, e.g. [1, 2]'),
         start: z.boolean().optional().describe('true = start it now instead of the Backlog'),
@@ -598,7 +607,7 @@ function build(sc: Scope): McpServer {
         'Set what kind of task it is, when the user says e.g. "make task 12 a database task". Kinds: preview, review, database, workflow. ' +
         'This is the owner\'s choice and is kept; the diff can only make it riskier. A planning task cannot be changed, and a change task cannot become planning.',
       inputSchema: {
-        task_id: z.number().int(),
+        task_id: taskIdArg(),
         kind: z.enum(['design', 'preview', 'review', 'database', 'workflow', 'planning']),
       },
     },
@@ -619,7 +628,7 @@ function build(sc: Scope): McpServer {
         'Start a task that was put in the backlog. A task parked with move_to_backlog returns to the stage it was in instead (no new run). If it has depends_on it becomes Awaiting and starts by itself when they are met; otherwise it starts now. ' +
         'To change the brief, title, project or dependencies first, pass them: they replace the old ones (an empty depends_on removes them). Pass edit_only: true to change without starting.',
       inputSchema: {
-        task_id: z.number().int(),
+        task_id: taskIdArg(),
         plan: z.string().optional(),
         title: z.string().optional(),
         project: z.string().optional(),
@@ -654,13 +663,13 @@ function build(sc: Scope): McpServer {
       description:
         'Set and forget: when a task\'s next step is handled automatically (it waits for another task, also in another project, or for a fix that will re-run it), ' +
         'give a plain one-line reason, e.g. "Carries on by itself when Orchard #314 is live". The task then shows under Awaiting, never Needs action. Empty reason clears it.',
-      inputSchema: { task_id: z.number().int(), reason: z.string().optional() },
+      inputSchema: { task_id: taskIdArg(), reason: z.string().optional() },
     },
     async ({ task_id, reason }) => {
       const t = await sc.tasks.get(task_id);
-      if (!t) return text(`There's no task #${task_id}.`);
+      if (!t) return text(`There's no task ${idRef(task_id)}.`);
       await sc.tasks.update(task_id, { autoWait: reason?.trim() || null });
-      return text(reason?.trim() ? `#${task_id} is Awaiting: ${reason.trim()}` : `#${task_id} is back to its normal stage.`);
+      return text(reason?.trim() ? `${idRef(task_id)} is Awaiting: ${reason.trim()}` : `${idRef(task_id)} is back to its normal stage.`);
     },
   );
 
@@ -716,7 +725,7 @@ function build(sc: Scope): McpServer {
         'Big rename, move or reformat tasks (more than about 40 files, or the brief says so) are flagged exclusive and run alone: ' +
         'they wait for the other open tasks, and tasks started meanwhile wait for them. exclusive: false is the one-tap override ' +
         '(waiting tasks start); exclusive: true flags it again. Database and workflow tasks always run one at a time. Pass task_id.',
-      inputSchema: { task_id: z.number().int(), exclusive: z.boolean() },
+      inputSchema: { task_id: taskIdArg(), exclusive: z.boolean() },
     },
     async ({ task_id, exclusive }) => {
       try {
@@ -735,7 +744,7 @@ function build(sc: Scope): McpServer {
         'For a task in Awaiting or Needs attention (waiting on other tasks). With no depends_on: start it now, ' +
         'ignoring what it waits for. With depends_on: replace what it waits for (an empty list starts it). ' +
         'Close it with close_task. Pass task_id.',
-      inputSchema: { task_id: z.number().int(), depends_on: depsSchema.optional() },
+      inputSchema: { task_id: taskIdArg(), depends_on: depsSchema.optional() },
     },
     async ({ task_id, depends_on }) => {
       try {
@@ -758,9 +767,9 @@ function build(sc: Scope): McpServer {
         '"Run 125 after 124, then 120 after 125": call it twice, or pass chain: [124, 125, 120] to chain in that order. ' +
         'To remove a schedule pass task_id with remove: true: the task returns to its previous stage. Close it with close_task.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         depends_on: depsSchema.optional(),
-        chain: z.array(z.number().int()).optional().describe('Task numbers in order; each waits for the one before'),
+        chain: z.array(taskIdArg()).optional().describe('Task numbers in order; each waits for the one before'),
         instruction: z.string().optional().describe('Custom follow-up instead of merging main'),
         remove: z.boolean().optional(),
       },
@@ -794,9 +803,9 @@ function build(sc: Scope): McpServer {
         'A paused task (see stop_task) is picked up again with this tool.',
       inputSchema: {
         instructions: z.string().describe('What to change this round'),
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
-        after: z.array(z.number().int()).optional().describe('Task ids, any project. The follow-up is stored and sent by itself when every one of them is Live in production (or merged, with after_criterion). If one fails or is closed it is not sent and the task goes to Needs action. Cancel with cancel_send_after.'),
+        after: z.array(taskIdArg()).optional().describe('Task ids, any project. The follow-up is stored and sent by itself when every one of them is Live in production (or merged, with after_criterion). If one fails or is closed it is not sent and the task goes to Needs action. Cancel with cancel_send_after.'),
         after_criterion: z.enum(['after_merged', 'after_live']).optional().describe('after_live (default): wait until they are Live in production. after_merged: wait only until their pull requests are merged into main; the branch is updated from main before the follow-up runs.'),
       },
     },
@@ -806,13 +815,13 @@ function build(sc: Scope): McpServer {
       try {
         const { task, queued } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
         if (after?.length) {
-          return text(`Stored: the follow-up for task #${task.number}, ${task.title}, is sent by itself when ${after.map((i) => `#${i}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${after_criterion === 'after_merged' ? 'merged' : 'live'}. It waits in Awaiting; cancel_send_after cancels it.`);
+          return text(`Stored: the follow-up for task ${task.ref}, ${task.title}, is sent by itself when ${after.map((i) => `${idRef(i)}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${after_criterion === 'after_merged' ? 'merged' : 'live'}. It waits in Awaiting; cancel_send_after cancels it.`);
         }
         return text(
           queued
-            ? `Queued, not started yet: it is waiting for the current run to finish, then starts by itself. Task #${task.id}, ${task.title}, now has ` +
+            ? `Queued, not started yet: it is waiting for the current run to finish, then starts by itself. Task ${task.ref}, ${task.title}, now has ` +
                 `${task.followups.length} follow-up${task.followups.length === 1 ? '' : 's'} waiting.`
-            : `Sent the follow-up to task #${task.number}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`,
+            : `Sent the follow-up to task ${task.ref}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`,
         );
       } catch (err) {
         return text(`Couldn't send it: ${(err as Error).message}`);
@@ -832,7 +841,7 @@ function build(sc: Scope): McpServer {
         'If the user wants to redirect the work rather than stop it, use steer_task instead. Pass task_id, or the ' +
         'project when it has one running task.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
       },
     },
@@ -842,7 +851,7 @@ function build(sc: Scope): McpServer {
       try {
         const { task, dropped } = await sc.svc.stopTask(found.id);
         return text(
-          `Paused task #${task.number}, ${task.title}. The branch ${task.branch} and the commits so far are kept.` +
+          `Paused task ${task.ref}, ${task.title}. The branch ${task.branch} and the commits so far are kept.` +
             (dropped ? ` I dropped ${dropped} queued follow-up${dropped === 1 ? '' : 's'}.` : '') +
             ` Say continue when you want to carry on.`,
         );
@@ -870,7 +879,7 @@ function build(sc: Scope): McpServer {
       if (found.length > 1) return text(`Several projects have an untracked pull request #${pr_number} (${found.map((u) => u.projectName).join(', ')}). Say which project.`);
       try {
         const t = await sc.untracked.track(found[0]!.id);
-        return text(`Tracking pull request #${pr_number} as task #${t.number}. It gets checks and a preview like any task.`);
+        return text(`Tracking pull request #${pr_number} as task ${t.ref}. It gets checks and a preview like any task.`);
       } catch (err) {
         return text(`Couldn't track it: ${(err as Error).message}`);
       }
@@ -907,7 +916,7 @@ function build(sc: Scope): McpServer {
         'A code task is NEVER merged and NEVER deployed. The branch is kept, so the pull request can be reopened later. ' +
         'One call, no code. Refuses a task that is already merged or live. Same as "Close" on the ' +
         'Tasks page. Pass task_id, or the project when it has one open task.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional(), confirm_open: z.boolean().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional(), confirm_open: z.boolean().optional() },
     },
     async ({ task_id, project, confirm_open }) => {
       const found = await resolveTask(sc, task_id, project, (t) => t.state !== 'closed', 'No open tasks');
@@ -927,7 +936,7 @@ function build(sc: Scope): McpServer {
       description:
         'File a finished task away so it leaves the Active list. Any task with nothing running can be archived, including failed ones; it is refused while a run, queued follow-ups or a deploy are going. If its changes are merged but not live in production yet, it still archives and the reply warns about that. ' +
         'Reversible with unarchive_task, so no confirmation is needed. Does not merge, deploy or close anything.',
-      inputSchema: { task_id: z.number().int(), reason: z.string().max(500).optional().describe('Why it is being archived, in a few words. Shown on the task and in the archive list.') },
+      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is being archived, in a few words. Shown on the task and in the archive list.') },
     },
     async ({ task_id, reason }) => {
       try {
@@ -944,7 +953,7 @@ function build(sc: Scope): McpServer {
       title: 'Link a failed prod deploy to its fixing task',
       description:
         'For a merged task whose production deploy failed and a fixing task exists: it moves to Awaiting "Goes live with #fix" and becomes Live by itself when the fix is live; if the fix fails, is closed or archived it goes back to Needs action. Omit fix_task_id to remove the link. start_task links by itself when the brief names the failed task.',
-      inputSchema: { task_id: z.number().int(), fix_task_id: z.number().int().optional() },
+      inputSchema: { task_id: taskIdArg(), fix_task_id: taskIdArg().optional() },
     },
     async ({ task_id, fix_task_id }) => {
       try {
@@ -962,7 +971,7 @@ function build(sc: Scope): McpServer {
       description:
         'Park an existing task in the Backlog so it leaves Needs action (for example a reminder you cannot act on yet). Allowed when nothing is running on it: no run, queued follow-ups or deploy; refused for merged, closed or awaiting tasks. ' +
         'Branch, PR, preview and history are kept and the reason is shown. start_backlog_task brings it back to the stage it was in without starting a new coding run. Does not merge, deploy or close anything.',
-      inputSchema: { task_id: z.number().int(), reason: z.string().max(500).optional().describe('Why it is parked, in a few words. Shown on the task.') },
+      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is parked, in a few words. Shown on the task.') },
     },
     async ({ task_id, reason }) => {
       try {
@@ -978,7 +987,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Retry a stuck task',
       description: 'A task shown as "Stuck: ..." was caught by the safety net because an event never arrived. This looks again now (re-reads GitHub, restarts the batch if needed). Does not deploy or merge anything new.',
-      inputSchema: { task_id: z.number().int() },
+      inputSchema: { task_id: taskIdArg() },
     },
     async ({ task_id }) => {
       try {
@@ -1021,7 +1030,7 @@ function build(sc: Scope): McpServer {
       title: 'Mark a merged task as live',
       description:
         'Refused while any run on the merge commit is still active. For a merged task stuck on "Going live" when you have confirmed by hand that the production deploy succeeded (for example the project\'s pipeline never reported back). Only for merged tasks. Does not deploy anything.',
-      inputSchema: { task_id: z.number().int(), override_active_run: z.boolean().optional().describe('Only for a deploy that is genuinely stuck while GitHub still shows a run as active. The owner must have confirmed it.') },
+      inputSchema: { task_id: taskIdArg(), override_active_run: z.boolean().optional().describe('Only for a deploy that is genuinely stuck while GitHub still shows a run as active. The owner must have confirmed it.') },
     },
     async ({ task_id, override_active_run }) => {
       try {
@@ -1037,7 +1046,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Unarchive a task',
       description: 'Bring an archived task back to the Active list, where it stays. Does not change the task itself.',
-      inputSchema: { task_id: z.number().int() },
+      inputSchema: { task_id: taskIdArg() },
     },
     async ({ task_id }) => {
       try {
@@ -1063,7 +1072,7 @@ function build(sc: Scope): McpServer {
         'running task.',
       inputSchema: {
         direction: z.string().describe('The new direction, as a self-contained instruction'),
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
       },
     },
@@ -1074,9 +1083,9 @@ function build(sc: Scope): McpServer {
         const { task, restarting } = await sc.svc.steerTask(found.id, direction);
         return text(
           restarting
-            ? `Steering task #${task.number}, ${task.title}. I'm restarting it on the same branch with your new direction; ` +
+            ? `Steering task ${task.ref}, ${task.title}. I'm restarting it on the same branch with your new direction; ` +
                 `the commits so far are kept.`
-            : `The run couldn't be interrupted right now, so I queued your direction for task #${task.number}. ` +
+            : `The run couldn't be interrupted right now, so I queued your direction for task ${task.ref}. ` +
                 `It starts as soon as the current run finishes.`,
         );
       } catch (err) {
@@ -1093,7 +1102,7 @@ function build(sc: Scope): McpServer {
         'Adds a plain note to a task in any stage (awaiting, backlog, needs action, working, live). It starts no run and changes nothing else; ' +
         "the task's next run (first run or follow-up) gets the comments in its brief under \"Owner comments\". Use it for \"add a comment to task N: ...\". " +
         'To change what a task does, use continue_task instead.',
-      inputSchema: { task_id: z.number().int(), text: z.string() },
+      inputSchema: { task_id: taskIdArg(), text: z.string() },
     },
     async ({ task_id, text: body }) => {
       try {
@@ -1112,7 +1121,7 @@ function build(sc: Scope): McpServer {
       description:
         'How a task is going. Pass task_id, or a project to get its one active task. Reads GitHub, so it is quick.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         detail: z
           .union([z.literal('full'), z.number().int().min(1).max(200)])
@@ -1166,7 +1175,7 @@ function build(sc: Scope): McpServer {
       const kindLine = kindSentence(s.task) + (s.task.riskScore != null ? ` Risk score ${s.task.riskScore.toFixed(2)} out of 1: ${s.task.riskReasons.join('; ')}.` : '');
       // A preview is what the person is waiting for once the task is ready: only then is Vercel (or a database) asked for.
       const ask = ['ready', 'nopreview'].includes(s.task.status.key) ? await jitText(sc, s.task.id, ['preview', 'database']) : '';
-      return text(`Task #${s.task.number}, ${s.task.title}: ${s.summary}${kindLine ? ` ${kindLine}` : ''}${live}${extra.length ? '\n' + extra.join('\n') : ''}${manual}${ask}`);
+      return text(`Task ${s.task.ref} (id ${s.task.id}), ${s.task.title}: ${s.summary}${kindLine ? ` ${kindLine}` : ''}${live}${extra.length ? '\n' + extra.join('\n') : ''}${manual}${ask}`);
     },
   );
 
@@ -1178,7 +1187,7 @@ function build(sc: Scope): McpServer {
         'For a task whose preview deploy was cancelled with no newer deploy to replace it, or whose preview shows an older commit: ' +
         'run the preview deploy again (the checks that already passed are reused). ' +
         'No coding session starts. Pass task_id, or a project for its one active task.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
     },
     async ({ task_id, project }) => {
       const found = await resolveTask(sc, task_id, project, () => true, 'No active task to re-run a preview for');
@@ -1199,7 +1208,7 @@ function build(sc: Scope): McpServer {
         'Fast mode for one task: "full" (today\'s checks), "cheap" (typecheck, lint and tests of changed files, on the preview machine) or "none" ' +
         '(no checks between rounds; the task shows a "no checks" chip and autopilot never approves it), or "auto" to follow the project. ' +
         'The full run on the feature before staging or prod can not be switched off. Database and workflow tasks always run the full checks.',
-      inputSchema: { task_id: z.number().int(), mode: z.enum(['full', 'cheap', 'none', 'auto']) },
+      inputSchema: { task_id: taskIdArg(), mode: z.enum(['full', 'cheap', 'none', 'auto']) },
     },
     async ({ task_id, mode }) => {
       try {
@@ -1217,7 +1226,7 @@ function build(sc: Scope): McpServer {
       description:
         'A version failed to start on the preview machine and the task asks what to do. choice "github" builds the preview on GitHub instead (slower, costs Actions minutes); ' +
         'choice "machine" keeps trying on the machine for this round; choice "approve" records that the owner approves without a preview and then shows the normal approve options. Nothing moves to GitHub and nothing is approved without a yes: never choose for the user, ask them first.',
-      inputSchema: { task_id: z.number().int(), choice: z.enum(['github', 'machine', 'approve']) },
+      inputSchema: { task_id: taskIdArg(), choice: z.enum(['github', 'machine', 'approve']) },
     },
     async ({ task_id, choice }) => {
       try {
@@ -1235,7 +1244,7 @@ function build(sc: Scope): McpServer {
       description:
         'The preview machine is offline and a task in fast mode asks what to do. choice "github" builds the preview on GitHub now (slower, costs Actions minutes); ' +
         'choice "wait" holds the task until the machine is back. The answer is for the current round only. Never choose for the user: ask them first.',
-      inputSchema: { task_id: z.number().int(), choice: z.enum(['github', 'wait']) },
+      inputSchema: { task_id: taskIdArg(), choice: z.enum(['github', 'wait']) },
     },
     async ({ task_id, choice }) => {
       try {
@@ -1255,7 +1264,7 @@ function build(sc: Scope): McpServer {
         'changes code and are Ready only when the preview of the latest commit is up; others build no preview and are Ready once the checks pass. ' +
         'OpenPocket guesses it from the files; use this when the user says e.g. "task 12 needs a preview" or "no preview for 12". ' +
         'preview: true or false, or "auto" to go back to the guess. Planning tasks never have a preview.',
-      inputSchema: { task_id: z.number().int(), preview: z.union([z.boolean(), z.literal('auto')]) },
+      inputSchema: { task_id: taskIdArg(), preview: z.union([z.boolean(), z.literal('auto')]) },
     },
     async ({ task_id, preview }) => {
       try {
@@ -1293,8 +1302,8 @@ function build(sc: Scope): McpServer {
   featureTool(
     'create_feature',
     'Create a feature',
-    'Makes a feature in a project Optionally include existing active tasks by id. The UI says feature, the data says release.',
-    { project: z.string(), title: z.string(), task_ids: z.array(z.number().int()).optional() },
+    'Makes a feature in a project. Optionally include existing active tasks by id or ref. The UI says feature, the data says release.',
+    { project: z.string(), title: z.string(), task_ids: z.array(taskIdArg()).optional() },
     async ({ project, title, task_ids }) => {
       const p = await sc.projects.find(project);
       if (!p) return `I don't know a project called "${project}".`;
@@ -1306,28 +1315,28 @@ function build(sc: Scope): McpServer {
     'add_task_to_feature',
     'Add a task to a feature',
     'Puts an active task in a feature of the same project. A live task cannot join. Nothing may be running on the task.',
-    { feature_id: z.number().int(), task_id: z.number().int() },
+    { feature_id: z.number().int(), task_id: taskIdArg() },
     ({ feature_id, task_id }) => sc.features.addTask(feature_id, task_id),
   );
   featureTool(
     'remove_task_from_feature',
     'Take a task out of a feature',
     'For a task that is waiting, rejected or taken out: it leaves the feature and goes to prod on its own. For a task already merged into the feature (Take out): its merge commit is reverted on the feature branch, the checks run again and the person is asked before the feature goes on. Pass merged: true for the second kind.',
-    { task_id: z.number().int(), merged: z.boolean().optional(), reason: reasonField },
+    { task_id: taskIdArg(), merged: z.boolean().optional(), reason: reasonField },
     ({ task_id, merged, reason }) => (merged ? sc.features.takeOut(task_id, reason) : sc.features.leave(task_id)),
   );
   featureTool(
     'approve_into_feature',
     'Approve a task into its feature',
     'Merges the task branch into the feature branch with a merge commit (never squash). Ask first; the reason is optional. This is the first of two approvals; the feature going out is the second.',
-    { task_id: z.number().int(), reason: reasonField },
+    { task_id: taskIdArg(), reason: reasonField },
     ({ task_id, reason }) => sc.features.approve(task_id, reason),
   );
   featureTool(
     'reject_from_feature',
     'Reject a task from its feature',
     'Nothing merges; the task stays listed in the feature, greyed out, and can be put back in (put_back: true).',
-    { task_id: z.number().int(), reason: reasonField, put_back: z.boolean().optional().describe('true = put a rejected or taken-out task back to waiting instead') },
+    { task_id: taskIdArg(), reason: reasonField, put_back: z.boolean().optional().describe('true = put a rejected or taken-out task back to waiting instead') },
     ({ task_id, reason, put_back }) => (put_back ? sc.features.putBack(task_id) : sc.features.reject(task_id, reason)),
   );
   featureTool(
@@ -1401,7 +1410,7 @@ function build(sc: Scope): McpServer {
         'Follow-up rounds still being iterated only run the checks for what changed (preview tasks still get their preview). This ends the in-between ' +
         'round: the full test suite runs now, without deploying anything. Deploying, staging and putting ' +
         'a task on prod do this first anyway. Pass task_id, or a project for its one active task.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
     },
     async ({ task_id, project }) => {
       const found = await resolveTask(sc, task_id, project, () => true, 'No active task to run the full check for');
@@ -1423,7 +1432,7 @@ function build(sc: Scope): McpServer {
         "For a task whose checks failed or were cancelled for a temporary reason (e.g. cancelled at 'Install system packages'): " +
         're-run the failed jobs on the same commit. No coding session starts, no code changes, no confirmation code. ' +
         'Refused when the latest checks pass or are still running. Pass task_id, or a project for its one active task.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
     },
     async ({ task_id, project }) => {
       const found = await resolveTask(sc, task_id, project, () => true, 'No active task to re-run checks for');
@@ -1444,7 +1453,7 @@ function build(sc: Scope): McpServer {
         'For a task in "Do it": the user says they did the manual step (granted the role, ran the ' +
         'owner-only script). Moves the task back to normal stages and by itself re-runs whatever stopped (run, check or deploy); if nothing stopped, it finishes or closes the task. Only when the ' +
         'user says it is done. Pass task_id, or a project for its one active task.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
     },
     async ({ task_id, project }) => {
       const found = await resolveTask(sc, task_id, project, (t) => !!t.manual, 'No task is waiting for a manual step');
@@ -1465,7 +1474,7 @@ function build(sc: Scope): McpServer {
         'Write an answer to one open question of a planning task into the plan document on its branch. With no answer, ' +
         'it lists the questions (id, assumed default, answer) and how many are answered. Lead with the progress.',
       inputSchema: {
-        task_id: z.number().int().describe('The planning task'),
+        task_id: taskIdArg().describe('The planning task'),
         question: z.string().optional().describe('Question id, e.g. "Q3"'),
         answer: z.string().optional().describe('The answer; use the assumed default text to accept it'),
       },
@@ -1490,7 +1499,7 @@ function build(sc: Scope): McpServer {
         'Create change tasks from a planning task whose questions are all answered. Each item has a title, a brief and optionally ' +
         '"after": the 1-based position of an earlier item it waits for (until live). Without items, it returns the plan\'s suggested split.',
       inputSchema: {
-        task_id: z.number().int(),
+        task_id: taskIdArg(),
         tasks: z.array(z.object({ title: z.string(), brief: z.string(), after: z.number().int().nullable().optional() })).optional(),
         mode: z.enum(['chain', 'one_task', 'milestones', 'computer']).optional(),
       },
@@ -1523,7 +1532,7 @@ function build(sc: Scope): McpServer {
         project: z.string(),
         path: z.string(),
         ref: z.string().optional(),
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         section: z.string().optional(),
         offset: z.number().int().min(0).optional(),
         limit: z.number().int().min(1).max(40000).optional(),
@@ -1552,7 +1561,7 @@ function build(sc: Scope): McpServer {
         'fetch the log of that one. Ends with what was asked for: the original brief and every follow-up, with its status, ' +
         'then the coding session\'s "Final answer" for each run (also for follow-ups that changed nothing). PR comments: the last 5 in full.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         job: z.string().optional(),
       },
@@ -1639,7 +1648,7 @@ function build(sc: Scope): McpServer {
         'it can be promoted later with deploy_to_prod. Only when the user explicitly asks. Refuses while checks are ' +
         'failing or running unless force is true, and force needs the user to say so after hearing why.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         force: z.boolean().optional(),
       },
@@ -1665,7 +1674,7 @@ function build(sc: Scope): McpServer {
         'not applied until the user approves it: the first call then says what it would remove and returns a plan hash; ' +
         'call again with approved_hash after the user says yes. Only when the user asks. Never touches production.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         approved_hash: z.string().optional(),
         force: z.boolean().optional(),
@@ -1689,7 +1698,7 @@ function build(sc: Scope): McpServer {
       description:
         'The user answers "Say yes to set it up" (a free Neon database for a task that needs one). Pass answer "yes" or "no". ' +
         'Yes sets the database up, or says which account to connect first (reply with that link). No is remembered for the task: it is not asked again.',
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional(), answer: z.enum(['yes', 'no']) },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional(), answer: z.enum(['yes', 'no']) },
     },
     async ({ task_id, project, answer }) => {
       const found = await resolveTask(sc, task_id, project);
@@ -1751,13 +1760,13 @@ function build(sc: Scope): McpServer {
         'that must run alone while another one is in progress is queued after it automatically. Say in your answer that it is ' +
         'queued to deploy after those tasks. Cancel with cancel_deploy_after.',
       inputSchema: {
-        task_id: z.number().int().optional(),
+        task_id: taskIdArg().optional(),
         project: z.string().optional(),
         code: z.string().optional().describe('The four-digit code from the phone, only as the user said it'),
         force: z.boolean().optional(),
-        after: z.array(z.number().int()).max(20).optional().describe('Deploy only once these tasks are Live in production (or merged, with after_criterion)'),
+        after: z.array(taskIdArg()).max(20).optional().describe('Deploy only once these tasks are Live in production (or merged, with after_criterion)'),
         after_criterion: z.enum(['after_merged', 'after_live']).optional().describe('after_live (default): wait until the `after` tasks are Live in production. after_merged: wait only until their pull requests are merged into main; this task\'s branch is updated from main before it deploys.'),
-        after_merged: z.array(z.number().int()).max(20).optional().describe('Task ids that only need to be merged into main, not Live. Use together with `after` (those wait for Live) to choose per task; an id in both lists waits for Live.'),
+        after_merged: z.array(taskIdArg()).max(20).optional().describe('Task ids that only need to be merged into main, not Live. Use together with `after` (those wait for Live) to choose per task; an id in both lists waits for Live.'),
       },
     },
     async ({ task_id, project, code, force, after, after_criterion, after_merged }) => {
@@ -1782,7 +1791,7 @@ function build(sc: Scope): McpServer {
         'Tasks that cannot deploy (failing or running checks, no open pull request, still being worked on) are left out and the reply says which and why. ' +
         'The code is bound to the eligible tasks and their commits; if the selection changes, a new code is needed.',
       inputSchema: {
-        task_ids: z.array(z.number().int()).min(1).max(50),
+        task_ids: z.array(taskIdArg()).min(1).max(50),
         code: z.string().optional().describe('The four-digit code from the phone, only as the user said it'),
         force: z.boolean().optional(),
       },
@@ -1801,7 +1810,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Cancel a follow-up that waits for other tasks',
       description: 'Cancels a follow-up stored with continue_task `after`. Nothing is sent and the task goes back to where it was.',
-      inputSchema: { task_id: z.number().int() },
+      inputSchema: { task_id: taskIdArg() },
     },
     async ({ task_id }) => {
       try {
@@ -1817,7 +1826,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Cancel a go-live-after',
       description: "Cancel a task's \"deploy after\" (it was approved to go to production once other tasks are live). Nothing is deployed; the task is back where it was.",
-      inputSchema: { task_id: z.number().int().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
     },
     async ({ task_id, project }) => {
       const found = await resolveTask(sc, task_id, project);
@@ -2007,7 +2016,7 @@ function build(sc: Scope): McpServer {
       const r = await sc.sketches.makeReal(sketch_ids, brief ?? '');
       if (!r.ok) return text(r.message);
       const { task, sketches } = r.value;
-      return text(`Started task #${task.number} "${task.title}" from ${sketches.length === 1 ? 'the sketch' : `${sketches.length} sketches`}; it builds on the draft and nothing deploys without the usual approvals.`);
+      return text(`Started task ${task.ref} "${task.title}" from ${sketches.length === 1 ? 'the sketch' : `${sketches.length} sketches`}; it builds on the draft and nothing deploys without the usual approvals.`);
     },
   );
 

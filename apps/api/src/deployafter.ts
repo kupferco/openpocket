@@ -1,3 +1,5 @@
+import { idRef } from './taskref.js';
+import { refOrId } from './taskref.js';
 // "Deploy after": an approved prod deploy that waits for other tasks to be Live in production,
 // then goes by itself. Pure, so the service, the card and the tests agree.
 import type { Kind } from './kind.js';
@@ -41,16 +43,16 @@ export type AfterResult = { kind: 'met' } | { kind: 'waiting' } | { kind: 'block
 // Live = merged and the prod deploy succeeded. Anything that can no longer become Live (closed, failed,
 // bounced back from prod, archived without being live) cancels the delayed deploy.
 export function checkAfter(id: number, b: BlockerView | null, criterion: AfterCriterion = 'after_live'): AfterResult {
-  if (!b) return { kind: 'blocked', why: `#${id} no longer exists` };
+  if (!b) return { kind: 'blocked', why: `${idRef(id)} no longer exists` };
   if (b.state === 'merged' && b.prodState === 'live') return { kind: 'met' };
   // after_merged: its pull request is in main; the production deploy is not waited for.
   if (criterion === 'after_merged' && b.state === 'merged') return { kind: 'met' };
-  if (b.state === 'closed') return { kind: 'blocked', why: `#${id} was closed` };
-  if (b.state === 'no_changes') return { kind: 'blocked', why: `#${id} made no changes` };
-  if (b.state === 'failed' && !b.fixing) return { kind: 'blocked', why: `#${id} failed` };
-  if (b.state === 'prod_skipped') return { kind: 'blocked', why: `#${id} bounced back from prod` };
-  if (criterion === 'after_live' && b.state === 'merged' && b.prodState === 'failed' && !b.fixing) return { kind: 'blocked', why: `the production deploy of #${id} failed` };
-  if (b.archived) return { kind: 'blocked', why: `#${id} was archived` };
+  if (b.state === 'closed') return { kind: 'blocked', why: `${idRef(id)} was closed` };
+  if (b.state === 'no_changes') return { kind: 'blocked', why: `${idRef(id)} made no changes` };
+  if (b.state === 'failed' && !b.fixing) return { kind: 'blocked', why: `${idRef(id)} failed` };
+  if (b.state === 'prod_skipped') return { kind: 'blocked', why: `${idRef(id)} bounced back from prod` };
+  if (criterion === 'after_live' && b.state === 'merged' && b.prodState === 'failed' && !b.fixing) return { kind: 'blocked', why: `the production deploy of ${idRef(id)} failed` };
+  if (b.archived) return { kind: 'blocked', why: `${idRef(id)} was archived` };
   return { kind: 'waiting' };
 }
 
@@ -72,7 +74,7 @@ export function checkAll(ids: number[], views: (BlockerView | null)[], criterion
   return rs.every((r) => r.kind === 'met') ? { kind: 'met' } : { kind: 'waiting' };
 }
 
-export const idsText = (ids: number[]): string => ids.map((i) => `#${i}`).join(', ');
+export const idsText = (ids: number[]): string => ids.map((i) => `${idRef(i)}`).join(', ');
 
 // "Deploys after #271" / "Deploys after #271, #272"
 export const deployAfterLine = (ids: number[], criterion?: AfterCriterion, mergedIds: number[] = []): string =>
@@ -104,10 +106,10 @@ export function heavyDeployBlockers(me: { id: number; kind: Kind | null; kindAls
 // Why a task can't be asked to deploy after others, or null.
 export function cannotDeployAfter(t: { id: number; state: string; runActive: boolean; prNumber: number | null }, ids: number[]): string | null {
   if (!ids.length) return 'Say which tasks it should deploy after.';
-  if (ids.includes(t.id)) return `#${t.id} can't deploy after itself.`;
-  if (t.state === 'awaiting') return `#${t.id} is already waiting for something.`;
+  if (ids.includes(t.id)) return `${refOrId(t)} can't deploy after itself.`;
+  if (t.state === 'awaiting') return `${refOrId(t)} is already waiting for something.`;
   if (t.runActive || t.state === 'working' || t.state === 'queued') return 'Claude is still working on it. Wait for the run to finish.';
-  if (!(DEPLOY_AFTER_STATES as readonly string[]).includes(t.state) || !t.prNumber) return `#${t.id} isn't ready to deploy, so it can't be set to deploy after another task.`;
+  if (!(DEPLOY_AFTER_STATES as readonly string[]).includes(t.state) || !t.prNumber) return `${refOrId(t)} isn't ready to deploy, so it can't be set to deploy after another task.`;
   return null;
 }
 
@@ -127,10 +129,10 @@ export const sendBouncedNote = (why: string): string => `Follow-up not sent: ${w
 // Why a task can't be given a follow-up that waits: it needs a branch and nothing running or waiting on it.
 export function cannotSendAfter(t: { id: number; state: string; runActive: boolean }, ids: number[]): string | null {
   if (!ids.length) return 'Say which tasks the follow-up should wait for.';
-  if (ids.includes(t.id)) return `#${t.id} can't wait for itself.`;
-  if (t.state === 'awaiting') return `#${t.id} is already waiting for something.`;
-  if (t.state === 'backlog') return `#${t.id} hasn't started, so there is nothing to follow up on.`;
-  if (t.state === 'merged') return `#${t.id} is already merged. Start a new task instead.`;
+  if (ids.includes(t.id)) return `${refOrId(t)} can't wait for itself.`;
+  if (t.state === 'awaiting') return `${refOrId(t)} is already waiting for something.`;
+  if (t.state === 'backlog') return `${refOrId(t)} hasn't started, so there is nothing to follow up on.`;
+  if (t.state === 'merged') return `${refOrId(t)} is already merged. Start a new task instead.`;
   if (t.runActive || t.state === 'working' || t.state === 'queued') return 'Claude is still working on it. Send the follow-up without "after", it queues behind the run.';
   return null;
 }

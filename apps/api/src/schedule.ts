@@ -1,3 +1,5 @@
+import { idRef } from './taskref.js';
+import { refOrId } from './taskref.js';
 // Scheduling an existing task after others: it waits (state 'awaiting', like a new
 // task with dependencies) and, when they are met, gets a follow-up on its own branch.
 // Pure, so the service, the MCP tool and the tests agree.
@@ -12,11 +14,11 @@ export interface SchedulableView { id: number; state: string; runActive: boolean
 
 // null = fine, else the reason it can't be scheduled.
 export function cannotSchedule(t: SchedulableView): string | null {
-  if (t.state === 'awaiting') return `#${t.id} is already waiting. Use start_awaiting_task to change what it waits for.`;
-  if (t.state === 'backlog') return `#${t.id} is in the backlog: edit its dependencies there, then start it.`;
-  if (t.state === 'merged' || t.state === 'closed') return `#${t.id} is already ${t.state === 'merged' ? 'merged' : 'closed'}, so there is nothing to run after anything.`;
-  if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued' || t.state === 'prod_queued') return `#${t.id} is running or queued right now. Schedule it once it has finished or been paused.`;
-  if (!(SCHEDULABLE_STATES as readonly string[]).includes(t.state)) return `#${t.id} can't be scheduled from its current stage.`;
+  if (t.state === 'awaiting') return `${refOrId(t)} is already waiting. Use start_awaiting_task to change what it waits for.`;
+  if (t.state === 'backlog') return `${refOrId(t)} is in the backlog: edit its dependencies there, then start it.`;
+  if (t.state === 'merged' || t.state === 'closed') return `${refOrId(t)} is already ${t.state === 'merged' ? 'merged' : 'closed'}, so there is nothing to run after anything.`;
+  if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued' || t.state === 'prod_queued') return `${refOrId(t)} is running or queued right now. Schedule it once it has finished or been paused.`;
+  if (!(SCHEDULABLE_STATES as readonly string[]).includes(t.state)) return `${refOrId(t)} can't be scheduled from its current stage.`;
   return null;
 }
 
@@ -44,16 +46,16 @@ export function chainDeps(ids: number[], criterion: Criterion = DEFAULT_CRITERIO
 
 // "after #124 is live", "after #124 is live and #125 is ready"
 export function chainText(deps: Dep[]): string {
-  const parts = deps.map((d) => `#${d.taskId} is ${CRITERION_WORD[d.criterion]}`);
+  const parts = deps.map((d) => `${idRef(d.taskId)} is ${CRITERION_WORD[d.criterion]}`);
   return 'after ' + (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '');
 }
 
 // Moving an existing task to the Backlog: same states as scheduling (nothing running, it has work to keep).
 export function cannotParkInBacklog(t: SchedulableView): string | null {
-  if (t.state === 'backlog') return `#${t.id} is already in the backlog.`;
-  if (t.state === 'awaiting') return `#${t.id} is waiting on other tasks. Cancel that first (or close it), then move it.`;
-  if (t.state === 'merged' || t.state === 'closed') return `#${t.id} is already ${t.state === 'merged' ? 'merged' : 'closed'}; archive it instead.`;
-  if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued' || t.state === 'prod_queued') return `#${t.id} is running or queued right now, so it can't be moved to the backlog yet. Stop it first, or wait for it to finish.`;
-  if (!(SCHEDULABLE_STATES as readonly string[]).includes(t.state)) return `#${t.id} can't be moved to the backlog from its current stage.`;
+  if (t.state === 'backlog') return `${refOrId(t)} is already in the backlog.`;
+  if (t.state === 'awaiting') return `${refOrId(t)} is waiting on other tasks. Cancel that first (or close it), then move it.`;
+  if (t.state === 'merged' || t.state === 'closed') return `${refOrId(t)} is already ${t.state === 'merged' ? 'merged' : 'closed'}; archive it instead.`;
+  if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued' || t.state === 'prod_queued') return `${refOrId(t)} is running or queued right now, so it can't be moved to the backlog yet. Stop it first, or wait for it to finish.`;
+  if (!(SCHEDULABLE_STATES as readonly string[]).includes(t.state)) return `${refOrId(t)} can't be moved to the backlog from its current stage.`;
   return null;
 }
