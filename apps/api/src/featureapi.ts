@@ -1,5 +1,6 @@
 // Features UI and tools (OP #558, plan #554 part 4): the one place the web, the REST routes and MCP read and change features.
 // The engine (releaseengine.ts) does the work; this checks who may, shapes what the screens need and keeps the words plain.
+import { featureWaitingLine } from './featurechecks.js';
 import { loadMembers } from './repos/approvals.js';
 import type { Member } from './approvals.js';
 import { can, type Action, type Role } from './permissions.js';
@@ -120,7 +121,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
       branch: r.branch, prNumber: r.prNumber,
-      queueNote: queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null,
+      queueNote: (queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null) ?? ((r.state === 'open' || r.state === 'going_out') ? featureWaitingLine(r.prodState) : null),
     };
   };
 

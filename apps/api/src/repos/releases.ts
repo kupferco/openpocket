@@ -177,3 +177,9 @@ export async function goingOutReleases(): Promise<Release[]> {
   const { rows } = await pool.query(`SELECT * FROM releases WHERE state = 'going_out' ORDER BY going_out_at`);
   return rows.map(rel);
 }
+
+/** Projects with a feature that asked to go out and has not started (waiting for checks or for an earlier one). */
+export async function projectsWithQueuedReleases(): Promise<number[]> {
+  const { rows } = await pool.query(`SELECT DISTINCT project_id FROM releases WHERE state = 'open' AND go_out_requested_at IS NOT NULL`);
+  return rows.map((r: Row) => Number(r.project_id));
+}

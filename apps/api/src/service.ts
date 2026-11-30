@@ -1,7 +1,7 @@
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { joinAtCreation, ensureSoloRelease, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
 import { releaseLive, startNextInQueue, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { directPlan, SUPERSEDED_NOTE, WAITING_TURN_NOTE, type InFlightBatch, type DirectPlan } from './directdeploy.js';
@@ -3391,6 +3391,8 @@ export async function ensureTrainJobs(): Promise<number> {
 }
 
 
+const RERUN_NOTE = 'The production deploy failed. Its failed jobs were re-run once';
+
 // OP #647: the prod lock is released from what GitHub says, not only from a report. A deploying or stalled batch whose
 // tasks have a verdict (read from the declared run by reconcileProd) is finished; a going-out feature whose run for the
 // merge commit has ended is released as Live (or back to Building when the run failed). Runs every sweep.
@@ -3453,8 +3455,21 @@ export async function healProdLocks(): Promise<number> {
       }
       const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
       const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active });
-      if (d.action === 'live') { await releaseLive(r.id); healed++; }
-      else if (d.action === 'failed') {
+      if (d.action === 'wait') {
+        // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
+        const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';
+        if (r.prodState !== ps) await updateFeature(r.id, { prodState: ps });
+      } else if (d.action === 'live') { await releaseLive(r.id); healed++; }
+      else if (d.action === 'failed' && run && run.conclusion === 'failure' && !(await listFeatureEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE))) {
+        // OP #669: a failed deploy gets one automatic re-run of its failed jobs (hiccups); the feature stays out and the sweep reads the new attempt.
+        if (await github.rerunFailedJobs(repo, run.id).catch(() => false)) {
+          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${RERUN_NOTE} (${run.url}). If it fails again the feature is sent back to Building.` });
+        } else {
+          await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
+          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note} (${run.url}) The prod lock was released. Look at the run, then send the feature on again.` });
+          healed++;
+        }
+      } else if (d.action === 'failed') {
         await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
         await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note}${run?.url ? ` (${run.url})` : ''} The prod lock was released. Look at the run, then send the feature on again.` });
         await startNextInQueue(r.projectId);
@@ -3466,6 +3481,10 @@ export async function healProdLocks(): Promise<number> {
         healed++;
       }
     } catch (err) { console.error(`prod lock: feature ${r.id} could not be checked`, err); }
+  }
+  // OP #669: features that asked to go out and are waiting (checks, an earlier feature) are sent on by the sweep too.
+  for (const projectId of await projectsWithQueuedReleases()) {
+    try { if (await startNextInQueue(projectId)) healed++; } catch (err) { console.error(`prod lock: queue of project ${projectId} could not start`, err); }
   }
   return healed;
 }

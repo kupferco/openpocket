@@ -1,6 +1,7 @@
 // Features engine (OP #555, plan #554 part 1): the work. Pure rules are in releases.ts, storage in repos/releases.ts.
 // Everything that touches GitHub goes through `GitOps`, so the flows are tested with a fake and the real one is `githubOps`.
 // Nothing here runs unless the project's setting `features_enabled` is on, so existing projects do not change.
+import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
 import * as gh from './github.js';
@@ -36,6 +37,8 @@ export interface GitOps {
   comment(repo: Repo, pr: number, body: string): Promise<void>;
   /** The paths a task's pull request changes, for the agent's never-approve list. Empty when unknown. */
   files(repo: Repo, prNumber: number): Promise<string[]>;
+  /** The checks of a commit (null when GitHub did not answer). Optional: a missing reader skips the gate. */
+  checks?(repo: Repo, sha: string): Promise<{ total: number; passed: number; failed: string[]; pending: string[] } | null>;
 }
 
 export const githubOps: GitOps = {
@@ -47,6 +50,7 @@ export const githubOps: GitOps = {
   revertMerge: gh.revertMergeCommit,
   comment: gh.commentOnPull,
   files: async (repo, n) => (await gh.pullFiles(repo, n))?.map((f) => f.path) ?? [],
+  checks: gh.readChecks,
 };
 
 export interface EngineDeps {
@@ -280,6 +284,17 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
+  const gate = await checksGate(r, project, deps);
+  if (gate?.action === 'failed') {
+    await updateRelease(r.id, { goOutRequestedAt: null, prodState: null });
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor.userId, reason, body: gate.line });
+    return fail(gate.line);
+  }
+  if (gate?.action === 'wait') {
+    await markWaitingForChecks(r, actor.userId, reason, gate.line);
+    return { ok: true, queued: true };
+  }
+
   const all = await listReleases(r.projectId, { includeSolo: true });
   const blocker = goingOutBlocker(all.map(view), r.id);
   if (blocker || !(await claimGoingOut(r.id, r.projectId))) {
@@ -288,6 +303,24 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
     return { ok: true, queued: true };
   }
   return startGoingOut(r, project, actor, deps, reason);
+}
+
+/** The checks of the feature branch head (a solo feature is its one task, which passed its own checks). Null: nothing to wait for. */
+async function checksGate(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, deps: EngineDeps): Promise<FeatureChecksGate | null> {
+  if (r.solo || !deps.git.checks) return null;
+  const repo = repoOf(project);
+  const head = await deps.git.headSha(repo, r.branch);
+  if (!head) return null;
+  const c = await deps.git.checks(repo, head);
+  if (!c) return { action: 'wait', line: 'Could not read the feature branch’s checks from GitHub yet. It goes out by itself when they pass.' };
+  return featureChecksGate({ ...c, requestedAt: r.goOutRequestedAt ? Date.parse(r.goOutRequestedAt) : null, now: Date.now() });
+}
+
+/** Asked to go out, but the checks are not done: it stays asked (the sweep sends it on), and says what it waits for once. */
+async function markWaitingForChecks(r: Release, userId: number | null, reason: string | null, line: string): Promise<void> {
+  const first = r.prodState !== 'checking';
+  await updateRelease(r.id, { goOutRequestedAt: r.goOutRequestedAt ? new Date(r.goOutRequestedAt) : new Date(), prodState: 'checking', stagingState: r.stagingState === 'queued' ? null : r.stagingState, stagingRequestedAt: null });
+  if (first) await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: userId, reason, body: line });
 }
 
 async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps, reason: string | null): Promise<Outcome<{ queued?: boolean; sha?: string | null }>> {
@@ -299,6 +332,13 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
     if (!merged.ok) {
       await updateRelease(r.id, { state: 'open', goingOutAt: null });
       if (merged.conflict) {
+        // Main moved (another feature landed first): bring it into the feature branch once, then wait for the checks and go again.
+        const upd = await deps.git.mergeBranch(repo, r.branch, target, `Merge ${target} into feature #${r.number}`).catch(() => ({ result: 'error' as const }));
+        if (upd.result === 'merged') {
+          await updateRelease(r.id, { goOutRequestedAt: new Date(), prodState: 'checking' });
+          await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor?.userId ?? null, body: `${target} moved on. It was merged into the feature branch; the feature goes out by itself when its checks pass.` });
+          return { ok: true, queued: true };
+        }
         await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, body: merged.message });
         return fail(`The feature conflicts with ${target}. Bring ${target} into the feature branch and try again.`, true);
       }
@@ -333,7 +373,16 @@ export async function startNextInQueue(projectId: number, deps: EngineDeps): Pro
   const project = await getProject(projectId);
   if (!project) return null;
   const next = nextToGoOut((await listReleases(projectId, { includeSolo: true })).map(view));
-  if (!next || !(await claimGoingOut(next.id, projectId))) return null;
+  if (!next) return null;
+  const queued = (await getRelease(next.id))!;
+  const gate = await checksGate(queued, project, deps);
+  if (gate?.action === 'failed') {
+    await updateRelease(queued.id, { goOutRequestedAt: null, prodState: null });
+    await addReleaseEvent({ releaseId: queued.id, projectId, kind: 'moved', body: gate.line });
+    return null;
+  }
+  if (gate?.action === 'wait') { await markWaitingForChecks(queued, null, null, gate.line); return null; }
+  if (!(await claimGoingOut(next.id, projectId))) return null;
   const r = (await getRelease(next.id))!;
   const res = await startGoingOut(r, project, null, deps, null);
   return res.ok ? next.id : null;
