@@ -8,6 +8,94 @@
 ## Summary
 Creating a feature fails because the per-project setting `features_enabled` defaults to off and nothing in the web app can turn it on; only the MCP tool `set_project_rules` (argument `features`) and `PUT /projects/:id/feature-rules` can. Removing the switch is a small change in four code places plus one data step, but the feature deploy lock has a few paths that hold it silently, so features should not be made the default for every project until those are closed (confidence: proven for the switch, likely for the lock paths).
 
+**Safe to switch features on for every project today? No.** As things stand, one stuck or cancelled feature deploy blocks every later deploy of that project, and the only way out is a hand tap on "Release the prod lock" (proven by code, never seen in a run). The shortest safe path is: (1) make a going-out feature free itself (no sha, no run, cancelled run), (2) let GitHub's own deploy queue (the `deploy-production` concurrency group, which already exists) be the only serialiser, (3) only then remove the switch and backfill. Section 6 has the full design and the order.
+
+## 6. Can all locks be removed?
+
+Short answer: yes for everything of ours, no for one thing. Every lock we own (database indexes, the feature `going_out` state, the staging slot, the train) can go once a feature is "a branch merged to main". One serialiser must stay, and it already exists in GitHub: the production deploy job's workflow concurrency group (`deploy-production`, `cancel-in-progress: false`, `.github/workflows/deploy.yml:571-573`, same in `templates/deploy-cloudrun.yml:389-391`). It queues by itself, holds no state of ours and cannot get stuck.
+
+### a) Every lock, one-in-flight rule and queue in the production path today
+
+| # | What | Where | What it protects against | Confidence |
+|---|------|-------|--------------------------|------------|
+| 1 | `prod_batches_one_inflight`: one batch per project in departing/merging/deploying/stalled | `schema.sql:707` | Two production deploys of one project at once; a batch merging while another one deploys | proven (index) |
+| 2 | `prod_batches_one_open`: one open batch per project | `schema.sql:706` | Two boarding lists for one train; tasks split over two batches | proven |
+| 3 | `prod_batch_members_one_live`: a task is on one live batch | `schema.sql:722` | A task merged twice | proven |
+| 4 | Feature lock: `releases.state = 'going_out'`, taken by `claimGoingOut` (one per project) | `repos/releases.ts:144`, `releaseengine.ts:285` | Two features (and solo features) merging to main and deploying at once; a feature being merged while another deploy is not finished | proven. **Not backed by a unique index** (unlike staging): the `NOT EXISTS` check is one statement but in Postgres' default isolation two concurrent claims can both pass. My earlier "claimGoingOut is atomic" in Ruled out is too strong: it is atomic per row, not across rows. Likely, unproven in a run |
+| 5 | Feature queue: `goOutRequestedAt`, `goingOutBlocker`, `nextToGoOut`, `startNextInQueue` | `releaseengine.ts:283-289,332`, `releases.ts:181` | Order of waiting features; nothing is lost while the lock is held | proven |
+| 6 | Staging slot: `releases_one_on_staging` (this one is a real unique index) plus queue | `schema.sql:1590`, `repos/releases.ts:160` | Two features on the one shared staging environment (data and code) | proven. Only matters with `use_staging` (default off) |
+| 7 | Direct-deploy turn rule `directPlan`: wait for any batch or going-out feature that is not yet merged; supersede a code deploy; never stop a heavy one | `directdeploy.ts:30-41`, `service.ts:2411-2468` | Two merges racing on main; stopping a database/workflow deploy midway | proven |
+| 8 | Heavy gate: database/workflow tasks wait for each other and for exclusive tasks (`heavyDeployBlockers`, `serial.ts`) | `deployafter.ts:96`, CLAUDE.md "Parallel by kind" | Two schema changes or two pipeline changes running together | proven |
+| 9 | Deploy-after / send-after / awaiting (`tasks.deploy_after`, `checkDeployAfter`) | `service.ts:2641` | A task going out before the ones it was told to wait for | proven |
+| 10 | Train timers: window, smart wait, `train_max_wait_seconds`, `train_deploy_deadline_seconds`, `stalled` | `prodtrain.ts`, CLAUDE.md | A half-finished batch (members joining late, checks still running); a deploy that never reports | proven; train is off by default (#648) |
+| 11 | Job lease: `FOR UPDATE SKIP LOCKED` on `jobs` and `tickBatch` lease | `jobstore.ts:30`, `prodtrain.ts:186` | Two server instances running one tick | proven; this is not a deploy lock, it is plumbing and it expires by itself |
+| 12 | GitHub: `deploy-production` concurrency group, `cancel-in-progress: false` | `deploy.yml:571-573`, `templates/deploy-cloudrun.yml:389-391` | Two production deploy jobs at once; the later queued run replaces an older queued one and builds the latest `main` | proven (file). It is the real production serialiser already |
+| 13 | GitHub: Environment `production` required reviewer (#661) | `deploy.yml:563` | A deploy nobody confirmed; a merged commit going out without the second human tap | proven (file); not read from GitHub settings |
+| 14 | GitHub: merge itself. Each merge to `main` is atomic on the ref; a stale PR that conflicts is refused (405/409) | `github.ts:409-411` | Two merges racing on `main` (they just land one after the other) | proven by how Git refs work, not by a run |
+| 15 | Healers: `healProdLocks`, `stalledReleasable`, "Release the prod lock" button | `service.ts:3397-3484` | The locks above getting stuck | proven. These exist because 1 and 4 can get stuck |
+
+Not found: a GitHub merge queue (no `merge_group` use for deploys: `merge_group_base` in `deploy.yml` is for tests only, "nothing deploys"), and no branch-protection read (see e).
+
+### b) Does the feature-branch model make each one unnecessary?
+
+The model: a feature is a branch; each task merges into it (approval 1); the feature goes to main as one unit (approval 2); a task alone is a feature of one.
+
+- **1 and 2 (batch indexes), 3, 10 (train timers): unnecessary.** A batch exists to put several tasks into one deploy. A feature is exactly that, built ahead of time on its own branch. With no batch there is nothing to hold in flight. They are off by default already (#648); delete with the rest of the train code after the soak.
+- **4 (feature lock) and 5 (queue): unnecessary as our state.** Its only real job is "two merges to `main` and two deploys at once". Merges to `main` are serialised by Git itself (14). Deploys are serialised by the concurrency group (12), which queues instead of failing. If you want the board to say "waiting for the deploy before it", read it from GitHub (the run list) instead of keeping a state that can go stale. Keep one thing: a feature that conflicts with `main` after another feature landed must be updated from `main` first. GitHub's "update branch" does that; the existing conflict resolver (`resolver-script.ts`) already handles the mechanical cases.
+- **7 (direct-deploy turn rule): unnecessary, except "do not stop a heavy deploy midway".** Today a newer task stops (cancels) the running code deploy. With `cancel-in-progress: false` nobody is cancelled and the queued run builds the latest `main` anyway, so "latest merge wins" happens by itself and the supersede code (`supersedeDeploys`, `cancelRun`) can go. Heavy deploys are never stopped because nothing is ever stopped.
+- **8 (heavy gate): keep, but only as a merge-time check, not a deploy lock.** Two schema changes into `main` at once is a merge-order problem (conflict), not a deploy problem. Without the lock it becomes "approve the second one after the first is live", the same as `after_live` today. Risk of dropping it: unknown. Keep it for now.
+- **9 (deploy-after): not a lock**, it is the owner's own ordering. Keep.
+- **6 (staging slot): keep while staging is a single shared environment.** It protects shared data, not production. It is a unique index and releases itself with the feature (proven in code). Off by default. Not part of the production path once `use_staging` is off.
+- **11: keep** (lease with a timeout, cannot get stuck).
+- **12 (concurrency group): keep. This is the one thing that must still serialise.** Two production deploys of one project at the same moment must never run together (two Cloud Run revisions, two database applies). It queues by itself, survives a server restart, and needs no cleanup. Note the group name `deploy-production` is the same for the whole repo, which is per project here.
+- **13 (GitHub production approval): keep; this is the second approval.** It must not become a lock of ours: the run waits (`waiting`) and the task shows "waiting for approval". Today only a task shows that, a feature does not (finding Q4.6).
+- **14 (merge race on `main`): no lock needed.** Add GitHub's merge queue or "require branches up to date" only if required checks are on for `main`; unknown (see e).
+- **15 (healers): disappear with 1, 4, 5.** Keep the "Release" button until then.
+
+Can GitHub do it with no lock of ours? Yes: concurrency groups (queue), Environment reviewers (approval), merge atomicity (race on `main`), and optionally a merge queue (checks on the combined result). What nothing but our code does: showing the owner where a task is. That must come from reading GitHub (run status for the merge sha), not from a state we have to release.
+
+### c) Lock-free flow, step by step
+
+**A task alone (a feature of one, hidden):**
+1. Task is ready (checks pass, preview checked). Board: Needs action, "Approve".
+2. Approval 1: the owner taps Approve. The task branch merges into its own feature branch (solo: `release/<n>-<slug>`). Board: "Approved". Hand step: the tap.
+3. Approval 2 is the same tap for a solo task (no separate branch to inspect). The feature branch is merged into `main` with a merge commit. If main moved and there is a conflict: the resolver runs (mechanical, then AI); if risky, Needs action "Fix the conflict" (this is the one extra hand step, same as today).
+4. The merge commit starts `deploy.yml`. The concurrency group queues it behind a running deploy. Board: "Going live, waiting for the deploy before it" (read from GitHub runs for `main`).
+5. The deploy job waits at the `production` Environment: board "Waiting for approval on GitHub" (#661). Hand step: the owner's GitHub approval, or switched off per project when #661's toggle is off.
+6. Run succeeds for the merge sha (or a later descendant): task Live. Run fails: Failed, with the reason and "Retry deploy". Cancelled by an unrelated cause: treated as "look at the later run", never as a lock.
+
+**A task inside a feature:**
+1. Each task passes its own checks and preview. Approval 1 per task: merges into the feature branch. Board: "In feature #n". Hand step: one tap per task (autopilot may do it for low risk).
+2. The feature branch is tested as a whole. A full check on the feature branch must pass (today nothing waits for it, finding Q4.4). Board: "Feature #n: checks running / passed". No hand step.
+3. Approval 2: "Go live" on the feature. The feature branch merges into `main` (merge commit). Same steps 4 to 6 as above.
+4. When the run for the merge sha is green, the feature and all its tasks go Live together (`releaseLive` today).
+
+Where the owner steps in by hand: the two approvals (task into feature, feature to production), plus the GitHub production approval when switched on. The only other stops are real problems: a conflict the resolver may not touch (schema, auth, secrets, deploy config) and a failed deploy. Both say what to do. Nothing needs "Release the lock" or "Send the feature on again", because there is no lock and a feature that was queued by GitHub just starts.
+
+### d) What would change in the code, in order, with risk
+
+Keep every step small and separate. Never put the first four in the same task as the deploy workflow.
+
+1. **Make the board read GitHub for "waiting".** Add `prod_state` `approval` / `waiting_deploy` to a release from the run list (like tasks). Size small, risk **low**. Pure display, nothing is removed.
+2. **Self-healing for a going-out feature (a, b, c of Q3).** No sha after a short grace -> release with a note; no run after 20 minutes -> note and release; a cancelled run -> follow the later run; `startNextInQueue` also from the sweep. Size medium, risk **medium** (touches the lock that blocks every deploy). This is the minimum before features are on for everyone.
+3. **Close the claim race.** Back `claimGoingOut` with a partial unique index on `releases (project_id) WHERE state = 'going_out'` like staging, and treat `23505` as "not claimed". Size small, risk **medium** (index creation fails if two rows are already going out; check first: `SELECT project_id, count(*) FROM releases WHERE state='going_out' GROUP BY 1 HAVING count(*) > 1`). Do it once and only if the lock stays for a while; skip if step 6 follows soon.
+4. **Check the feature branch before the merge.** `goOut` waits for the feature head's checks and says "waiting for checks" (Q4.4). Size medium, risk **medium**. Own task.
+5. **Remove the switch and backfill solo features** (Suggested fixes 1 and 2). Size small, risk **medium** (every project's normal deploy now goes through solo features). Only after 1 and 2 are live and have gone out once on a test copy.
+6. **Stop using our state as the lock.** `goOut` merges to `main` without `claimGoingOut`; "waiting" comes from step 1's read; `going_out` becomes only a display state set by the merge and cleared by the run result (Live/failed), never a precondition. Size medium, risk **high** (the first change that removes protection; depends on 12 being proven in a run: two merges in a row, second one queued, neither cancelled). Do not do it before that run is seen.
+7. **Drop the supersede/cancel path** (`supersedeDeploys`, `cancelRun`) once the group queues. Size small, risk **medium**.
+8. **Delete the train** (`prodtrain.ts`, `prod_batches*`, `healProdLocks` batch branch, timers) after the soak (#648 says the code stays until then). Size large, risk **medium** but wide. Keep the table for history.
+9. **Deploy workflow changes (only here, alone):** keep `deploy-production` with `cancel-in-progress: false` for `main`; optionally key it per project in shared workflows (already per repo). Do not combine with 6 to 8, because a workflow edit is re-checked before every run and reaches every app without a re-sync (CLAUDE.md), so a mistake lands everywhere at once. Risk **high** if touched; today nothing needs to change in it. The preview-host variable, the `visual` job and the report steps must not be touched in the same task either.
+
+Must not be touched in the same task as the deploy workflow: the lock code (steps 2, 3, 6), the report step to `/hooks/deploy`, the Environment approval name (`OPENPOCKET_PROD_ENVIRONMENT`), and the feature switch removal.
+
+### e) What is proven, likely or unknown, and what I could not check
+
+- **Proven (read in the repo):** the locks and indexes in the table (1 to 3, 6, 11), the feature lock and its release paths, the concurrency group on `main` with `cancel-in-progress: false`, the Environment approval in the workflow, the direct-deploy rules, `supersedeDeploys` cancelling runs.
+- **Likely:** that the `deploy-production` group alone is enough to keep two deploys apart (it is GitHub's documented behaviour: one running, one pending, an older pending run is replaced). That `claimGoingOut` can double-claim under concurrency (no unique index; a real double claim needs two requests in the same milliseconds). That merging to `main` without our lock would be safe.
+- **Unknown:** whether `main` has required checks or "up to date" branch protection (merge refusal wording, whether a merge queue is worth it); whether the `production` Environment really has a required reviewer today; whether older repos still have a deploy workflow without the concurrency group (apps copy the template once; `contract.ts` does not check the group); what is in `releases` and `prod_batches` in the live database now; whether a deploy run was ever replaced in the pending slot in production.
+- **Not checked, no access:** logs (`scripts/diag-logs.sh` not run), the database, GitHub settings (branch protection, Environments). One check each: `gh api repos/kupferco/openpocket/branches/main/protection`, `gh api repos/kupferco/openpocket/environments`, and the two SQL reads in "Could not confirm".
+- **Correction to my earlier findings:** "Ruled out: `claimGoingOut` is atomic" holds only per row; see table row 4.
+
 ## Timeline
 - 2026-11-30: owner tries to create a feature while planning the launch and gets "Features are not switched on for this project." Source: `apps/api/src/releaseengine.ts:87` (`createFeature`); the same text is at `:409` (`requestStaging`).
 - Setting introduced as default off in plan #554 part 1 (OP #555): `apps/api/src/settings.ts:75`, `docs/plans/554-preview-first-feature-releases/plan.md:64`. The repo history is one squashed "Initial commit" (`git log`), so the original commit dates cannot be read.
@@ -83,5 +171,5 @@ Confidence: likely
 - A role problem: `set_project_rules` and the REST route use `change_project_settings`, and creating uses `feature.manage` through `can()`; the message comes from the setting, not permissions.
 - A schema/column default: there is no `features_enabled` column; it is a row in `settings`, default from code only.
 - The deploy report path for features is wired: `index`-level `/hooks/deploy` calls `featureDeployReported` (`service.ts:3946`) and matches by `deploy_sha`.
-- `claimGoingOut` is atomic (one statement, `NOT EXISTS` going_out), so two features cannot go out at once.
+- `claimGoingOut` is one statement with `NOT EXISTS`, but with no unique index behind it two simultaneous claims could both pass (see section 6, row 4). Not proven in a run.
 - Merge failure and thrown errors in `startGoingOut` do release the lock (`releaseengine.ts:300,312`).
