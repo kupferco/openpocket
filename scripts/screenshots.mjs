@@ -57,11 +57,11 @@ const tab = async (page, re) => {
   await page.getByRole('button', { name: 'Active', exact: true }).click();
   if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('tab', { name: new RegExp('^' + name) }).click();
 };
-const showFirst = async (page) => { await page.getByRole('button', { name: /^Show details for #/ }).first().click(); await page.getByRole('dialog').waitFor(); };
+const showFirst = async (page) => { await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await page.getByRole('dialog').waitFor(); };
 const openMenu = async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.getByRole('menuitem', { name: 'Profile' }).waitFor(); };
 // Opens the due-date task from whatever the board shows (the phone starts on the list, the desktop on the board).
-const openTask = async (p, title) => { await p.getByRole('button', { name: new RegExp('^Show details for #\\d+ ' + title) }).first().click(); await p.getByRole('dialog').waitFor(); };
-const openMac = async (p) => { await p.getByRole('button', { name: /^Show details for #\d+ Add a gluten-free filter/ }).first().click(); await p.getByRole('dialog').waitFor(); };
+const openTask = async (p, title) => { await p.getByRole('button', { name: new RegExp('^Show details for [A-Z][A-Z0-9]+-\\d+ ' + title) }).first().click(); await p.getByRole('dialog').waitFor(); };
+const openMac = async (p) => { await p.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+ Add a gluten-free filter/ }).first().click(); await p.getByRole('dialog').waitFor(); };
 // The board has Tasks and History; every other page is an Admin section, reached from the account menu.
 const ADMIN_NAV = { Setup: 'AI and keys', 'Plans and review': 'Planning', Users: 'People', 'Org history': 'History', 'Admin History': 'History' };
 const goTo = async (p, nav) => {
@@ -80,7 +80,7 @@ const STATES = {
     live: (p) => tab(p, /^Live/),
     'needs-action': (p) => tab(p, /^Needs action/),
     // Needs action, opened on the task the stuck safety net caught: its card shows "Stuck: ..." and the Retry button.
-    stuck: async (p) => { await tab(p, /^Needs action/); await p.getByRole('button', { name: /^Show details for #\d+/ }).filter({ hasText: 'Print-friendly' }).first().click().catch(async () => { await p.getByText('Print-friendly invoices').first().click(); }); },
+    stuck: async (p) => { await tab(p, /^Needs action/); await p.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).filter({ hasText: 'Print-friendly' }).first().click().catch(async () => { await p.getByText('Print-friendly invoices').first().click(); }); },
     // #532: a run lost when the machine restarted after pushing: "Stuck: Demo Mac restarted during the run" and Run again.
     'stuck-machine': async (p) => { await tab(p, /^Needs action/); await p.getByText('Add opening hours to the footer').first().click(); await p.getByRole('button', { name: 'Run again' }).first().waitFor(); },
     coding: (p) => tab(p, /^Coding/),
@@ -109,7 +109,7 @@ const STATES = {
     'task-settings': async (p) => { await openTask(p, 'Add a due-date reminder'); await p.getByRole('button', { name: 'Task settings' }).first().click(); await p.getByRole('switch', { name: 'Build a preview for this task' }).first().waitFor(); await p.addStyleTag({ content: FREEZE }); },
     'approve-sheet': async (p) => { await openTask(p, 'Order confirmation email wording'); await p.getByRole('dialog').getByRole('button', { name: /^Approve|Deploy to prod|Go live/ }).first().click(); await p.getByRole('button', { name: 'Go live now' }).waitFor(); await p.addStyleTag({ content: FREEZE }); },
     'go-live-after': async (p) => { await openTask(p, 'Order confirmation email wording'); await p.getByRole('dialog').getByRole('button', { name: /^Approve|Deploy to prod|Go live/ }).first().click(); await p.getByRole('button', { name: /^Go live after/ }).first().click(); await p.getByPlaceholder('Search by number or title').waitFor(); await p.addStyleTag({ content: FREEZE }); },
-    'wait-reason': async (p) => { await tab(p, /^Awaiting/); await p.locator('[data-stage=awaiting], .bd-phone').getByRole('button', { name: /^Show details for #/ }).first().click(); await p.getByRole('dialog').waitFor(); },
+    'wait-reason': async (p) => { await tab(p, /^Awaiting/); await p.locator('[data-stage=awaiting], .bd-phone').getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await p.getByRole('dialog').waitFor(); },
     // #521: the bottom of the task, Comments always visible, never an accordion.
     comments: async (p) => { await tab(p, /^Live/); await showFirst(p); await p.getByRole('dialog').locator('section.comments').scrollIntoViewIfNeeded(); },
     // #446: a task built on the owner's computer: the prompt with its copy button and "Done, I pushed it".
@@ -118,7 +118,7 @@ const STATES = {
   history: {
     collapsed: async () => {},
     // History rows open in place (no dialog); a work round shows where and with which model it ran (OP #536).
-    expanded: async (p) => { await p.getByRole('button', { name: /^Show details for #/ }).first().click(); await p.locator('.rexpanded').first().waitFor(); },
+    expanded: async (p) => { await p.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await p.locator('.rexpanded').first().waitFor(); },
   },
   // #528: the live log of a machine run, reached from the task's Live log link.
   'run-log': {
