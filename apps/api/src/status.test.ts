@@ -507,3 +507,11 @@ test('every card shows its kind flags and a risk level (plan #366 T3)', () => {
   assert.deepEqual(cardChips({ ...none, flags: ['Database', 'Code'], riskLevel: 'High risk' }).map((c) => c.label), ['GitHub', 'Database', 'Code', 'High risk']);
   assert.equal(cardChips({ ...none, riskLevel: 'Low risk', risk: 'Risk 0.80 high' }).find((c) => c.key === 'risk')!.label, 'Risk 0.80 high');
 });
+
+test('OP #666: a task whose preview cannot start can be approved only after the owner chose to', () => {
+  const stuck = { checks: 'passed' as const, changeType: 'app', codeChanged: true, needsPreview: true, hostNote: 'failed to start on the machine' };
+  assert.equal(s(stuck).key, 'nopreview');
+  const chosen = s({ ...stuck, approveWithoutPreview: true });
+  assert.equal(chosen.key, 'ready');
+  assert.equal(s({ ...stuck, approveWithoutPreview: true, checks: 'failed' }).key !== 'ready', true);
+});
