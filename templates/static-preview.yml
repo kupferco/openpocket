@@ -49,7 +49,7 @@ jobs:
           OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
           PREVIEW_URL: ${{ steps.preview.outputs.url }}
         run: |
-          curl -fsS -X POST "$OPENPOCKET_URL/hooks/preview" \
+          curl -fsS --retry 3 --retry-all-errors --connect-timeout 5 -m 20 -X POST "$OPENPOCKET_URL/hooks/preview" \
             -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
             -H "Content-Type: application/json" \
             -d "{\"repo\":\"${{ github.repository }}\",\"branch\":\"${{ github.head_ref }}\",\"url\":\"$PREVIEW_URL\",\"sha\":\"${{ github.event.pull_request.head.sha || github.sha }}\"}"

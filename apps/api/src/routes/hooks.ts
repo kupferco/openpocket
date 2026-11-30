@@ -117,8 +117,11 @@ hooks.post('/preview', async (req, res) => {
     res.json({ ok: true, task: null });
     return;
   }
-  await record({ type: 'preview.ready', source: 'workflow-callback', at: new Date().toISOString(), repo: { owner, name }, taskId: task.id, branch: parsed.data.branch, url: parsed.data.url, ...(parsed.data.sha ? { sha: parsed.data.sha } : {}) });
-  res.json({ ok: true, task: task.id });
+  // Reply first, then run the handler (it reads GitHub and the database several times; a cold instance
+  // could pass the workflow step's timeout). The event is stored by `record` before the handler runs.
+  res.json({ ok: true, task: task.id, queued: true });
+  void record({ type: 'preview.ready', source: 'workflow-callback', at: new Date().toISOString(), repo: { owner, name }, taskId: task.id, branch: parsed.data.branch, url: parsed.data.url, ...(parsed.data.sha ? { sha: parsed.data.sha } : {}) })
+    .catch((err: Error) => console.error(`preview.ready of task ${task.id} failed`, err.message));
 });
 
 // An app's deploy pipeline, at the end of every staging or prod deploy:

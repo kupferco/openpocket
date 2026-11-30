@@ -754,8 +754,8 @@ The step skips when the secrets are unset and never fails the job:
   run: |
     [ -n "$OPENPOCKET_URL" ] && [ -n "$OPENPOCKET_HOOK_SECRET" ] || { echo "OpenPocket secrets not set; skipping."; exit 0; }
     jq -n --arg repo "\${{ github.repository }}" --arg branch "$BRANCH" --arg url "<preview url>" --arg sha "\${{ github.event.pull_request.head.sha || github.sha }}" '{repo:$repo,branch:$branch,url:$url,sha:$sha}' |
-      curl -sS -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \\
-        -H "Content-Type: application/json" --data-binary @- || true
+      curl -sS --retry 3 --retry-all-errors --connect-timeout 5 -m 20 -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \\
+        -H "Content-Type: application/json" --data-binary @- || echo "::warning::Could not tell OpenPocket the preview is ready. Re-run this job to send it again."
 # after the production deploy, on success and on failure
 - name: Report deploy to OpenPocket
   if: always()
