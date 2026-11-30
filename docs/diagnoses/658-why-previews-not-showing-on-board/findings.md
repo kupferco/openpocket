@@ -3,7 +3,7 @@
 - Task: #658
 - Title: Why previews not showing on board
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=658
+- Link: <instance url>/?task=658
 
 ## Summary
 The preview callback from Pond reaches OpenPocket as a single, unauthenticated-by-retry call that can fail silently, and it is sent while its own workflow run is still "in progress", so the checks read inside `previewReady` still say "running" and the card stays on Checking until a later event or the 3-minute sweep corrects it. I confirmed the workflow side with GitHub runs and read the handler code, but could not read the board rows, `webhook_log` or Cloud Run logs, so the exact cause for each stuck task is likely, not confirmed.
