@@ -98,7 +98,7 @@ Answer: Yes, landing at the root, app on a subdomain (app.<domain>). Owner updat
 Context: It serves the legal pages, not the landing page; the rename is small but touches imports and tests.
 Assumed: No, leave the name; mention it in the docs.
 Type: technical
-Answer: _open_
+Answer: No, leave the name; mention it in the docs.
 
 ### Q4. Should product docs get a public section on the site now?
 Context: Guides already have public pages in the app at `/guides`; anything more is extra build and upkeep.
