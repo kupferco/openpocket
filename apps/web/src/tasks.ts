@@ -144,7 +144,6 @@ const RISK_WORD = { low: 'Low', medium: 'Medium', high: 'High' } as const;
 export function chipsOf(t: Task, now = Date.now()): CardChip[] {
   const v = viewOf(t, now);
   const stage: BoardStage | null = v && v !== 'all' && v !== 'archived' ? v : t.state === 'merged' || archived(t, now) ? 'live' : null;
-  const k = taskKind(t);
   const f = facts(t);
   // Preview only when it is clickable: an app preview that is up for a visual task (never the PR's files, that is Review).
   const real = !!t.previewUrl && stage !== 'live';
@@ -156,7 +155,7 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
     stage, runsOn: t.runsOn ?? null,
     agentLogUrl: run && run.startsWith('/run-log') ? run : null,
     actionsUrl: run && !run.startsWith('/run-log') ? run : null,
-    kindLabel: k ? kindLabel(k) : null,
+    kindLabel: typeLabel(t),
     previewUrl: real ? t.previewUrl : null, prUrl: t.prUrl, reviewUrl: t.reviewUrl ?? null, risk,
     flags: f.chips.map((c) => CHIP_LABEL[c]),
     riskLevel: `${RISK_WORD[typeof t.riskScore === 'number' ? (t.riskScore >= 0.7 ? 'high' : t.riskScore >= RISK_MIN ? 'medium' : 'low') : f.risk]} risk`,
@@ -292,12 +291,14 @@ export const ACTION_LABEL: Record<ActionKey, string> = {
 export const KIND_LIST: Kind[] = ['planning', 'diagnosis', 'design', 'preview', 'review', 'database', 'workflow'];
 export const KIND_LABEL: Record<Kind, string> = { planning: 'Planning', diagnosis: 'Diagnosis', design: 'Design', preview: 'Preview', review: 'Review', database: 'Database', workflow: 'Workflow' };
 const FROM_CHANGE: Record<string, Kind> = { app: 'preview', repo: 'review', database: 'database', pipeline: 'workflow' };
-export const taskKind = (t: Task): Kind | null => t.kind ?? (t.taskType === 'planning' ? 'planning' : t.taskType === 'diagnosis' ? 'diagnosis' : t.changeType ? FROM_CHANGE[t.changeType] ?? null : null);
+export const taskKind = (t: Task): Kind | null => (t.taskType === 'diagnosis' ? 'diagnosis' : null) ?? t.kind ?? (t.taskType === 'planning' ? 'planning' : t.taskType === 'diagnosis' ? 'diagnosis' : t.changeType ? FROM_CHANGE[t.changeType] ?? null : null);
 export const kindAlso = (t: Task): Kind[] => {
   const k = taskKind(t);
   const list = t.kind ? t.kindAlso ?? [] : (t.changeAlso ?? []).map((x) => FROM_CHANGE[x]).filter((x): x is Kind => !!x);
   return [...new Set(list)].filter((x) => x !== k);
 };
+// The one type label, used by the list's Type column, the board cards and the task modal chip.
+export const typeLabel = (t: Task): string => { const k = taskKind(t); return k ? kindLabel(k) : 'Code change'; };
 // "Preview (guessed)" when only predicted from the brief.
 export const kindText = (t: Task): string => { const k = taskKind(t); return k ? kindLabel(k) + (t.kindSource === 'predicted' ? ' (guessed)' : '') : ''; };
 // The link label follows the kind: preview and database open the app, the rest open the changes.
