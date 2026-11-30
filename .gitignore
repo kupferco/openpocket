@@ -10,3 +10,4 @@ dist
 /.openpocket/screenshots-out/
 # ui:check screenshots: review only, never committed; keep them outside the repo (cloud storage)
 /docs/screenshots/
+
