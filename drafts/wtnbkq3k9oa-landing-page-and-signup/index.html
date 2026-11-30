@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPocket: landing, sign up and first run</title>
+<style>
+  /* One style for the whole journey: the landing page's (landing/src/style.css) */
+  :root{--bg:#0f1115;--card:#181b22;--fg:#f2f3f7;--mute:#a3a9b8;--acc:#8b7fff;--line:#272b36;--ok:#6fdc8c;color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  a{color:inherit}
+  button{font:inherit;cursor:pointer}
+  [hidden]{display:none!important}
+  .top,main,footer{max-width:960px;margin:0 auto;padding-inline:20px}
+  .top{display:flex;justify-content:space-between;align-items:center;padding-block:16px;gap:12px}
+  .brand{font-weight:700;text-decoration:none;letter-spacing:-.01em;color:var(--fg)}
+  .right{display:flex;align-items:center;gap:18px}
+  .link{color:var(--mute);text-decoration:none}
+  .hero{padding-block:32px 48px}
+  .eyebrow{color:var(--acc);font-weight:600;margin:0 0 8px}
+  h1{font-size:clamp(2rem,8vw,3.5rem);line-height:1.1;letter-spacing:-.03em;margin:0 0 16px}
+  .lede{color:var(--mute);font-size:1.15rem;max-width:36em;margin:0 0 32px}
+  .steps{list-style:none;margin:0 0 32px;padding:0;display:grid;gap:12px}
+  .steps li{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+  .steps h2{font-size:1.1rem;margin:8px 0 4px}
+  .steps p{margin:0;color:var(--mute)}
+  .n{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#10101a;font-weight:700;font-size:.9rem;flex:none}
+  .slot{aspect-ratio:16/9;border:2px dashed var(--line);border-radius:16px;display:grid;place-items:center;align-content:center;gap:12px;background:var(--card);text-align:center;padding:16px}
+  .play{width:56px;height:56px;border-radius:50%;background:var(--acc);position:relative}
+  .play::after{content:"";position:absolute;left:22px;top:16px;border:12px solid transparent;border-left:18px solid #10101a;border-right:0}
+  figcaption{color:var(--mute)}
+  .how,.oss{padding-block:40px;border-top:1px solid var(--line)}
+  h2{font-size:1.6rem;letter-spacing:-.02em;margin:0 0 16px}
+  .how ol{margin:0;padding-left:20px;display:grid;gap:10px}
+  .note{color:var(--mute);font-size:.9rem;margin-top:20px}
+  .oss p{color:var(--mute);margin:0 0 20px}
+  .btn{display:inline-flex;align-items:center;gap:10px;background:var(--acc);color:#10101a;font-weight:600;text-decoration:none;padding:12px 20px;border-radius:12px;border:0}
+  .btn:hover{filter:brightness(1.1)}
+  .btn.small{padding:8px 16px;border-radius:10px}
+  .btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+  .btn[disabled]{opacity:.4;cursor:default;filter:none}
+  .cta-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 36px}
+  footer{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between;padding-block:32px;color:var(--mute);font-size:.9rem;border-top:1px solid var(--line)}
+  footer a{text-decoration:none}
+  @media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}.hero{padding-block:64px}}
+
+  .dash{outline:2px dashed rgba(139,127,255,.7);outline-offset:4px}
+  .sketchbar{position:sticky;top:0;z-index:100;background:#2a2540;color:#d8d3ff;font:13px system-ui;padding:7px 10px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center}
+  .sketchbar span{opacity:.85;margin-right:6px}
+  .sketchbar button{background:transparent;color:#d8d3ff;border:1px solid #5b5390;border-radius:999px;padding:2px 10px;font-size:12px}
+  .sketchbar button.on{background:#d8d3ff;color:#2a2540}
+
+  .signup{max-width:560px;margin:0 auto;padding:16px 20px 72px}
+  .back{background:none;border:0;color:var(--mute);padding:0;margin:0 0 20px}
+  .back:hover{color:var(--fg)}
+  .tl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 28px}
+  .tl div{border-top:3px solid var(--line);padding-top:8px;font-size:.82rem;color:var(--mute);line-height:1.3}
+  .tl div b{display:block;color:var(--fg);font-size:.9rem}
+  .tl div.done{border-color:rgba(139,127,255,.55)}
+  .tl div.now{border-color:var(--acc)}
+  .tl div.now b{color:var(--acc)}
+  .signup h2{font-size:clamp(1.6rem,5vw,2.1rem);margin:0 0 8px}
+  .signup .t{color:var(--mute);margin:0 0 24px}
+  .signup h3{font-size:1.05rem;margin:28px 0 6px;letter-spacing:-.01em}
+  .ghbtn{display:flex;width:100%;justify-content:center;align-items:center;gap:10px;background:var(--fg);color:#0f1115;border:0;border-radius:12px;font-weight:700;font-size:1.05rem;padding:15px 20px}
+  .ghbtn:hover{filter:brightness(.92)}
+  .nogh{border-left:3px solid var(--acc);background:var(--card);padding:12px 16px;border-radius:0 12px 12px 0;color:var(--mute);font-size:.95rem;margin:22px 0 0}
+  .nogh b{color:var(--fg)}
+  .okline{color:var(--ok);font-weight:600;margin:0}
+  .opt{display:flex;gap:12px;width:100%;text-align:left;padding:14px 16px;margin-top:10px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg)}
+  .opt.on{border-color:var(--acc)}
+  .opt b{display:block}
+  .opt small{display:block;color:var(--mute);font-size:.92rem}
+  /* option cards that hold their own controls, with a smooth open/close */
+  .optcard{display:block;padding:0;transition:border-color .2s}
+  .optcard .hd{display:flex;gap:12px;padding:14px 16px;cursor:pointer}
+  .optcard .body{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .28s ease,opacity .22s ease,visibility 0s linear .28s}
+  .optcard.on .body{grid-template-rows:1fr;opacity:1;visibility:visible;transition:grid-template-rows .28s ease,opacity .22s ease .06s,visibility 0s}
+  .optcard .inner{overflow:hidden;min-height:0}
+  .optcard .pad{padding:0 16px 16px 48px}
+  .optcard .pad .tl2{margin-top:10px}
+  .box{width:20px;height:20px;border:1.5px solid #5a6072;border-radius:6px;display:grid;place-items:center;font-size:13px;flex:none;margin-top:2px;color:#10101a}
+  .opt.on .box,.ck.on .box{background:var(--acc);border-color:var(--acc)}
+  /* round radio: pick one or the other (hosting) */
+  .radio .box{border-radius:50%}
+  .radio.on .box{background:var(--acc);border-color:var(--acc);box-shadow:inset 0 0 0 4px var(--bg)}
+  .tl2{color:var(--acc);background:none;border:0;padding:0;text-decoration:underline;font-size:.92rem;margin-top:10px;display:inline-block}
+  input,select{height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg);font:inherit;width:100%}
+  input::placeholder{color:#6b7283}
+  /* dropdown: our own chevron, well inset from the edge */
+  select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:56px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a3a9b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 6l4.5 4.5L12.5 6'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 22px center;background-size:16px 16px}
+  select:focus{outline:none;border-color:var(--acc)}
+  select.ph{color:#6b7283}
+  select option{color:var(--fg)}
+  label.f{display:grid;gap:6px;margin-top:16px;color:var(--mute);font-size:.92rem}
+  .help{color:var(--mute);font-size:.88rem;line-height:1.45;margin-top:2px}
+  .key{display:flex;gap:8px;margin-top:12px}
+  .key .btn{white-space:nowrap}
+  .tabs{display:flex;gap:6px;margin:0}
+  .tabs button{height:36px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mute)}
+  .tabs button.on{background:var(--bg);color:var(--fg);border-color:var(--acc)}
+  .ck{display:flex;gap:12px;margin-top:10px;align-items:flex-start;cursor:pointer}
+  .ck small{display:block;color:var(--mute);font-size:.92rem}
+  .muted{color:var(--mute)}
+  .foot{display:flex;justify-content:space-between;align-items:center;margin-top:28px;gap:8px}
+  .prog{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:20px}
+  .prog .fill2{height:100%;background:var(--acc);width:0;transition:width .35s}
+
+  /* step 5 visual groups */
+  .grp{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:14px}
+  .grp:first-of-type{margin-top:0}
+  .grp h3{margin:0 0 4px;font-size:1.05rem}
+  .grp .sub{color:var(--mute);font-size:.92rem;margin:0}
+  .grp label.f:first-child{margin-top:0}
+  .grp .tabs + label.f{margin-top:16px}
+  .grp .opt{background:var(--bg)}
+  .grp .ck:first-of-type{margin-top:12px}
+  .grp .opt:first-of-type{margin-top:14px}
+
+  /* step 3 explainer */
+  .explain{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px 18px;margin:0 0 22px}
+  .explain div{padding:12px 0;border-top:1px solid var(--line)}
+  .explain div:first-child{border-top:0}
+  .explain b{display:block}
+  .explain span{color:var(--mute);font-size:.95rem}
+  .next{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:10px}
+  .next li{display:flex;gap:12px;align-items:flex-start;color:var(--mute);font-size:.95rem}
+  .next li b{color:var(--fg)}
+  .next .n{width:24px;height:24px;font-size:.8rem;margin-top:1px}
+  .lbl{color:var(--mute);font-size:.82rem;text-transform:uppercase;letter-spacing:.06em;margin:22px 0 0}
+
+  /* board and tour */
+  .boardwrap{max-width:960px;margin:0 auto;padding:8px 20px 60px;position:relative}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .tabs2{display:flex;gap:20px;border-bottom:1px solid var(--line);margin-top:18px}
+  .tabs2 span{padding:8px 0;color:var(--mute)}.tabs2 span.on{color:var(--fg);border-bottom:2px solid var(--acc)}
+  .segs{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:16px}
+  .segs span{padding:6px 14px;color:var(--mute)}.segs span.on{background:var(--card);color:var(--fg)}
+  .empty{border:2px dashed var(--line);border-radius:16px;background:var(--card);padding:48px 20px;text-align:center;margin-top:20px}
+  .empty h3{margin:0 0 6px}
+  .hl{outline:2px solid var(--acc);outline-offset:4px;position:relative;z-index:85;border-radius:12px}
+  .tour{position:absolute;z-index:90;width:300px;background:var(--fg);color:#0f1115;padding:14px 16px;border-radius:14px;font-size:14px;line-height:1.45;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+  .tour b{display:block;margin-bottom:4px;font-size:15px}
+  .tour .tr{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px;font-size:12.5px}
+  .tour button{background:none;color:inherit;border:0}
+  .tour .skip{text-decoration:underline;opacity:.75;margin-left:10px}
+  .tour .bb{height:30px;padding:0 12px;border:1px solid #0f1115;border-radius:8px;margin-left:6px}
+  .tour .b2{background:#0f1115;color:#fff}
+  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80}
+  @media(prefers-reduced-motion:reduce){.optcard .body,.optcard.on .body{transition:none}}
+</style>
+</head>
+<body>
+<div class="sketchbar"><span>Sketch: the whole journey in one style. Dashed = the only additions. Progress bar now says AI provider / Hosting provider.</span>
+  <button data-go="landing" class="on">1 Landing</button><button data-go="s0">2 Sign in</button><button data-go="s1">3 Allow access</button><button data-go="s2">4 Choose your AI</button><button id="sb5">5 Start a project</button><button id="sb5b">5b Existing project</button><button data-go="board">6 Board and tour</button>
+</div>
+
+<!-- 1 Landing: as it is, plus Sign up -->
+<div class="scr" id="landing">
+  <header class="top"><a class="brand" href="#">OpenPocket</a>
+    <div class="right"><a class="link" href="#">GitHub</a><button class="btn small dash" data-go="s0">Sign up</button></div></header>
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Lovable without a keyboard</p>
+      <h1>Build and ship apps by voice, from your phone.</h1>
+      <p class="lede">No computer needed. Secure from idea to production.</p>
+      <div class="cta-row"><button class="btn dash" data-go="s0">Sign up</button></div>
+      <ol class="steps">
+        <li><span class="n">1</span><h2>Start with an idea</h2><p>A sentence is enough: "a booking page for my studio".</p></li>
+        <li><span class="n">2</span><h2>Talk to your phone</h2><p>Agree on the change with your assistant, hands free.</p></li>
+        <li><span class="n">3</span><h2>Get a live app</h2><p>A preview to try, then staging, then production.</p></li>
+      </ol>
+      <figure style="margin:0"><div class="slot"><span class="play"></span><figcaption>30-second demo video coming soon</figcaption></div></figure>
+    </section>
+    <section class="how"><h2>How it works</h2>
+      <ol><li><strong>You talk.</strong> Use Claude or another assistant on your phone to agree on a change.</li>
+        <li><strong>It codes.</strong> OpenPocket runs the work in the cloud on your own repo. No laptop needed.</li>
+        <li><strong>You preview.</strong> Every change gets a link you can open and try.</li>
+        <li><strong>You ship.</strong> Say the word and it moves to staging, then production.</li></ol>
+      <p class="note">Early days: OpenPocket is under active development and parts of this are still planned.</p></section>
+    <section class="oss"><h2>Open source, MIT</h2>
+      <p>Your code stays in your own repo. Read it, fork it, run it yourself.</p>
+      <div class="cta-row" style="margin:0"><button class="btn dash" data-go="s0">Sign up</button><a class="btn ghost" href="#">View on GitHub</a></div></section>
+  </main>
+  <footer><span>OpenPocket · MIT licence · No tracking, no cookies.</span><a href="#">GitHub</a></footer>
+</div>
+
+<!-- 2 Sign in: unchanged -->
+<div class="scr" id="s0" hidden>
+  <header class="top"><a class="brand" href="#" data-go="landing">OpenPocket</a></header>
+  <section class="signup">
+    <button class="back" data-go="landing">&larr; Back</button>
+    <div class="tl" data-step="0"></div>
+    <h2>Sign in with GitHub</h2>
+    <p class="t">We use your GitHub account to know who you are. Nothing in your code changes.</p>
+    <button class="ghbtn" id="gh">
+      <svg width="22" height="22" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      Continue with GitHub
+    </button>
+    <p class="nogh dash"><b>No GitHub account yet?</b> Press Continue anyway. GitHub's sign-in page has a link to create one, and when you are done you come straight back here.</p>
+  </section>
+</div>
+
+<!-- 3 Allow access -->
+<div class="scr" id="s1" hidden>
+  <header class="top"><a class="brand" href="#" data-go="landing">OpenPocket</a></header>
+  <section class="signup">
+    <div class="tl" data-step="1"></div>
+    <h2>Let OpenPocket work on your GitHub projects</h2>
+    <p class="t">Now you choose which of your projects OpenPocket is allowed to work on. You do that on GitHub in one quick step.</p>
+
+    <div class="explain">
+      <div><b>It's a permission on GitHub</b><span>GitHub calls it the OpenPocket GitHub app. Adding it is how you let OpenPocket read your code and make changes to it.</span></div>
+      <div><b>You choose which projects</b><span>OpenPocket can only see and change the projects you pick. Nothing else.</span></div>
+      <div><b>You stay in charge</b><span>It always asks you before anything goes live, and you can remove it any time in your GitHub settings.</span></div>
+    </div>
+
+    <button class="ghbtn" id="inst">
+      <svg width="22" height="22" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      Choose projects on GitHub
+    </button>
+
+    <p class="lbl">What you'll see on GitHub</p>
+    <ol class="next">
+      <li><span class="n">1</span><span><b>GitHub opens a page.</b> It's GitHub's own page, not ours.</span></li>
+      <li><span class="n">2</span><span><b>Pick which projects.</b> Choose your account, then the projects you want OpenPocket to work on.</span></li>
+      <li><span class="n">3</span><span><b>Press Install.</b> You come straight back here.</span></li>
+    </ol>
+
+    <p class="okline" id="instok" style="margin-top:22px" hidden>✓ Done: OpenPocket is allowed to work on your projects</p>
+    <div class="foot"><div></div><button class="btn" id="n1" disabled data-go="s2">Next</button></div>
+  </section>
+</div>
+
+<!-- 4 Choose your AI -->
+<div class="scr" id="s2" hidden>
+  <header class="top"><a class="brand" href="#" data-go="landing">OpenPocket</a></header>
+  <section class="signup">
+    <div class="tl" data-step="2"></div>
+    <h2>Choose which AI does the work</h2>
+    <p class="t">Pick one or both. You can change this later.</p>
+
+    <div class="opt optcard" id="o1">
+      <div class="hd"><span class="box"></span><span><b>GitHub Copilot</b><small>Uses your Copilot plan. No key to paste.</small></span></div>
+      <div class="body"><div class="inner"><div class="pad">
+        <button class="btn ghost small" disabled>Connect GitHub Copilot</button>
+        <div><button class="tl2">How do I get this?</button></div>
+      </div></div></div>
+    </div>
+
+    <div class="opt optcard" id="o2">
+      <div class="hd"><span class="box"></span><span><b>Your own API key</b><small>Checked once, then stored only as a secret in your repo.</small></span></div>
+      <div class="body"><div class="inner"><div class="pad">
+        <label class="f" style="margin-top:0">Provider<select><option>Anthropic (Claude)</option><option>OpenAI (Codex)</option><option>Google Gemini</option></select></label>
+        <div class="key" style="margin-top:12px"><input type="password" placeholder="Paste key"><button class="btn ghost small">Save key</button></div>
+        <button class="tl2">How do I get this?</button>
+      </div></div></div>
+    </div>
+
+    <div class="foot"><button class="btn ghost" data-go="s1">&larr; Back</button><button class="btn" data-go="s3">Next</button></div>
+  </section>
+</div>
+
+<!-- 5 Start a project: three blocks; tabs work; name fills repo and key; task key explained -->
+<div class="scr" id="s3" hidden>
+  <header class="top"><a class="brand" href="#" data-go="landing">OpenPocket</a></header>
+  <section class="signup">
+    <div class="tl" data-step="3"></div>
+    <h2>Start a project</h2>
+
+    <div class="grp">
+      <div class="tabs"><button class="on" data-mode="new">New project</button><button data-mode="existing">Existing project</button></div>
+      <label class="f">Project name<input id="pname" placeholder="Your project name" autocomplete="off"></label>
+      <label class="f" id="newOnly">GitHub repository name<input id="rname" placeholder="your-repo-name" autocomplete="off"><span class="help">A new private repository is made for it on GitHub.</span></label>
+      <label class="f" id="existOnly" hidden>GitHub repository<select id="rsel" class="ph"><option value="">Choose a repository</option><option>my-first-app</option><option>studio-site</option><option>notes-api</option></select><span class="help">OpenPocket works on the repository you pick.</span></label>
+      <label class="f">Task key<input id="tkey" placeholder="e.g. BO" autocomplete="off"><span class="help" id="knote"></span></label>
+    </div>
+
+    <div class="grp">
+      <h3>What are you making?</h3>
+      <p class="sub">Tick all that apply.</p>
+      <div class="ck on"><span class="box">✓</span><span><b>A website</b><small>Opens in a browser</small></span></div>
+      <div class="ck"><span class="box"></span><span><b>A mobile app</b><small>For phones, iPhone and Android</small></span></div>
+      <div class="ck"><span class="box"></span><span><b>A CAD project</b><small>3D models and drawings</small></span></div>
+      <div class="ck"><span class="box"></span><span><b>Something else</b></span></div>
+    </div>
+
+    <div class="grp">
+      <h3>Hosting</h3>
+      <p class="sub">Hosting puts your project online with a test link for every change.</p>
+      <div class="opt optcard radio" id="v1">
+        <div class="hd"><span class="box"></span><span><b>Connect Vercel now</b><small>Test links and going live.</small></span></div>
+        <div class="body"><div class="inner"><div class="pad">
+          <div class="key" style="margin-top:0"><input type="password" placeholder="Paste token"><button class="btn ghost small">Save</button></div>
+          <button class="tl2">How do I get this?</button>
+        </div></div></div>
+      </div>
+      <div class="opt optcard radio" id="v2">
+        <div class="hd"><span class="box"></span><span><b>Skip for now</b><small>You can add hosting later in Admin.</small></span></div>
+        <div class="body"><div class="inner"><div class="pad" style="padding-top:0;padding-bottom:0"></div></div></div>
+      </div>
+    </div>
+
+    <div id="run" hidden><div class="prog"><div class="fill2" id="fill"></div></div><p class="muted" id="runlbl" style="margin:10px 0 0"></p></div>
+    <div class="foot"><button class="btn ghost" data-go="s2">&larr; Back</button><button class="btn" id="start">Start project</button></div>
+  </section>
+</div>
+
+<!-- 6 Board and tour: unchanged -->
+<div class="scr" id="board" hidden>
+  <header class="top"><a class="brand" href="#" data-go="landing">OpenPocket</a><div class="right"><span class="link">Tasks</span></div></header>
+  <div class="boardwrap">
+    <div class="row"><h2 style="margin:0">Tasks</h2><button class="btn" id="create">New task</button></div>
+    <div class="tabs2"><span class="on">Active</span><span>Backlog</span><span>Live</span><span>Archive</span></div>
+    <div class="segs" id="views"><span class="on">List</span><span>Board</span></div>
+    <div class="empty" id="empty"><h3>No tasks yet</h3><p class="muted" style="margin:0">Create your first task here. Say what you want changed and OpenPocket builds it.</p></div>
+  </div>
+  <div class="scrim" id="scrim"></div>
+  <div class="tour" id="tour" role="dialog"></div>
+</div>
+
+<script>
+  var IDS=['landing','s0','s1','s2','s3','board'];
+  var STEPS=[['Sign in','GitHub'],['Allow access','GitHub'],['Choose your AI','AI provider'],['Start a project','Hosting provider']];
+  function tl(el){var s=+el.dataset.step,h='';
+    STEPS.forEach(function(x,n){var st=n<s?'done':n===s?'now':'';h+='<div class="'+st+'"><b>'+(n<s?'✓ ':'')+x[0]+'</b>'+x[1]+'</div>'});el.innerHTML=h}
+  document.querySelectorAll('.tl').forEach(tl);
+  function bar(btn){document.querySelectorAll('.sketchbar button').forEach(function(b){b.classList.toggle('on',b===btn)})}
+  function show(id){IDS.forEach(function(i){document.getElementById(i).hidden=i!==id});
+    document.querySelectorAll('.sketchbar button[data-go]').forEach(function(b){b.classList.toggle('on',b.dataset.go===id)});
+    window.scrollTo(0,0);if(id==='board')tourGo(0);else{document.getElementById('tour').hidden=true;document.getElementById('scrim').hidden=true}}
+  document.querySelectorAll('[data-go]').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.go)})});
+  document.getElementById('gh').onclick=function(){alert('Sketch only: this would open GitHub sign-in, then come back to step 2.');show('s1')};
+  document.getElementById('inst').onclick=function(){alert('Sketch only: GitHub would open here. When you press Install there, you come back to this page.');document.getElementById('instok').hidden=false;document.getElementById('n1').disabled=false};
+  function setCard(card,on){card.classList.toggle('on',on);
+    if(!card.classList.contains('radio'))card.querySelector('.box').textContent=on?'✓':''}
+  /* step 4: pick one or both (square boxes) */
+  ['o1','o2'].forEach(function(id){var card=document.getElementById(id);card.querySelector('.hd').onclick=function(){setCard(card,!card.classList.contains('on'))}});
+  /* step 5 "what are you making": tick any (square boxes) */
+  document.querySelectorAll('.ck').forEach(function(c){c.onclick=function(){var on=c.classList.toggle('on');c.querySelector('.box').textContent=on?'✓':''}});
+  /* step 5 hosting: pick one or the other (round radios); the picked one stays picked */
+  ['v1','v2'].forEach(function(id,i){var card=document.getElementById(id),other=document.getElementById(['v1','v2'][1-i]);
+    card.querySelector('.hd').onclick=function(){setCard(card,true);setCard(other,false)}});
+
+  /* step 5 project details: tabs, and name -> repository name + task key */
+  var pname=document.getElementById('pname'),rname=document.getElementById('rname'),tkey=document.getElementById('tkey'),
+      knote=document.getElementById('knote'),rsel=document.getElementById('rsel'),rDirty=false,kDirty=false;
+  function slug(s){return s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')}
+  function keyOf(s){var w=s.trim().split(/\s+/).filter(Boolean).map(function(x){return x.replace(/[^A-Za-z0-9]/g,'')}).filter(Boolean);
+    if(!w.length)return '';
+    if(w.length>1)return w.slice(0,4).map(function(x){return x[0]}).join('').toUpperCase();
+    return w[0].slice(0,3).toUpperCase()}
+  function note(){var k=tkey.value.trim()||'BO';
+    knote.textContent='The short code in front of every task number in this project, like '+k+'-1, '+k+'-2. You can change it later in project settings.'}
+  pname.addEventListener('input',function(){
+    if(!rDirty)rname.value=slug(pname.value);
+    if(!kDirty)tkey.value=keyOf(pname.value);
+    note()});
+  rname.addEventListener('input',function(){rDirty=rname.value!=='';});
+  tkey.addEventListener('input',function(){kDirty=tkey.value!=='';note()});
+  rsel.addEventListener('change',function(){rsel.classList.toggle('ph',rsel.value==='')});
+  function setMode(mode){
+    document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('on',x.dataset.mode===mode)});
+    document.getElementById('newOnly').hidden=mode!=='new';
+    document.getElementById('existOnly').hidden=mode!=='existing'}
+  document.querySelectorAll('.tabs button').forEach(function(b){b.onclick=function(){setMode(b.dataset.mode)}});
+  note();
+  /* top bar: 5 = New project view, 5b = Existing project view */
+  document.getElementById('sb5').onclick=function(){setMode('new');show('s3');bar(this)};
+  document.getElementById('sb5b').onclick=function(){setMode('existing');show('s3');bar(this)};
+
+  var ST=['Creating your project and its setup pull request','Saving your AI key','Connecting hosting','Your project is ready'];
+  document.getElementById('start').onclick=function(){var b=this;b.disabled=true;document.getElementById('run').hidden=false;var i=0;
+    (function tick(){document.getElementById('runlbl').textContent=ST[i];document.getElementById('fill').style.width=Math.round(i/3*100)+'%';
+      if(i<3){i++;setTimeout(tick,900)}else{setTimeout(function(){b.disabled=false;show('board')},900)}})()};
+  var TOUR=[{t:'',h:'Welcome to OpenPocket',x:"A short look around. You haven't got any tasks yet, so this is quick."},
+    {t:'create',h:'Start a task',x:'Say or type what you want changed. OpenPocket builds it for you.'},
+    {t:'views',h:'List or Board',x:'Switch between List and Board here. List is the default; Board shows your tasks as columns. OpenPocket remembers your choice.'},
+    {t:'empty',h:'Your first task',x:'Create your first task here. Say what you want changed and OpenPocket builds it.'}];
+  function tourGo(n){var tip=document.getElementById('tour'),sc=document.getElementById('scrim');
+    document.querySelectorAll('.hl').forEach(function(e){e.classList.remove('hl')});
+    if(n>=TOUR.length){tip.hidden=true;sc.hidden=true;return}
+    tip.hidden=false;var s=TOUR[n],last=n===TOUR.length-1;sc.hidden=!!s.t;
+    tip.innerHTML='<b>'+s.h+'</b>'+s.x+'<div class="tr"><span>'+(n+1)+' of '+TOUR.length+(last?'':'<button class="skip" id="sk">Skip tour</button>')+'</span><span>'+(n>0?'<button class="bb" id="bk">Back</button>':'')+'<button class="bb b2" id="nx">'+(last?'Done':'Next')+'</button></span></div>';
+    if(!s.t){tip.style.top=(window.scrollY+Math.max(90,window.innerHeight/2-90))+'px';tip.style.left=Math.max(8,(window.innerWidth-300)/2)+'px'}
+    else{var el=document.getElementById(s.t);el.classList.add('hl');var r=el.getBoundingClientRect();
+      tip.style.top=(r.bottom+window.scrollY+14)+'px';tip.style.left=Math.max(8,Math.min(r.left,window.innerWidth-308))+'px'}
+    document.getElementById('nx').onclick=function(){tourGo(n+1)};
+    if(n>0)document.getElementById('bk').onclick=function(){tourGo(n-1)};
+    var sk=document.getElementById('sk');if(sk)sk.onclick=function(){tourGo(TOUR.length)}}
+</script>
+</body>
+</html>
