@@ -1,5 +1,6 @@
 // Features UI and tools (OP #558, plan #554 part 4): the one place the web, the REST routes and MCP read and change features.
 // The engine (releaseengine.ts) does the work; this checks who may, shapes what the screens need and keeps the words plain.
+import { featureWaitingLine } from './featurechecks.js';
 import { loadMembers } from './repos/approvals.js';
 import type { Member } from './approvals.js';
 import { can, type Action, type Role } from './permissions.js';
@@ -30,7 +31,7 @@ export interface FeatureView {
   tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
 }
 export interface FeatureDetail extends FeatureView {
-  rules: { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode; enabled: boolean };
+  rules: { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode };
   path: { id: string; label: string; note: string; current: boolean; done: boolean }[];
   tasks: FeatureTaskView[];
   events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
@@ -111,7 +112,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const queued = r.state === 'open' && r.goOutRequestedAt && busy;
     return {
       ...(await view(r, project.name)),
-      rules: { ...rules, checksMode: fs.checksMode, enabled: fs.enabled },
+      rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
@@ -120,7 +121,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
       branch: r.branch, prNumber: r.prNumber,
-      queueNote: queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null,
+      queueNote: (queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null) ?? ((r.state === 'open' || r.state === 'going_out') ? featureWaitingLine(r.prodState) : null),
     };
   };
 
@@ -225,7 +226,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       return 'Comment added. The team hears about it by their own notification settings.';
     },
     /** The project rules: staging and QA (turning staging off turns QA off) and the checks mode. */
-    setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; enabled?: boolean; train?: boolean }) => {
+    setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; train?: boolean }) => {
       await need(projectId, 'change_project_settings', 'change the project rules');
       await sc.requireProject(projectId);
       const cur = await engine.featureSettings(projectId);
@@ -236,7 +237,6 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
         if (!['full', 'cheap', 'none'].includes(patch.checksMode)) bad('Checks mode is full, cheap or none.');
         out.checks_mode = patch.checksMode;
       }
-      if (patch.enabled !== undefined) out.features_enabled = patch.enabled;
       if (patch.train !== undefined) out.train_enabled = patch.train;
       await setSettings(projectId, out, String(userId));
       return { ...(await engine.featureSettings(projectId)) };

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
+  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, goingOutDecision, NO_RUN_MS, NO_SHA_GRACE_MS, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
 } from './prodlock.js';
 import { boardTask, memoryTrainRepo, tickBatch, finishDeploy, type TrainDeps, type TrainEvent } from './prodtrain.js';
 import { can, ROLES } from './permissions.js';
@@ -138,4 +138,27 @@ test('a green run frees the lock from deploying and from stalled, and the next b
     const next = await boardTask(repo, { projectId: 1, taskId: 2, prNumber: 102, approvedSha: 'h2', checksPending: false, now: t });
     assert.equal(await repo.transition((next as { batchId: number }).batchId, ['open'], 'departing'), 'ok');
   }
+});
+
+test('a going-out feature always frees itself (OP #669 step 1)', () => {
+  const now = 10_000_000;
+  const base = { deploySha: 'abc', goingOutAt: now - 1000, now, run: null, later: null, activeRuns: 0 };
+  // no sha: waits a grace, then is released with a note
+  assert.equal(goingOutDecision({ ...base, deploySha: null }).action, 'wait');
+  assert.equal(goingOutDecision({ ...base, deploySha: null, goingOutAt: now - NO_SHA_GRACE_MS }).action, 'release');
+  // no run: waits, then is released only when nothing is active on GitHub
+  assert.equal(goingOutDecision(base).action, 'wait');
+  assert.equal(goingOutDecision({ ...base, goingOutAt: now - NO_RUN_MS }).action, 'release');
+  assert.equal(goingOutDecision({ ...base, goingOutAt: now - NO_RUN_MS, activeRuns: 1 }).action, 'wait');
+  // cancelled by a newer push is not a failure: the later run decides
+  const cancelled = { status: 'completed', conclusion: 'cancelled' };
+  assert.equal(goingOutDecision({ ...base, run: cancelled, later: { status: 'completed', conclusion: 'success' } }).action, 'live');
+  assert.equal(goingOutDecision({ ...base, run: cancelled, later: { status: 'in_progress', conclusion: null } }).action, 'wait');
+  assert.equal(goingOutDecision({ ...base, run: cancelled, later: { status: 'completed', conclusion: 'failure' } }).action, 'failed');
+  assert.equal(goingOutDecision({ ...base, run: cancelled, activeRuns: 1 }).action, 'wait');
+  assert.equal(goingOutDecision({ ...base, run: cancelled }).action, 'failed');
+  // ordinary verdicts
+  assert.equal(goingOutDecision({ ...base, run: { status: 'completed', conclusion: 'success' } }).action, 'live');
+  assert.equal(goingOutDecision({ ...base, run: { status: 'completed', conclusion: 'failure' } }).action, 'failed');
+  assert.equal(goingOutDecision({ ...base, run: { status: 'waiting', conclusion: null } }).action, 'wait');
 });

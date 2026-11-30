@@ -1,10 +1,9 @@
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { joinAtCreation, ensureSoloRelease, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
-import { releaseLive, startNextInQueue, addFeatureEvent } from './releasefacade.js';
-import { batchOutcome, featureRunVerdict, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
-import { directPlan, SUPERSEDED_NOTE, WAITING_TURN_NOTE, type InFlightBatch, type DirectPlan } from './directdeploy.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
+import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
+import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
 import { needsOwnDatabase } from './sharedpreview.js';
@@ -2408,51 +2407,6 @@ export async function confirmAction(project: Project, key: string, given: string
 const trainOn = async (project: Project): Promise<boolean> => ((await getSettings(project.id).catch(() => null)) ?? defaultSettings()).train_enabled === true;
 const isHeavyTask = (t: Pick<Task, 'kind' | 'kindAlso'>): boolean => !!t.kind && isHeavy({ kind: t.kind, kindAlso: t.kindAlso });
 
-// What is going to prod for a project right now: train batches (not yet left, merging, deploying, stalled) and features going out.
-async function inflightDeploys(project: Project): Promise<InFlightBatch[]> {
-  const out: InFlightBatch[] = [];
-  for (const b of (await trainRepo.nonFinal()).filter((x) => x.projectId === project.id)) {
-    const tasks: InFlightBatch['tasks'] = [];
-    for (const m of await trainRepo.members(b.id)) {
-      if (!(LIVE_MEMBER.includes(m.state) || (m.state === 'merged' && b.status !== 'open'))) continue;
-      const t = await getTask(m.taskId);
-      tasks.push({ id: m.taskId, heavy: !!t && isHeavyTask(t) });
-    }
-    if (tasks.length) out.push({ id: b.id, phase: b.status as InFlightBatch['phase'], tasks });
-  }
-  // A feature going out has its own lock and deploy: a task waits for it in turn, nothing stops it.
-  for (const r of (await listReleases(project.id, { includeSolo: true }).catch(() => [])).filter((x) => x.state === 'going_out')) {
-    const tasks: InFlightBatch['tasks'] = [];
-    for (const rt of await listReleaseTasks(r.id)) {
-      if (rt.state !== 'in_feature') continue;
-      const t = await getTask(rt.taskId);
-      if (t && t.prodState !== 'live') tasks.push({ id: t.id, heavy: isHeavyTask(t) });
-    }
-    if (tasks.length) out.push({ id: -r.id, phase: 'merging', tasks });
-  }
-  return out;
-}
-
-const directPlanFor = async (project: Project, task: Task): Promise<DirectPlan> => directPlan({ id: task.id, heavy: isHeavyTask(task) }, await inflightDeploys(project));
-
-// Latest merge wins: stop the code deploy that is running, free its lock, and say so on its tasks. They go Live with the
-// newer deploy from main (a successful deploy of a descendant of their merge commit counts, `reconcileProd`).
-async function supersedeDeploys(project: Project, by: Task, plan: Extract<DirectPlan, { action: 'supersede' }>): Promise<void> {
-  const repo = repoOf(project);
-  for (const id of plan.batchIds) {
-    const done = await trainRepo.transition(id, ['deploying', 'stalled'], 'done', { finishedAt: Date.now(), result: 'superseded', note: `Replaced by the deploy of task #${by.id}` });
-    if (done !== 'ok') continue;
-  }
-  if (process.env.OPENPOCKET_ENV !== 'preview') {
-    const runs = await github.unfinishedPushRuns(repo, 'deploy.yml', project.defaultBranch).catch(() => []);
-    for (const r of runs) await github.cancelRun(repo, r.id).catch(() => false);
-  }
-  for (const id of plan.ids) {
-    await updateTask(id, { lastNote: SUPERSEDED_NOTE(by.id) }).catch(() => undefined);
-    await addRound({ taskId: id, kind: 'prod', brief: 'Deploy replaced', outcome: 'running', detail: `${SUPERSEDED_NOTE(by.id)} The code deploy was stopped; the new one ships everything on ${project.defaultBranch}.` }).catch(() => undefined);
-  }
-}
-
 // A solo feature (a task with no feature, features on) goes out through the feature engine's going-out step, not the train.
 async function soloGoOut(project: Project, task: Task, releaseId: number): Promise<void> {
   const actor = { userId: project.userId, member: { userId: project.userId, agent: false, role: 'owner' as const, riskLimit: null, kinds: null, legs: null, canOverride: true } };
@@ -2472,20 +2426,13 @@ async function soloGoOut(project: Project, task: Task, releaseId: number): Promi
 async function enqueueProd(project: Project, task: Task, prNumber: number, force: boolean, note = 'Queued to go live', keep: ResumeDeploy | null = null, checksPending = false, why: TransitionWhy = {}) {
   const direct = !(await trainOn(project));
   if (direct) {
-    const rel = await releaseOfTask(task.id);
+    // Every task is in a feature (a solo one when nobody chose): it goes out through the feature engine. Nothing of ours
+    // holds it back or stops another deploy; GitHub queues the production deploys of the project (OP #669).
+    const rel = (await releaseOfTask(task.id)) ?? (await ensureSoloRelease(task.id, project.userId).catch(() => null));
     if (rel?.solo && rel.state === 'open') {
       await soloGoOut(project, task, rel.id);
       return { items: [{ taskId: task.id, title: task.title, prNumber, force, requestedAt: Date.now() }], closesAt: null };
     }
-    const plan = await directPlanFor(project, task);
-    if (plan.action === 'wait') {
-      const pr = await github.findTaskPull(repoOf(project), task.branch, prNumber).catch(() => null);
-      if (pr) {
-        await queueDeployAfter(project, task, pr, force, plan.ids, false);
-        await updateTask(task.id, { lastNote: WAITING_TURN_NOTE(plan.ids) });
-        return { items: [{ taskId: task.id, title: task.title, prNumber, force, requestedAt: Date.now() }], closesAt: null };
-      }
-    } else if (plan.action === 'supersede') await supersedeDeploys(project, task, plan);
   }
   const approvedSha = await github.headSha(repoOf(project), task.branch).catch(() => null);
   // The train is a database row: any instance can run its departure.
@@ -2879,15 +2826,13 @@ export async function deployToProd(taskId: number, code?: string, force = false,
   }
   // Database and workflow deploys go one at a time: instead of refusing, queue it right after the one in progress.
   const heavy = await heavyBlockers(project, task);
-  // Train off: deploys go in turn, so what is on its way to prod now is waited for too (a running code deploy is replaced instead, see enqueueProd).
-  const turn = (await trainOn(project)) ? [] : await directPlanFor(project, task).then((p) => (p.action === 'wait' ? p.ids : []));
-  const hold = [...new Set([...waitFor, ...heavy, ...turn])].sort((a, b) => a - b);
+  const hold = [...new Set([...waitFor, ...heavy])].sort((a, b) => a - b);
   if (hold.length) {
     await queueDeployAfter(project, task, pr, force, hold, !waitFor.length && heavy.length > 0, 'after_live', mergedIds);
     const now = (await getTask(task.id))!;
     if (now.state !== 'awaiting') return `Queued to go live: "${task.title}" on ${project.name}. ${waitFor.length && someMerged ? `${waitPhrase(hold)} already` : `${idsText(hold)} ${hold.length === 1 ? 'was' : 'were'} already live`}, so it went into the prod batch now.`;
     return `Queued to deploy after ${waitFor.length ? waitPhrase(hold) : `${idsText(hold)} ${hold.length === 1 ? 'is' : 'are'} live`}: "${task.title}" on ${project.name}.` +
-      (heavy.length && !waitFor.length ? ' Database and workflow deploys go one at a time, so it waits for the one in progress.' : turn.length && !waitFor.length ? ' Deploys go one at a time, so it waits for the one on its way.' : '') +
+      (heavy.length && !waitFor.length ? ' Database and workflow deploys go one at a time, so it waits for the one in progress.' : '') +
       ` Your approval is kept. When that is so it checks again that the checks pass and the branch is up to date, then deploys by itself. It waits in Awaiting, and you can cancel it there.`;
   }
   const train = await trainOn(project);
@@ -3392,6 +3337,8 @@ export async function ensureTrainJobs(): Promise<number> {
 }
 
 
+const RERUN_NOTE = 'The production deploy failed. Its failed jobs were re-run once';
+
 // OP #647: the prod lock is released from what GitHub says, not only from a report. A deploying or stalled batch whose
 // tasks have a verdict (read from the declared run by reconcileProd) is finished; a going-out feature whose run for the
 // merge commit has ended is released as Live (or back to Building when the run failed). Runs every sweep.
@@ -3435,18 +3382,55 @@ export async function healProdLocks(): Promise<number> {
   for (const r of await goingOutReleases()) {
     try {
       const project = await getProject(r.projectId);
-      if (!project || !r.deploySha) continue;
-      const runs = await github.prodRuns(repoOf(project), project.defaultBranch, r.deploySha, project.contract?.prodWorkflow ?? undefined);
-      const run = pickRun(runs, r.deploySha, new Set(), null, true);
-      const verdict = featureRunVerdict(run);
-      if (verdict === 'live') { await releaseLive(r.id); healed++; }
-      else if (verdict === 'failed') {
+      if (!project) continue;
+      const repo = repoOf(project);
+      const wf = project.contract?.prodWorkflow ?? undefined;
+      let run: Awaited<ReturnType<typeof pickRun>> = null;
+      let later: { status: string; conclusion: string | null } | null = null;
+      if (r.deploySha) {
+        const runs = await github.prodRuns(repo, project.defaultBranch, r.deploySha, wf);
+        run = pickRun(runs, r.deploySha, new Set(), null, true);
+        // A run cancelled by a newer push (or no run of its own) is followed to the newest later run that contains the commit.
+        if (!run || (run.status === 'completed' && run.conclusion === 'cancelled')) {
+          const after = runs.filter((x) => x.headSha !== r.deploySha && (!run || Date.parse(latestStart(x)) >= Date.parse(latestStart(run))))
+            .sort((a, b) => Date.parse(latestStart(b)) - Date.parse(latestStart(a)));
+          for (const x of after.slice(0, 5)) {
+            if (await github.contains(repo, r.deploySha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion }; break; }
+          }
+        }
+      }
+      const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
+      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active });
+      if (d.action === 'wait') {
+        // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
+        const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';
+        if (r.prodState !== ps) await updateFeature(r.id, { prodState: ps });
+      } else if (d.action === 'live') { await releaseLive(r.id); healed++; }
+      else if (d.action === 'failed' && run && run.conclusion === 'failure' && !(await listFeatureEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE))) {
+        // OP #669: a failed deploy gets one automatic re-run of its failed jobs (hiccups); the feature stays out and the sweep reads the new attempt.
+        if (await github.rerunFailedJobs(repo, run.id).catch(() => false)) {
+          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${RERUN_NOTE} (${run.url}). If it fails again the feature is sent back to Building.` });
+        } else {
+          await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
+          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note} (${run.url}) The prod lock was released. Look at the run, then send the feature on again.` });
+          healed++;
+        }
+      } else if (d.action === 'failed') {
         await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
-        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `The production deploy failed${run?.url ? ` (${run.url})` : ''}, so the prod lock was released. Look at the run, then send the feature on again.` });
-        await startNextInQueue(r.projectId);
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note}${run?.url ? ` (${run.url})` : ''} The prod lock was released. Look at the run, then send the feature on again.` });
+        await startWaitingFeatures(r.projectId);
+        healed++;
+      } else if (d.action === 'release') {
+        await updateFeature(r.id, { state: 'open', goingOutAt: null, ...(r.deploySha ? {} : { prodState: null }) });
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
+        await startWaitingFeatures(r.projectId);
         healed++;
       }
     } catch (err) { console.error(`prod lock: feature ${r.id} could not be checked`, err); }
+  }
+  // OP #669: features that asked to go out and are waiting (checks, an earlier feature) are sent on by the sweep too.
+  for (const projectId of await projectsWithQueuedReleases()) {
+    try { if ((await startWaitingFeatures(projectId)).length) healed++; } catch (err) { console.error(`prod lock: queue of project ${projectId} could not start`, err); }
   }
   return healed;
 }
@@ -3464,12 +3448,11 @@ export async function releaseProdLock(projectId: number, userId: number | null):
   if (!project) throw new Error(`There's no project with id ${projectId}.`);
   await healProdLocks();
   const batches = (await trainRepo.nonFinal()).filter((b) => b.projectId === projectId && (b.status === 'deploying' || b.status === 'stalled'));
-  const features = (await goingOutReleases()).filter((r) => r.projectId === projectId);
   let active = 0;
   if (!config.isPreview) {
     active = (await github.unfinishedPushRuns(repoOf(project), project.contract?.prodWorkflow ?? 'deploy.yml', project.defaultBranch)).length;
   }
-  const blocker = releaseLockBlocker({ held: batches.length + features.length > 0, activeRuns: active });
+  const blocker = releaseLockBlocker({ held: batches.length > 0, activeRuns: active });
   if (blocker) return blocker;
   const who = await actorLabel(userId);
   const line = lockReleasedLine(who);
@@ -3481,13 +3464,7 @@ export async function releaseProdLock(projectId: number, userId: number | null):
       freed.push(`the batch with ${merged.map((m) => `#${m.taskId}`).join(', ') || 'no tasks'}`);
     }
   }
-  for (const r of features) {
-    await updateFeature(r.id, { state: 'open', goingOutAt: null });
-    await addFeatureEvent({ releaseId: r.id, projectId, kind: 'moved', actorUserId: userId, body: line });
-    freed.push(`feature #${r.number}`);
-  }
   await wakeOpenBatch(projectId);
-  if (features.length) await startNextInQueue(projectId);
   return `Released the prod lock (${freed.join(' and ')}). ${line}`;
 }
 

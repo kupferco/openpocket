@@ -1,12 +1,13 @@
 // Features engine (OP #555, plan #554 part 1): the work. Pure rules are in releases.ts, storage in repos/releases.ts.
 // Everything that touches GitHub goes through `GitOps`, so the flows are tested with a fake and the real one is `githubOps`.
-// Nothing here runs unless the project's setting `features_enabled` is on, so existing projects do not change.
+// Features are always on for every project (OP #669): there is no switch.
+import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
 import * as gh from './github.js';
 import { getProject } from './repos/projects.js';
 import {
-  addReleaseEvent, addTaskToRelease, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
+  addReleaseEvent, addTaskToRelease, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
   releaseOfTask, removeTaskFromRelease, setReleaseTaskState, updateRelease, type Release,
 } from './repos/releases.js';
 import { getLayeredSettings } from './repos/settings.js';
@@ -17,7 +18,7 @@ import {
 } from './staging.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanFeatureComment, cleanReason, featureCommentEvent, featureRevertPlan,
-  featureRevertTitle, goingOutBlocker, mergeMessage, nextHeldBy, nextToGoOut, releaseBranch, revertTitle, soloTitle, takeOutPlan,
+  featureRevertTitle, mergeMessage, nextHeldBy, releaseBranch, revertTitle, soloTitle, takeOutPlan,
   type ChecksMode, type ChecksResult, type FeatureCommentEvent,
 } from './releases.js';
 
@@ -36,6 +37,8 @@ export interface GitOps {
   comment(repo: Repo, pr: number, body: string): Promise<void>;
   /** The paths a task's pull request changes, for the agent's never-approve list. Empty when unknown. */
   files(repo: Repo, prNumber: number): Promise<string[]>;
+  /** The checks of a commit (null when GitHub did not answer). Optional: a missing reader skips the gate. */
+  checks?(repo: Repo, sha: string): Promise<{ total: number; passed: number; failed: string[]; pending: string[] } | null>;
 }
 
 export const githubOps: GitOps = {
@@ -47,6 +50,7 @@ export const githubOps: GitOps = {
   revertMerge: gh.revertMergeCommit,
   comment: gh.commentOnPull,
   files: async (repo, n) => (await gh.pullFiles(repo, n))?.map((f) => f.path) ?? [],
+  checks: gh.readChecks,
 };
 
 export interface EngineDeps {
@@ -68,12 +72,12 @@ export interface Actor { userId: number | null; member: Member }
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 
-export interface FeatureSettings { enabled: boolean; useStaging: boolean; requireQa: boolean; checksMode: ChecksMode }
+export interface FeatureSettings { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode }
 
 export async function featureSettings(projectId: number): Promise<FeatureSettings> {
   const s = (await getLayeredSettings(projectId))?.settings ?? {};
   const useStaging = s.use_staging === true;
-  return { enabled: s.features_enabled === true, useStaging, requireQa: useStaging && s.require_qa === true, checksMode: (s.checks_mode as ChecksMode) ?? 'full' };
+  return { useStaging, requireQa: useStaging && s.require_qa === true, checksMode: (s.checks_mode as ChecksMode) ?? 'full' };
 }
 
 // ---- Making features and solo features ----------------------------------------------------------------------------
@@ -84,7 +88,6 @@ export async function createFeature(projectId: number, title: string, actor: Act
   if (!name) throw new Error('A feature needs a name.');
   const project = await getProject(projectId);
   if (!project) throw new Error('No such project.');
-  if (!(await featureSettings(projectId)).enabled) throw new Error('Features are not switched on for this project.');
   const r = await createRelease(projectId, name, { userId: actor.userId, branchFor: (n) => releaseBranch(n, name), targetBranch: project.defaultBranch });
   for (const id of taskIds) {
     const res = await addTask(r.id, id, actor);
@@ -95,18 +98,29 @@ export async function createFeature(projectId: number, title: string, actor: Act
 
 /**
  * Every task of a project that uses features has a feature: one made without a choice gets a solo one (a feature of one),
- * hidden in the Features list and shown in History as a one-task feature deploy. Does nothing when features are off.
+ * hidden in the Features list and shown in History as a one-task feature deploy.
  */
 export async function ensureSoloRelease(taskId: number, userId: number | null = null): Promise<Release | null> {
   const task = await getTask(taskId);
   if (!task) return null;
-  if (!(await featureSettings(task.projectId)).enabled) return null;
   const existing = await releaseOfTask(taskId);
   if (existing) return existing;
   const project = await getProject(task.projectId);
   const r = await createRelease(task.projectId, soloTitle(task.title), { solo: true, userId, branchFor: (n) => releaseBranch(n, task.title), targetBranch: project?.defaultBranch ?? null });
   await addTaskToRelease(r.id, task.projectId, taskId);
   return r;
+}
+
+/** OP #669: every open task made while the switch was off gets its solo feature. Safe to run twice (and on two instances). */
+export async function backfillSoloReleases(): Promise<number> {
+  const made = await withBackfillLock(async () => {
+    let n = 0;
+    for (const id of await openTasksWithoutRelease()) {
+      try { if (await ensureSoloRelease(id)) n++; } catch (err) { console.error(`solo feature backfill failed for task ${id}`, err); }
+    }
+    return n;
+  });
+  return made ?? 0;
 }
 
 // ---- Joining and leaving --------------------------------------------------------------------------------------------
@@ -262,7 +276,7 @@ export async function takeOut(taskId: number, actor: Actor, deps: EngineDeps, re
 
 /**
  * Next to prod: the feature PR merges into the target branch (a merge commit) and the normal pipeline deploys it.
- * Only one feature of a project goes out at a time; a second one is queued and starts when the first is live.
+ * Several features may go out close together: they merge one after the other and GitHub queues their deploys (OP #669).
  * With staging on the stage chain decides (`prodBlocker`): QA-required features need QA's approval first; with QA off the
  * feature may skip staging (`skipStaging`: prod first, then staging catches up). Going out frees the staging slot.
  */
@@ -280,14 +294,39 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
-  const all = await listReleases(r.projectId, { includeSolo: true });
-  const blocker = goingOutBlocker(all.map(view), r.id);
-  if (blocker || !(await claimGoingOut(r.id, r.projectId))) {
-    await updateRelease(r.id, { goOutRequestedAt: new Date(), stagingState: r.stagingState === 'queued' ? null : r.stagingState, stagingRequestedAt: null });
-    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor.userId, reason, body: blocker ?? 'Waiting for the feature that is going out.' });
+  const gate = await checksGate(r, project, deps);
+  if (gate?.action === 'failed') {
+    await updateRelease(r.id, { goOutRequestedAt: null, prodState: null });
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor.userId, reason, body: gate.line });
+    return fail(gate.line);
+  }
+  if (gate?.action === 'wait') {
+    await markWaitingForChecks(r, actor.userId, reason, gate.line);
     return { ok: true, queued: true };
   }
+
+  // No lock of ours: GitHub's `deploy-production` concurrency group queues the deploys of one project (OP #669).
+  // The claim is per feature only: a second tap on the same feature cannot start it twice.
+  if (!(await claimGoingOut(r.id))) return fail('This feature is already going out.');
   return startGoingOut(r, project, actor, deps, reason);
+}
+
+/** The checks of the feature branch head (a solo feature is its one task, which passed its own checks). Null: nothing to wait for. */
+async function checksGate(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, deps: EngineDeps): Promise<FeatureChecksGate | null> {
+  if (r.solo || !deps.git.checks) return null;
+  const repo = repoOf(project);
+  const head = await deps.git.headSha(repo, r.branch);
+  if (!head) return null;
+  const c = await deps.git.checks(repo, head);
+  if (!c) return { action: 'wait', line: 'Could not read the feature branch’s checks from GitHub yet. It goes out by itself when they pass.' };
+  return featureChecksGate({ ...c, requestedAt: r.goOutRequestedAt ? Date.parse(r.goOutRequestedAt) : null, now: Date.now() });
+}
+
+/** Asked to go out, but the checks are not done: it stays asked (the sweep sends it on), and says what it waits for once. */
+async function markWaitingForChecks(r: Release, userId: number | null, reason: string | null, line: string): Promise<void> {
+  const first = r.prodState !== 'checking';
+  await updateRelease(r.id, { goOutRequestedAt: r.goOutRequestedAt ? new Date(r.goOutRequestedAt) : new Date(), prodState: 'checking', stagingState: r.stagingState === 'queued' ? null : r.stagingState, stagingRequestedAt: null });
+  if (first) await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: userId, reason, body: line });
 }
 
 async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps, reason: string | null): Promise<Outcome<{ queued?: boolean; sha?: string | null }>> {
@@ -299,6 +338,13 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
     if (!merged.ok) {
       await updateRelease(r.id, { state: 'open', goingOutAt: null });
       if (merged.conflict) {
+        // Main moved (another feature landed first): bring it into the feature branch once, then wait for the checks and go again.
+        const upd = await deps.git.mergeBranch(repo, r.branch, target, `Merge ${target} into feature #${r.number}`).catch(() => ({ result: 'error' as const }));
+        if (upd.result === 'merged') {
+          await updateRelease(r.id, { goOutRequestedAt: new Date(), prodState: 'checking' });
+          await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor?.userId ?? null, body: `${target} moved on. It was merged into the feature branch; the feature goes out by itself when its checks pass.` });
+          return { ok: true, queued: true };
+        }
         await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, body: merged.message });
         return fail(`The feature conflicts with ${target}. Bring ${target} into the feature branch and try again.`, true);
       }
@@ -325,21 +371,33 @@ export async function releaseLive(releaseId: number, deps: EngineDeps): Promise<
     const t = rt.state === 'in_feature' ? await getTask(rt.taskId) : null;
     if (t) await deps.taskLive(t, r, r.deploySha ?? '');
   }
-  return { next: await startNextInQueue(r.projectId, deps) };
+  return { next: (await startWaitingFeatures(r.projectId, deps))[0] ?? null };
 }
 
-/** The earliest feature that asked to go out starts, when none is going out. Called after Live and by the sweep. */
-export async function startNextInQueue(projectId: number, deps: EngineDeps): Promise<number | null> {
+/**
+ * Features that asked to go out and wait only for their checks start, oldest request first. Called by the sweep and after a
+ * feature is live. Nothing else holds them: several features go out one after the other and GitHub queues their deploys.
+ */
+export async function startWaitingFeatures(projectId: number, deps: EngineDeps): Promise<number[]> {
   const project = await getProject(projectId);
-  if (!project) return null;
-  const next = nextToGoOut((await listReleases(projectId, { includeSolo: true })).map(view));
-  if (!next || !(await claimGoingOut(next.id, projectId))) return null;
-  const r = (await getRelease(next.id))!;
-  const res = await startGoingOut(r, project, null, deps, null);
-  return res.ok ? next.id : null;
+  if (!project) return [];
+  const waiting = (await listReleases(projectId, { includeSolo: true })).filter((x) => x.state === 'open' && x.goOutRequestedAt)
+    .sort((a, b) => Date.parse(a.goOutRequestedAt!) - Date.parse(b.goOutRequestedAt!) || a.id - b.id);
+  const started: number[] = [];
+  for (const queued of waiting) {
+    const gate = await checksGate(queued, project, deps);
+    if (gate?.action === 'failed') {
+      await updateRelease(queued.id, { goOutRequestedAt: null, prodState: null });
+      await addReleaseEvent({ releaseId: queued.id, projectId, kind: 'moved', body: gate.line });
+      continue;
+    }
+    if (gate?.action === 'wait') { await markWaitingForChecks(queued, null, null, gate.line); continue; }
+    if (!(await claimGoingOut(queued.id))) continue;
+    const res = await startGoingOut((await getRelease(queued.id))!, project, null, deps, null);
+    if (res.ok) started.push(queued.id);
+  }
+  return started;
 }
-
-const view = (r: Release) => ({ id: r.id, number: r.number, state: r.state, solo: r.solo, goOutRequestedAt: r.goOutRequestedAt });
 
 // ---- Whole-feature revert --------------------------------------------------------------------------------------------
 
@@ -406,7 +464,6 @@ export async function requestStaging(releaseId: number, actor: Actor, deps: Engi
   const project = await getProject(r.projectId);
   if (!project) return fail('No such project.');
   const fs = await featureSettings(r.projectId);
-  if (!fs.enabled) return fail('Features are not switched on for this project.');
   if (!fs.useStaging) return fail('This project does not use staging. Next goes straight to prod.');
   if (r.stagingState === 'queued') return fail('This feature already waits for staging.');
   if (r.state !== 'open' || r.stage !== 'building') return fail(r.stagingState === 'on_staging' ? 'This feature is already on staging.' : 'This feature is not building any more.');

@@ -14,6 +14,7 @@ import { syncPreviewHostVariables } from './previewtasklinkwire.js';
 import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
+import { backfillSoloReleases } from './releaseengine.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
 import { handleMcp } from './mcp.js';
@@ -159,6 +160,7 @@ await backfillAllRounds().catch((err) => console.error('round backfill failed', 
 await backfillKinds().catch((err) => console.error('kind backfill failed', err));
 await backfillAgentManual().catch((err) => console.error('manual backfill failed', err));
 await backfillRequests().catch((err) => console.error('request backfill failed', err));
+await backfillSoloReleases().catch((err) => console.error('solo feature backfill failed', err));
 if (config.isPreview) {
   const seeded = await seedPreview(pool, process.env.SEED_REV ?? 'dev');
   console.log(seeded ? 'Preview database seeded' : 'Preview database already seeded for this revision');

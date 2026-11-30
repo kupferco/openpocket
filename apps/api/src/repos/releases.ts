@@ -140,12 +140,14 @@ export async function releaseComments(releaseId: number): Promise<{ body: string
   return rows.map((r: Row) => ({ body: r.body as string, createdAt: (r.created_at as Date).toISOString() }));
 }
 
-/** Claims the going-out slot in one statement: only when no other feature of the project is going out. */
-export async function claimGoingOut(releaseId: number, projectId: number): Promise<boolean> {
+/**
+ * Marks one feature as going out, in one statement, so a double tap or two instances start it once. It is not a lock on the
+ * project: GitHub's production concurrency group serialises the deploys (OP #669).
+ */
+export async function claimGoingOut(releaseId: number): Promise<boolean> {
   const { rowCount } = await pool.query(
-    `UPDATE releases SET state = 'going_out', going_out_at = now(), updated_at = now()
-     WHERE id = $1 AND state = 'open' AND NOT EXISTS (SELECT 1 FROM releases WHERE project_id = $2 AND state = 'going_out')`,
-    [releaseId, projectId],
+    `UPDATE releases SET state = 'going_out', going_out_at = now(), updated_at = now() WHERE id = $1 AND state = 'open'`,
+    [releaseId],
   );
   return (rowCount ?? 0) > 0;
 }
@@ -176,4 +178,32 @@ export async function claimStagingSlot(releaseId: number, projectId: number): Pr
 export async function goingOutReleases(): Promise<Release[]> {
   const { rows } = await pool.query(`SELECT * FROM releases WHERE state = 'going_out' ORDER BY going_out_at`);
   return rows.map(rel);
+}
+
+/** Projects with a feature that asked to go out and has not started (waiting for checks or for an earlier one). */
+export async function projectsWithQueuedReleases(): Promise<number[]> {
+  const { rows } = await pool.query(`SELECT DISTINCT project_id FROM releases WHERE state = 'open' AND go_out_requested_at IS NOT NULL`);
+  return rows.map((r: Row) => Number(r.project_id));
+}
+
+/**
+ * OP #669 backfill: open tasks with no feature (made while the old switch was off). One at a time under an advisory lock,
+ * so two instances starting together make one solo feature each task, and a second run finds nothing to do.
+ */
+export async function withBackfillLock<T>(fn: () => Promise<T>): Promise<T | null> {
+  const c = await pool.connect();
+  try {
+    const { rows } = await c.query(`SELECT pg_try_advisory_lock(669001) AS ok`);
+    if (!rows[0]?.ok) return null;
+    try { return await fn(); } finally { await c.query(`SELECT pg_advisory_unlock(669001)`); }
+  } finally { c.release(); }
+}
+
+export async function openTasksWithoutRelease(): Promise<number[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id FROM tasks t
+      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.release_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.task_id = t.id)
+      ORDER BY t.id`);
+  return rows.map((r: Row) => Number(r.id));
 }
