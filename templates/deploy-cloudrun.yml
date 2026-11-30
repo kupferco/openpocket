@@ -377,11 +377,11 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The approval gate. Settings → Environments → production → Required
-    # reviewers. Without a reviewer set, this job deploys without waiting; the
-    # one-time setup adds one. To opt out for an app, set OpenPocket's prod_approval
-    # to voice_confirm and delete this line.
-    environment: production
+    # The approval gate. OpenPocket sets the repo variable OPENPOCKET_PROD_ENVIRONMENT from
+    # the project's "Final production approval": "production" (Settings → Environments →
+    # production → Required reviewers, a second approval on GitHub) or an environment without
+    # reviewers ("OpenPocket approval is enough"). Unset keeps "production".
+    environment: ${{ vars.OPENPOCKET_PROD_ENVIRONMENT || 'production' }}
     permissions:
       contents: read
       id-token: write
