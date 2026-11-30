@@ -48,7 +48,7 @@ async function taskVersions(projectId: number): Promise<VersionTask[]> {
   return rows.map((t) => {
     const ended = t.archived || t.prod_state === 'live' || t.state === 'merged' || t.state === 'closed';
     const stage = ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'stopped'].includes(t.state) ? 'ready' : ['queued', 'working', 'awaiting_push', 'prod_queued'].includes(t.state) ? 'in_progress' : 'other';
-    return { taskId: Number(t.id), number: Number(t.project_number ?? t.id), title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
+    return { taskId: Number(t.id), number: Number(t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
   });
 }
 
@@ -125,7 +125,7 @@ export interface PreviewRoutes {
   domain: string;
   // Where the agent sends a browser without a cookie: OpenPocket signs the user in and comes back with a link.
   opener: string | null;
-  projects: { projectId: number; label: string; repo: string; versions: { taskId: number; number: number; title: string; feature?: boolean }[] }[];
+  projects: { projectId: number; label: string; repo: string; versions: { taskId: number; number: number; legacy?: number; title: string; feature?: boolean }[] }[];
 }
 
 // Stopped by hand and not opened since.
@@ -179,7 +179,7 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
       const code = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [pid])).rows[0]?.code ?? null;
       (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, projects: [] }).projects.push({
         projectId: pid, repo, label: projectLabel(code, pid, codes),
-        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, title: v.label.replace(/^#\d+ /, '').replace(/^Whole feature #\d+ /, ''), ...(v.kind === 'feature' ? { feature: true } : {}) })),
+        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^#\d+ /, '').replace(/^Whole feature #\d+ /, ''), ...(v.kind === 'feature' ? { feature: true } : {}) })),
       });
     }
     if (m.preview_key) await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb);
