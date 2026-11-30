@@ -3,7 +3,7 @@ import type { ChecksMode } from './releases.js';
 import { joinAtCreation, ensureSoloRelease, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
 import { releaseOfTask, goingOutReleases, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
 import { releaseLive, startNextInQueue, addFeatureEvent } from './releasefacade.js';
-import { batchOutcome, featureRunVerdict, releaseLockBlocker, lockReleasedLine } from './prodlock.js';
+import { batchOutcome, featureRunVerdict, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { directPlan, SUPERSEDED_NOTE, WAITING_TURN_NOTE, type InFlightBatch, type DirectPlan } from './directdeploy.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
@@ -3404,8 +3404,26 @@ export async function healProdLocks(): Promise<number> {
       for (const t of await load()) {
         if (t.state === 'merged' && t.prodState !== 'live' && t.prodState !== 'failed') await reconcileProd(t, project).catch((err) => console.error(`prod lock: reading the run of task ${t.id} failed`, err));
       }
-      const outcome = batchOutcome(await load());
-      if (outcome && await finishTrainDeploy(trainRepo, b.id, outcome, Date.now(), outcome === 'failed' ? 'The prod deploy failed' : undefined)) {
+      let outcome = batchOutcome(await load());
+      let note = outcome === 'failed' ? 'The prod deploy failed' : undefined;
+      // OP #659: the declared run for the batch's deploy commit is the verdict too, whatever the tasks say (one already
+      // Live by another route, or never matched to the run). A finished green run frees the lock; the tasks follow.
+      if (!outcome && b.deploySha) {
+        const runs = await github.prodRuns(repoOf(project), project.defaultBranch, b.deploySha, project.contract?.prodWorkflow ?? undefined);
+        const v = featureRunVerdict(pickRun(runs, b.deploySha, new Set(), null, true));
+        if (v === 'live') { outcome = 'live'; note = 'The production run for the deploy commit finished green'; }
+        else if (v === 'failed') { outcome = 'failed'; note = 'The prod deploy failed'; }
+      }
+      // A stalled batch with no production run active on GitHub is released after a grace period (see stalledReleasable).
+      if (!outcome && b.status === 'stalled') {
+        const ms = (project.trainDeployDeadlineSeconds ?? 1200) * 1000;
+        const active = (await github.unfinishedPushRuns(repoOf(project), project.contract?.prodWorkflow ?? 'deploy.yml', project.defaultBranch)).length;
+        if (stalledReleasable({ mergedAt: b.mergedAt, deadlineMs: ms, now: Date.now(), activeRuns: active })) {
+          outcome = 'failed';
+          note = 'No deploy report and no production run active on GitHub; the lock was released by itself. Its tasks are not confirmed live.';
+        }
+      }
+      if (outcome && await finishTrainDeploy(trainRepo, b.id, outcome, Date.now(), note)) {
         healed++;
         await wakeOpenBatch(b.projectId);
       }
