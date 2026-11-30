@@ -3,7 +3,7 @@
 - Task: #632
 - Title: Why running task shows Needs action
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=632
+- Link: ?task=632
 
 ## Summary
 The board and `list_tasks` group a task only from the stored `tasks.run_active` flag and `state`; a follow-up that runs on an owner machine is "running" only because an open `runner_jobs` row exists, and nothing puts `run_active` back to true from that job, so any write that leaves the flag false makes the card fall into Needs action while `task_status` (which reads the open job live) still says Working. I am sure of this gap in the code, but I could not see task 631's data or logs, so which write cleared the flag in this case is a guess.

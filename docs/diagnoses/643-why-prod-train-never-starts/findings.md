@@ -3,7 +3,7 @@
 - Task: #643
 - Title: Why prod train never starts
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=643
+- Link: ?task=643
 
 ## Summary
 Tasks 587 and 634 sit on an `open` prod batch whose countdown is over but which cannot leave, and the only thing in the code that can hold an open batch past its window with nothing running on GitHub is the project's prod lock (an earlier batch still `deploying` or `stalled`), a tick that is not running, or a smart-wait on pending checks; the panel text hides which one it is.
