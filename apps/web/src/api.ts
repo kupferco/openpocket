@@ -118,7 +118,7 @@ export interface Task {
   checksChip?: string | null;
   hostOffline?: { prompt: string; options: { id: 'github' | 'wait'; label: string }[]; choice: 'github' | 'wait' | null } | null;
   // OP #596: a version failed to start on the preview machine; the person chooses, nothing moves to GitHub without a yes.
-  startFailure?: { title: string; why: string; note: string; options: { id: 'github' | 'machine'; label: string }[] } | null;
+  startFailure?: { title: string; why: string; log?: string; note: string; options: { id: 'github' | 'machine' | 'approve'; label: string }[] } | null;
   // Why a new run is held by a usage limit ("Paused: monthly usage limit reached"), else null.
   usagePause?: string | null;
   stuck?: { what: string; marked: boolean; button: string } | null;
@@ -544,7 +544,7 @@ export const api = {
   taskModels: (id: number) => call<{ task: Pick<Task, 'models'> }>(`/tasks/${id}`),
   requestFullCheck: (id: number) => call<{ text: string }>(`/tasks/${id}/full-check`, { method: 'POST' }),
   setChecksMode: (id: number, mode: 'full' | 'cheap' | 'none' | null) => call<{ text: string }>(`/tasks/${id}/checks-mode`, { method: 'POST', body: JSON.stringify({ mode }) }),
-  answerStartFailure: (id: number, choice: 'github' | 'machine') => call<{ text: string }>(`/tasks/${id}/start-failure`, { method: 'POST', body: JSON.stringify({ choice }) }),
+  answerStartFailure: (id: number, choice: 'github' | 'machine' | 'approve') => call<{ text: string }>(`/tasks/${id}/start-failure`, { method: 'POST', body: JSON.stringify({ choice }) }),
   answerHostOffline: (id: number, choice: 'github' | 'wait') => call<{ text: string }>(`/tasks/${id}/host-offline`, { method: 'POST', body: JSON.stringify({ choice }) }),
   setPreviewChoice: (id: number, preview: boolean | null) => call<{ text: string }>(`/tasks/${id}/preview-choice`, { method: 'POST', body: JSON.stringify({ preview }) }),
   rerunPreview: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-preview`, { method: 'POST' }),

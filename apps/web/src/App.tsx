@@ -420,6 +420,16 @@ function RoundLine({ task }: { task: Task }) {
 
 // OP #557 (fast mode): the checks chip ("cheap checks", "no checks"), a way to change it for this task, and the question asked when the
 // preview machine is offline. Shown only for projects served by a preview machine or a task that has its own choice.
+// OP #666: the last lines of the preview's log, with a button that copies them.
+function StartLog({ log }: { log: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div data-start-log="1">
+      <pre className="small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: '40vh', overflow: 'auto' }}>{log}</pre>
+      <Btn onClick={() => { void navigator.clipboard?.writeText(log).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy log'}</Btn>
+    </div>
+  );
+}
 function FastMode({ task, onDone }: { task: Task; onDone: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const off = task.hostOffline ?? null;
@@ -433,6 +443,7 @@ function FastMode({ task, onDone }: { task: Task; onDone: (m: string) => void })
         <Modal title={failed.title} onClose={() => setDismissed(true)}>
           <div role="alert" data-start-failure="1">
             <p>{failed.why}</p>
+            {failed.log ? <StartLog log={failed.log} /> : null}
             <p className="muted small">{failed.note}</p>
             <div className="actions">
               {failed.options.map((o) => (

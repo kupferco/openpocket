@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun } from '../openpocket-agent.mjs';
+import { join, resolve } from 'node:path';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun } from '../openpocket-agent.mjs';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
 
@@ -36,9 +36,9 @@ test('dev server command per tool', () => {
 test('a start script in the repo wins over package.json scripts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'op-start-'));
   try {
-    assert.throws(() => startCommand(dir, 44001), /no \.openpocket\/dev\.sh and no package\.json/);
+    assert.throws(() => startCommand(dir, 44001), /Nothing to start: this version has no \.openpocket\/dev\.sh.*no package\.json/);
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { build: 'x' } }));
-    assert.throws(() => startCommand(dir, 44001), /no \.openpocket\/dev\.sh, and no dev or start script/);
+    assert.throws(() => startCommand(dir, 44001), /Nothing to start: no \.openpocket\/dev\.sh.*no "dev" or "start" script/);
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
     assert.equal(startCommand(dir, 44001).cmd, 'npm');
     mkdirSync(join(dir, '.openpocket'));
@@ -457,4 +457,53 @@ test('the switcher carries the old per-project number so old ?task= links still 
   const state = switcherState(project, new Map(), 'p.example.com');
   assert.deepEqual(state.map((v) => [v.number, v.legacy]), [[639, 468], [700, null]]);
   assert.ok(state[0].host.startsWith('t639--pond.'));
+});
+
+// OP #666 steps 1 and 3, with a fake project (a real git repo whose default branch has the start script) and a fake host (git as a function).
+const gitIn = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
+const fakeGit = async (dir, args) => gitIn(dir, ...args);
+
+test('a version without .openpocket/dev.sh runs the one from the default branch, never committed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'op-fake-'));
+  try {
+    const repo = join(root, 'proj');
+    mkdirSync(join(repo, '.openpocket'), { recursive: true });
+    gitIn(root, 'init', '-q', '-b', 'main', repo);
+    gitIn(repo, 'config', 'user.email', 'a@b.c'); gitIn(repo, 'config', 'user.name', 'x');
+    writeFileSync(join(repo, 'a.txt'), '1'); gitIn(repo, 'add', '.'); gitIn(repo, 'commit', '-qm', 'old');
+    gitIn(repo, 'branch', 'old-version');
+    writeFileSync(join(repo, '.openpocket', 'dev.sh'), '#!/usr/bin/env bash\necho started'); gitIn(repo, 'add', '.'); gitIn(repo, 'commit', '-qm', 'script');
+    const old = join(root, 'old');
+    gitIn(repo, 'worktree', 'add', '--detach', old, 'old-version');
+    assert.equal(existsSync(join(old, '.openpocket', 'dev.sh')), false);
+    assert.throws(() => startCommand(old, 44001), /Nothing to start/);
+    const exclude = resolve(old, gitIn(old, 'rev-parse', '--git-path', 'info/exclude'));
+    const copied = await provideStartScript(old, () => fakeGit(repo, ['show', 'main:.openpocket/dev.sh']), exclude);
+    assert.equal(copied, true);
+    assert.equal(startCommand(old, 44001).cmd, 'bash');
+    assert.equal(gitIn(old, 'status', '--porcelain'), '', 'the copied script is not a change in the version');
+    // A version with its own script keeps it; a project with no script anywhere falls through to package.json.
+    assert.equal(await provideStartScript(old, async () => 'other'), false);
+    assert.equal(readFileSync(join(old, '.openpocket', 'dev.sh'), 'utf8').includes('started'), true);
+    const bare = mkdtempSync(join(tmpdir(), 'op-bare-'));
+    assert.equal(await provideStartScript(bare, async () => { throw new Error('not on branch'); }), false);
+    writeFileSync(join(bare, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+    assert.equal(startCommand(bare, 44001).cmd, 'npm');
+    rmSync(bare, { recursive: true, force: true });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a version folder with files but no valid git checkout is detected, and a real one is not', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'op-fake-'));
+  try {
+    const broken = join(root, 'broken');
+    mkdirSync(broken); writeFileSync(join(broken, 'x.txt'), 'files without .git');
+    // git would look in the parent folders: the fake host's temp folder is not inside a repository.
+    assert.equal(await checkoutIsValid(broken, async (d, a) => { if (!existsSync(join(d, '.git'))) throw new Error('fatal: not a git repository'); return fakeGit(d, a); }), false);
+    assert.equal(await checkoutIsValid(join(root, 'missing'), fakeGit), false);
+    const good = join(root, 'good');
+    gitIn(root, 'init', '-q', good); gitIn(good, 'config', 'user.email', 'a@b.c'); gitIn(good, 'config', 'user.name', 'x');
+    writeFileSync(join(good, 'f'), '1'); gitIn(good, 'add', '.'); gitIn(good, 'commit', '-qm', 'c');
+    assert.equal(await checkoutIsValid(good, fakeGit), true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

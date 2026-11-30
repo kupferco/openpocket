@@ -1214,8 +1214,8 @@ function build(sc: Scope): McpServer {
       title: 'Answer the preview start failure warning',
       description:
         'A version failed to start on the preview machine and the task asks what to do. choice "github" builds the preview on GitHub instead (slower, costs Actions minutes); ' +
-        'choice "machine" keeps trying on the machine for this round. Nothing moves to GitHub without a yes: never choose for the user, ask them first.',
-      inputSchema: { task_id: z.number().int(), choice: z.enum(['github', 'machine']) },
+        'choice "machine" keeps trying on the machine for this round; choice "approve" records that the owner approves without a preview and then shows the normal approve options. Nothing moves to GitHub and nothing is approved without a yes: never choose for the user, ask them first.',
+      inputSchema: { task_id: z.number().int(), choice: z.enum(['github', 'machine', 'approve']) },
     },
     async ({ task_id, choice }) => {
       try {
