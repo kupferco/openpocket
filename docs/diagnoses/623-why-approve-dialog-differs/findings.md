@@ -3,7 +3,7 @@
 - Task: #623
 - Title: Why approve dialog differs
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=623
+- Link: ?task=623
 
 ## Summary
 Approve opens the "Go live now / Go live after…" sheet only for app deploys; tasks classed as merge-only (planning, diagnosis, repo-only or pipeline change) and the Staging "promote" button get a plain browser `confirm()` with no "after" choice, even when other tasks are deploying. This is a gap in the web app, not a server rule (the API accepts "after" for those tasks), and I am fairly sure it explains task 599.

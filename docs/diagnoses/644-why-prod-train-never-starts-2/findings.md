@@ -3,7 +3,7 @@
 - Task: #644
 - Title: Why prod train never starts
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=644
+- Link: ?task=644
 
 ## Summary
 

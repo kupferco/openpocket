@@ -3,7 +3,7 @@
 - Task: #629
 - Title: Why null number error
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=629
+- Link: ?task=629
 
 ## Summary
 The error comes from `refresh` in `apps/api/src/service.ts` (the `pr_open` summary line, `pr!.number`): when the task is stored as `pr_open` but GitHub's PR lookup returns null on that call, the code reads `.number` of null. The lookup returns null on any non-200 answer from GitHub (rate limit, 5xx, timeout-shaped errors), so it is a transient GitHub-read failure turned into a crash; I am fairly sure of the code path but could not see the server logs to prove which GitHub status it got.

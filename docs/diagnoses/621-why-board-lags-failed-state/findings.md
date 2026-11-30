@@ -3,7 +3,7 @@
 - Task: #621
 - Title: Why board lags failed state
 - Date: 2026-11-29
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=621
+- Link: ?task=621
 
 ## Summary
 The board shows the checks value stored on the task row, and nothing writes that row when the prod train updates a task's branch from main. The old "failed" stays until a webhook-triggered or sweep `refresh` happens to re-read GitHub, while `task_status` re-reads GitHub live, which is why the two disagree. I am fairly sure about the missing write and the missing safety net; I could not see the webhook deliveries to say which of the two lags actually hit task 577.
