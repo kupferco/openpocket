@@ -82,8 +82,8 @@ export function diagnosisRules(folder: string, header = ''): string {
 }
 
 // The header every findings document starts with: task number, title, date and the task's link (same shape as a plan's).
-export function diagnosisHeader(task: { id: number; title: string }, link: string | null, date: string): string {
-  return [`# Diagnosis: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
+export function diagnosisHeader(task: { id: number; ref?: string | null; title: string }, link: string | null, date: string): string {
+  return [`# Diagnosis: ${task.title}`, '', `- Task: ${task.ref || `#${task.id}`}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
 }
 
 export interface SuggestedFix { n: number; title: string; size: string | null; risk: string | null; kind: string | null; text: string }

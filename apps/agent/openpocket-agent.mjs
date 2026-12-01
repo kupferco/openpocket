@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.0';
+export const VERSION = '1.9.1';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -135,11 +135,12 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
 <script>
 (function(){
 var q=new URLSearchParams(location.search),pick=document.getElementById('pick'),frame=document.getElementById('frame'),msg=document.getElementById('msg'),st=document.getElementById('state'),retry=document.getElementById('retry'),tab=document.getElementById('tab');
-var versions=[],cur=Number(q.get('task'))||null,asked={},shown=null,path=q.get('path')||'/';
+var versions=[],want=q.get('task'),cur=null,asked={},shown=null,path=q.get('path')||'/';
 if(!/^\/(?!\/)[^\s\\]*$/.test(path))path='/';
 function nm(v){return v.feature?'Whole feature #'+(v.number-100000000):(v.ref||'#'+v.number);}
 function label(v){return nm(v)+' '+v.title+' ('+(v.state==='warm'?'ready':v.state==='starting'?'starting':v.state==='failed'?'failed':'not started')+')';}
-function build(){var keep=cur;pick.textContent='';if(!versions.length){var o=document.createElement('option');o.textContent='No versions need a preview';pick.appendChild(o);pick.disabled=true;return;}pick.disabled=false;if(cur&&!versions.some(function(v){return v.number===cur;})){var lv=versions.filter(function(v){return v.legacy===cur;})[0];if(lv)cur=lv.number;}versions.forEach(function(v){var o=document.createElement('option');o.value=v.number;o.textContent=label(v);pick.appendChild(o);});if(!cur||!versions.some(function(v){return v.number===cur;}))cur=versions[0].number;pick.value=cur;}
+function resolveWant(){if(!want)return;var w=String(want).trim().toLowerCase();var hit=versions.filter(function(v){return (v.ref&&v.ref.toLowerCase()===w)||String(v.number)===w;})[0]||versions.filter(function(v){return v.legacy!=null&&String(v.legacy)===w;})[0];if(hit){cur=hit.number;want=null;}}
+function build(){resolveWant();var keep=cur;pick.textContent='';if(!versions.length){var o=document.createElement('option');o.textContent='No versions need a preview';pick.appendChild(o);pick.disabled=true;return;}pick.disabled=false;if(cur&&!versions.some(function(v){return v.number===cur;})){var lv=versions.filter(function(v){return v.legacy===cur;})[0];if(lv)cur=lv.number;}versions.forEach(function(v){var o=document.createElement('option');o.value=v.number;o.textContent=label(v);pick.appendChild(o);});if(!cur||!versions.some(function(v){return v.number===cur;}))cur=versions[0].number;pick.value=cur;}
 function show(){var v=versions.find(function(x){return x.number===cur;});if(!v){frame.hidden=true;msg.hidden=false;msg.textContent=versions.length?'Pick a version.':'No versions need a preview right now.';st.textContent='';st.className='';retry.hidden=tab.hidden=true;return;}
 document.title=nm(v)+' '+v.title+' · '+'${esc(i.label)}';st.className=v.state;st.textContent=v.state==='warm'?'Ready':v.state==='starting'?'Starting…':v.state==='failed'?'Failed':'Starting…';retry.hidden=v.state!=='failed';
 var url='https://'+v.host+path;
@@ -149,9 +150,9 @@ if(v.state==='failed'){var parts=String(v.reason||'').split('\n'),head=parts.shi
 msg.textContent='Starting '+nm(v)+', about 40 seconds. This page switches when it is ready.';
 if(!asked[v.number]){asked[v.number]=1;fetch('/__op/open?task='+v.number,{method:'POST'}).catch(function(){});}}
 function poll(){fetch('/__op/state').then(function(r){if(r.status===401){location.reload();throw 0;}return r.json();}).then(function(j){versions=j.versions;build();show();}).catch(function(){}).then(function(){setTimeout(poll,2000);});}
-pick.onchange=function(){cur=Number(pick.value);shown=null;path='/';var u=new URL(location.href);u.searchParams.set('task',cur);u.searchParams.delete('path');history.pushState({task:cur},'',u);show();};
+pick.onchange=function(){cur=Number(pick.value);shown=null;path='/';var u=new URL(location.href);var pv=versions.filter(function(v){return v.number===cur;})[0];u.searchParams.set('task',pv&&pv.ref?pv.ref:cur);u.searchParams.delete('path');history.pushState({task:cur},'',u);show();};
 retry.onclick=function(){asked[cur]=0;fetch('/__op/open?task='+cur+'&retry=1',{method:'POST'}).catch(function(){});show();};
-window.onpopstate=function(){var p=new URLSearchParams(location.search);cur=Number(p.get('task'))||cur;path=p.get('path')||'/';shown=null;if(versions.length){pick.value=cur;show();}};
+window.onpopstate=function(){var p=new URLSearchParams(location.search);want=p.get('task');resolveWant();path=p.get('path')||'/';shown=null;if(versions.length){pick.value=cur;show();}};
 poll();
 })();
 </script></body></html>`;
@@ -1064,8 +1065,14 @@ class Agent {
     const c = cookie && verifyPreviewToken(this.key, decodeURIComponent(cookie));
     return c && c.m === this.cfg.machineId && c.p === t.project.projectId ? c : null;
   }
+  // OP #686: the `task` parameter is a ref (OP-644, any case); the version number and the older internal id still work.
+  findVersion(project, raw) {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (!s) return undefined;
+    return project.versions.find((x) => x.ref && x.ref.toLowerCase() === s) ?? project.versions.find((x) => String(x.number) === s) ?? project.versions.find((x) => x.legacy != null && String(x.legacy) === s);
+  }
   logOpen(project, user, versionNumber) {
-    const v = project.versions.find((x) => x.number === versionNumber) ?? project.versions.find((x) => x.legacy === versionNumber);
+    const v = this.findVersion(project, versionNumber);
     this.opens.push({ at: Date.now(), user: user?.u ?? null, projectId: project.projectId, task: v?.taskId ?? null });
     if (this.opens.length > 500) this.opens.splice(0, this.opens.length - 500);
   }
@@ -1100,15 +1107,15 @@ class Agent {
     if (m.kind === 'switcher') {
       if (url.pathname === '/__op/state') return text(200, JSON.stringify({ versions: switcherState(project, this.slots.slots, routes.domain) }), 'application/json'), true;
       if (url.pathname === '/__op/open' && req.method === 'POST') {
-        const n = Number(url.searchParams.get('task'));
-        const v = project.versions.find((x) => x.number === n) ?? project.versions.find((x) => x.legacy === n);
+        const n = url.searchParams.get('task');
+        const v = this.findVersion(project, n);
         if (!v) return text(404, 'No such version.'), true;
         this.slots.ask(project, v, url.searchParams.get('retry') === '1');
         this.logOpen(project, user, n);
         return text(204, ''), true;
       }
       if (url.pathname === '/') {
-        const n = Number(url.searchParams.get('task'));
+        const n = url.searchParams.get('task');
         if (n) this.logOpen(project, user, n);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Content-Security-Policy': `frame-ancestors 'none'; frame-src https://*.${routes.domain}`, 'Referrer-Policy': 'no-referrer' });
         return void res.end(switcherHtml({ label: project.label })), true;

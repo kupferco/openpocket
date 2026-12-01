@@ -332,7 +332,7 @@ function proxyAgent(over = {}) {
   slots.routes = { domain: 'p.example.com', opener: 'https://op.example.run.app', projects: [{ projectId: 5, label: 'vib', repo: 'o/vib', versions: [{ taskId: 1, number: 11, title: 'A' }, { taskId: 2, number: 12, title: 'B' }] }] };
   slots.slots.set(1, { state: 'warm', port: 1, projectId: 5, number: 11 });
   const a = { key, cfg: { machineId: 2, url: 'https://op.example.run.app' }, slots, opens: [], ...over };
-  for (const m of ['previewTarget', 'previewUser', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
+  for (const m of ['previewTarget', 'previewUser', 'findVersion', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
   return a;
 }
 function call(a, { host, url = '/', method = 'GET', cookie } = {}) {
@@ -631,4 +631,18 @@ test('the seed runs in the version folder with the database url and APP_ENV=prev
   await runSeed('echo "$DATABASE_URL $APP_ENV" > seen.txt', { DATABASE_URL: 'postgres://127.0.0.1:1/op_x', APP_ENV: 'preview' }, dir, logFile);
   assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8').trim(), 'postgres://127.0.0.1:1/op_x preview');
   await assert.rejects(runSeed('echo nope >&2; exit 3', {}, dir, logFile), /exited with code 3/);
+});
+
+test('OP #686 the switcher finds a version by its ref (any case), its number or the older internal id', () => {
+  const a = proxyAgent();
+  const project = { versions: [{ taskId: 682, number: 644, ref: 'OP-644', legacy: 682, title: 'A' }, { taskId: 9, number: 100000031, ref: 'OP-F31', title: 'F', feature: true }] };
+  const find = (raw) => a.findVersion(project, raw)?.taskId;
+  assert.equal(find('OP-644'), 682);
+  assert.equal(find('op-644'), 682);
+  assert.equal(find('644'), 682);
+  assert.equal(find('682'), 682); // an old link with the internal id keeps working
+  assert.equal(find(644), 682);
+  assert.equal(find('OP-F31'), 9);
+  assert.equal(find('OP-999'), undefined);
+  assert.equal(find(''), undefined);
 });

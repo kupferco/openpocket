@@ -6,13 +6,13 @@ import { getProjectPlacement } from './machines.js';
 import { PRESETS } from './placement.js';
 import { chooseRunModel, RUN_MODELS } from './models.js';
 import { STAGE_WORDS } from './featureapi.js';
-import type { TaskFeatureInfo, TaskFeatureState } from './taskrules.js';
+import { featureRef, type TaskFeatureInfo, type TaskFeatureState } from './taskrules.js';
 
 export async function featureInfoFor(taskIds: number[]): Promise<Map<number, TaskFeatureInfo>> {
   const out = new Map<number, TaskFeatureInfo>();
   if (!taskIds.length) return out;
-  const { rows } = await pool.query<{ task_id: string; id: string; number: number; title: string; stage: string; project_id: string; state: TaskFeatureState | null; n_in: string; n_all: string }>(
-    `SELECT t.id AS task_id, r.id, r.number, r.title, r.stage, r.project_id, mine.state,
+  const { rows } = await pool.query<{ task_id: string; id: string; number: number; title: string; stage: string; project_id: string; code: string | null; state: TaskFeatureState | null; n_in: string; n_all: string }>(
+    `SELECT t.id AS task_id, r.id, r.number, r.title, r.stage, r.project_id, (SELECT code FROM projects p WHERE p.id = r.project_id) AS code, mine.state,
             (SELECT COUNT(*) FROM release_tasks x WHERE x.release_id = r.id AND x.state = 'in_feature') AS n_in,
             (SELECT COUNT(*) FROM tasks y WHERE y.release_id = r.id) AS n_all
        FROM tasks t JOIN releases r ON r.id = t.release_id AND NOT r.solo
@@ -27,7 +27,7 @@ export async function featureInfoFor(taskIds: number[]): Promise<Map<number, Tas
       per.set(pid, { machine: PRESETS.find((p) => p.id === place?.preset)?.label ?? 'Always GitHub', agent: RUN_MODELS[chooseRunModel({ projectOpus: opus })].label });
     }
     const w = per.get(pid)!;
-    out.set(Number(r.task_id), { id: Number(r.id), number: r.number, title: r.title, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage, taskState: r.state ?? 'waiting', tasksIn: Number(r.n_in), tasksTotal: Number(r.n_all), machine: w.machine, agent: w.agent });
+    out.set(Number(r.task_id), { id: Number(r.id), number: r.number, ref: featureRef(r.code, r.number), title: r.title, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage, taskState: r.state ?? 'waiting', tasksIn: Number(r.n_in), tasksTotal: Number(r.n_all), machine: w.machine, agent: w.agent });
   }
   return out;
 }
