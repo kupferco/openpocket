@@ -1,21 +1,21 @@
 # Deploying the landing page
 
-The landing page is a static Vite site in `landing/` (copied from the earlier public repo when the project moved, OP #653). No tracking, no cookies, no backend. The legal pages are a separate site in `site/`.
+The landing page and the legal pages (terms, privacy) are one static site in `site/` (OP #670; the landing page came from the earlier public repo, OP #653, and lived in `landing/`, now deleted). `site/index.html` is the landing page, `site/landing/style.css` its styles, `site/src/` the legal pages. `node build.mjs` runs Vite for the landing page, then copies the legal pages beside it and fills their placeholders. No tracking, no cookies, no backend. Note: the app's `apps/api/src/routes/landing.ts` serves the legal pages from `site/src`, not the landing page; its name is kept on purpose.
 
 ## Local checks
 
 ```sh
-cd landing
+cd site
 npm ci
-npm run build    # output in landing/dist
+npm run build    # output in site/dist: /, /terms, /privacy
 ```
 
 ## Vercel settings
 
-`landing/vercel.json` holds the build settings, cache headers and security headers. In the Vercel project set **Root Directory** to `landing`; Vercel then picks up the framework (Vite), `npm run build` and `dist` from that file. Production branch: `main`.
+`site/vercel.json` holds the build settings, cache headers and security headers. In the Vercel project set **Root Directory** to `site`; Vercel then picks up `npm ci`, `node build.mjs` and `dist` from that file. Set `APP_URL` and `CONTACT_EMAIL` there for the legal pages. Production branch: `main`.
 
 ## Manual steps for the owner
 
-1. If the landing page's Vercel project still points at the old public repo with Root Directory `site`, change the repository to the new one and the Root Directory to `landing`, then redeploy.
+1. If the landing page's Vercel project still points at the old public repo with Root Directory `site`, change the repository to the new one and the Root Directory to `site` (also when it already points at this repo with `landing`), then redeploy.
 2. Optional: a custom domain under Project Settings, Domains.
-3. When the demo video exists, replace the placeholder block in `landing/index.html` (the `<figure class="video">`) with a `<video>` tag or an embed.
+3. When the demo video exists, replace the placeholder block in `site/index.html` (the `<figure class="video">`) with a `<video>` tag or an embed.

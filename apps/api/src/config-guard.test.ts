@@ -12,8 +12,8 @@ const files = () => execFileSync('git', ['ls-files', '-co', '--exclude-standard'
 // Built from pieces so this file does not contain the names itself.
 const j = (...p: string[]) => p.join('');
 const HARDCODED = [new RegExp(j('kupfer', 'co')), new RegExp(j('dnkup', 'fer')), new RegExp(j('europe', '-west2')), new RegExp(j('viber', '-kupfer', 'co'))];
-// landing/ is the public landing page, which links to the project's own repository.
-const SKIP = [/^landing\//, /^docs\//, /^CLAUDE\.md$/, /package-lock\.json$/, /\.png$/, /config-guard\.test\.ts$/, /scrub\.test\.ts$/, /seed\.test\.ts$/];
+// site/index.html (the landing page) links to the project's own repository.
+const SKIP = [/^site\/index\.html$/, /^docs\//, /^CLAUDE\.md$/, /package-lock\.json$/, /\.png$/, /config-guard\.test\.ts$/, /scrub\.test\.ts$/, /seed\.test\.ts$/];
 
 test('no hardcoded owner, GCP project, region or repo name in code, workflows or scripts', () => {
   const hits: string[] = [];
