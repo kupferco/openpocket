@@ -94,6 +94,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #558: features. Every one goes through scope.features, which checks the role on the project and hides other projects.
   'GET /features': ['features.list'], 'POST /features': ['features.create'], 'GET /features/candidates': ['features.candidates'], 'GET /features/:id': ['features.get'],
   'POST /features/:id/tasks': ['features.addTask'], 'POST /features/:id/move': ['features.move'], 'PUT /features/:id/runs-with': ['features.setRunsWith'], 'POST /features/:id/revert': ['features.revert'], 'POST /features/:id/comments': ['features.comment'],
+  'DELETE /features/:id': ['features.remove'], 'POST /features/:id/stop-checks': ['features.stopChecks'], 'POST /features/:id/stop-deploy': ['features.stopDeploy'], 'POST /features/:id/retry-deploy': ['features.retryDeploy'], 'POST /features/:id/go-first': ['features.goFirst'],
   'GET /tasks/:id/feature': ['features.ofTask'], 'POST /tasks/:id/feature/approve': ['features.approve'], 'POST /tasks/:id/feature/reject': ['features.reject'],
   'POST /tasks/:id/feature/take-out': ['features.takeOut'], 'POST /tasks/:id/feature/put-back': ['features.putBack'], 'POST /tasks/:id/feature/leave': ['features.leave'],
   'PUT /projects/:id/feature-rules': ['features.setRules'],

@@ -7,12 +7,15 @@ import { can, type Action, type Role } from './permissions.js';
 import { principalFor, roleOnProject } from './orgs.js';
 import { getProject, listProjects, type Project } from './repos/projects.js';
 import { getTask, listTasks, type Task } from './repos/tasks.js';
-import { getRelease, getReleaseTask, updateRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
 import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
+import * as github from './github.js';
+import { trackedFiles } from './repos/taskfiles.js';
+import { deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { cannotJoin, nextHeldBy, stagePath, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
@@ -54,6 +57,12 @@ export interface FeatureDetail extends FeatureView {
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
   queueNote: string | null;
   runsWith: RunsWith;
+  /** OP #684: the one GitHub status box inside the Live step (null when there is nothing to say), the header pill, the release queue, the Go first warning and the Delete feature gate. */
+  goingOut: GoingOutBox | null;
+  pill: { label: string; tone: 'accent' | 'amber' | 'red' | 'plain' };
+  queue: QueueView;
+  goFirstWarning: string | null;
+  deleteGate: DeleteGate;
 }
 
 export class FeatureError extends Error {}
@@ -115,6 +124,24 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return { machine, agent: agent.id, machineLabel: machines.find((m) => m.key === machine)?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
+  /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
+  const githubFacts = async (r: Release, project: Project): Promise<{ runUrl: string | null; pending: string[] }> => {
+    const sha = r.state === 'going_out' ? r.deploySha : r.prodState === 'checking' ? r.headSha : null;
+    if (!sha) return { runUrl: null, pending: [] };
+    try {
+      const runs = (await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, sha)) ?? [];
+      const active = runs.filter((x) => x.status !== 'completed');
+      const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+      return { runUrl: shown?.url ?? null, pending: active.map((x) => x.name) };
+    } catch { return { runUrl: null, pending: [] }; }
+  };
+  /** The runs to stop or re-run for a feature: its head (checks) or its merge commit (deploy). */
+  const runsOf = async (r: Release, sha: string | null) => {
+    const project = (await getProject(r.projectId))!;
+    const repo = { owner: project.repoOwner, name: project.repoName };
+    return { repo, runs: sha ? (await github.runsForSha(repo, sha)) ?? [] : [] };
+  };
+
   const detail = async (id: number): Promise<FeatureDetail> => {
     const r = await feature(id);
     const project = (await getProject(r.projectId))!;
@@ -140,8 +167,23 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const all = await listReleases(r.projectId, { includeSolo: true });
     const busy = all.find((x) => x.state === 'going_out' && x.id !== r.id);
     const queued = r.state === 'open' && r.goOutRequestedAt && busy;
+    const ahead = r.state === 'open' && r.goOutRequestedAt && busy ? { id: busy.id, number: busy.number, title: busy.title } : null;
+    const live = await githubFacts(r, project);
+    const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
+    const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, solo: x.solo, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
+    const myPos = queue.rows.find((m) => m.mine)?.position ?? 0;
+    const first = queue.rows.filter((q) => q.position !== null && !q.mine && q.position < myPos);
+    let warning: string | null = null;
+    if (queue.canGoFirst && first.length) {
+      const mine = [...new Set([...(await trackedFiles(rts.map((x) => x.taskId))).values()].flat())];
+      const others: { number: number; files: string[] }[] = [];
+      for (const q of first) others.push({ number: q.number, files: [...new Set([...(await trackedFiles((await listReleaseTasks(q.id)).map((x) => x.taskId))).values()].flat())] });
+      warning = goFirstWarning(r.number, goFirstOverlap(mine, others), first.map((q) => q.number));
+    }
     return {
       ...(await view(r, project.name)),
+      goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
+      deleteGate: deleteGate({ state: r.state, solo: r.solo, taskCount: rts.length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks,
@@ -240,6 +282,61 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       if (direction === 'back') return bad(r.state === 'open' ? 'This feature is still Building, there is nothing earlier.' : 'A feature that is going out or live can not go back. Use Revert feature.');
       const o = done(await engine.goOut(r.id, await actor(r.projectId, role), await realDeps(), reason));
       return 'queued' in o && o.queued ? 'Queued: another feature is going out. This one starts when it is live.' : `Feature #${r.number} is going out. One deploy for every task in it.`;
+    },
+    /** Delete feature: only an empty open feature. Any task (even rejected or taken out) blocks it; the gate is one rule shared with the screen. */
+    remove: async (featureId: number) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.manage', 'delete a feature');
+      const g = deleteGate({ state: r.state, solo: r.solo, taskCount: (await listReleaseTasks(r.id)).length });
+      if (!g.allowed) bad(g.why);
+      if (!(await deleteRelease(r.id))) bad('The feature has a task now. Take it out first.');
+      return `Feature #${r.number} is deleted.`;
+    },
+    /** Stop checks: cancels the runs on the feature branch and takes the go-out request back. The feature stays Building. */
+    stopChecks: async (featureId: number) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.approve', 'stop the checks of a feature');
+      if (r.state !== 'open' || r.prodState !== 'checking') bad('The checks of this feature are not running.');
+      const { repo, runs } = await runsOf(r, r.headSha);
+      for (const x of runs.filter((y) => y.status !== 'completed')) await github.cancelRun(repo, x.id).catch(() => false);
+      await updateRelease(r.id, { goOutRequestedAt: null, prodState: null });
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'stopped', actorUserId: userId, body: 'Stopped the checks. The feature is not going out.' });
+      return 'Checks stopped. The feature stays open; approve it again when you want it to go out.';
+    },
+    /** Stop deploy: cancels the active production runs of the merge commit. The feature shows Deploy failed with Retry deploy. */
+    stopDeploy: async (featureId: number) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.approve', 'stop the deploy of a feature');
+      if (r.state !== 'going_out' || r.prodState === 'live' || r.prodState === 'failed') bad('This feature is not deploying.');
+      const { repo, runs } = await runsOf(r, r.deploySha);
+      let n = 0;
+      for (const x of runs.filter((y) => y.status !== 'completed')) if (await github.cancelRun(repo, x.id).catch(() => false)) n++;
+      await updateRelease(r.id, { prodState: 'failed' });
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'stopped', actorUserId: userId, body: n ? 'Stopped the production deploy.' : 'Marked the deploy stopped (no run was active).' });
+      return 'Deploy stopped. Production keeps the previous version. Retry deploy runs it again.';
+    },
+    retryDeploy: async (featureId: number) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.approve', 'retry the deploy of a feature');
+      if (r.state !== 'going_out' || r.prodState !== 'failed') bad('This feature has no failed deploy.');
+      const { repo, runs } = await runsOf(r, r.deploySha);
+      const plan = github.planRerun(runs);
+      if (plan.action !== 'rerun') return bad(plan.reason === 'running' ? 'A run is still active.' : 'There is no failed run to run again.');
+      if (!(await github.rerunFailedJobs(repo, plan.run.id))) bad('GitHub did not accept the re-run.');
+      await updateRelease(r.id, { prodState: 'deploying' });
+      return 'Deploy running again.';
+    },
+    /** Go first: this feature's request moves ahead of every feature already waiting (an open feature that has not been asked is asked now). */
+    goFirst: async (featureId: number, reason?: unknown) => {
+      const r = await feature(featureId);
+      const role = await need(r.projectId, 'feature.approve', 'send a feature out first');
+      if (r.state !== 'open') bad('Only an open feature can go first.');
+      const asked = (await listReleases(r.projectId, { includeSolo: true })).filter((x) => x.id !== r.id && x.state === 'open' && x.goOutRequestedAt).map((x) => x.goOutRequestedAt);
+      if (!r.goOutRequestedAt) done(await engine.goOut(r.id, await actor(r.projectId, role), await realDeps(), reason));
+      const cur = await getRelease(r.id);
+      if (cur?.state === 'open') await updateRelease(r.id, { goOutRequestedAt: frontOfQueue(asked, Date.now()) });
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'went_first', actorUserId: userId, body: 'Moved to the front of the release queue.' });
+      return `Feature #${r.number} goes first.`;
     },
     revert: async (featureId: number, reason?: unknown) => {
       const r = await feature(featureId);

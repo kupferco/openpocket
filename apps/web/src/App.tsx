@@ -15,6 +15,8 @@ import { modelLabel } from '../../api/src/models';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
+import { ChipEl, TableChips, TaskTable } from './TaskTable';
+import { LIST_CHIPS, listColumns } from './tasktablerules';
 import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
@@ -2265,15 +2267,6 @@ function UsageBanner() {
 
 type TaskFilters = { project: number; kind: Kind | 'untracked' | ''; projects: Project[] };
 
-// One chip of a card or list row, from the chip engine (chipsOf). A link opens in a new tab; the agent log is OpenPocket's own page.
-function ChipEl({ c, running }: { c: CardChip; running?: boolean }) {
-  const cls = `bd-chip bd-${c.key}${c.href ? ' link' : ''}`;
-  const dot = running && c.key === 'where' ? <span className="bd-live" role="img" aria-label="Running now" /> : null;
-  return c.href
-    ? <a className={cls} href={c.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title={c.key === 'where' ? 'Open the live log' : undefined}>{dot}{c.label}</a>
-    : <span className={cls} onClick={running && c.key === 'where' ? (e) => e.stopPropagation() : undefined}>{dot}{c.label}</span>;
-}
-
 function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, resetFilters, newTask, user }: {
   tourModal?: boolean; user: string | null; focus: number | null; openHistory: (id: number) => void; openAdminHistory: () => void;
   filters: TaskFilters; resetFilters: () => void; newTask: number;
@@ -2553,13 +2546,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       ))}
     </div>
   );
-  const stageFilters = (
-    <div className="bd-filters" role="group" aria-label="Filter by stage">
-      {STAGE_CHIPS.map((c) => c.key).map((s) => (
-        <button key={s} type="button" data-tour={s === 'live' ? 'tab-live' : undefined} className={`bd-f${stageFilter === s ? ' on' : ''}`} aria-pressed={stageFilter === s} onClick={() => setStageFilter(s)}>{viewLabel(s)} <span className="tm-cnt">{count(s)}</span></button>
-      ))}
-    </div>
-  );
+  const stageFilters = <TableChips chips={LIST_CHIPS.map((c) => ({ ...c, count: count(c.key as View) }))} active={stageFilter} onPick={(k) => setStageFilter(k as View)} tourKey="live" />;
   const showStage = active && stageFilter === 'all';
   const emptyTitle = active && !liveChip ? 'Nothing here' : `Nothing in ${liveChip ? 'Live' : SCOPES.find((s) => s.key === scope)!.label}`;
 
@@ -2667,25 +2654,13 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                 action={scope === 'archive' ? undefined : <Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
-              <table className="bd-table">
-                <thead><tr>{selecting && <th aria-label="Select" />}<th>Task</th><th className="c-proj">Project</th>{showStage && <th>Stage</th>}<th>Status</th><th>Updated</th><th>Where</th><th className="c-type">Type</th><th>Links</th></tr></thead>
-                <tbody>
-                  {untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
-                  {page.map((t) => (
-                    <tr key={t.id} id={`task-${t.id}`} data-tour={t.id === page[0]?.id ? 'task' : undefined} className={`click${flash.includes(t.id) ? ' flash' : ''}`} onClick={(e) => open(e, t)}>
-                      {selecting && <td>{tickbox(t)}</td>}
-                      <td><span className="ref tnum">{t.ref}</span> {titleBtn(t)} {afterMarker(t, rows) !== null && <span className="muted aftermark">after {idRef(afterMarker(t, rows)!)}</span>} {acting.includes(t.id) && <span className="acting spinner inline" role="status" aria-label="Working on it" />}</td>
-                      <td className="c-proj">{t.projectName}</td>
-                      {showStage && <td>{stageName(t, t0)}</td>}
-                      <td><span>{statusText(t)}</span>{viewOf(t, t0) === 'awaiting' && t.waits?.reason && <span className="bd-waitwhy">{t.waits.reason}</span>}</td>
-                      <td className="muted">{updatedLine(t)}</td>
-                      <td>{cell(t, ['where'])}</td>
-                      <td className="c-type">{cell(t, ['type'])}</td>
-                      <td>{cell(t, ['flag', 'preview', 'review', 'risk'])}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <TaskTable columns={listColumns({ selecting, showStage })} now={t0} onOpen={open}
+                before={untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
+                rows={page.map((t) => ({
+                  task: t, first: t.id === page[0]?.id, flash: flash.includes(t.id), select: tickbox(t),
+                  titleExtra: <>{afterMarker(t, rows) !== null && <span className="muted aftermark">after {idRef(afterMarker(t, rows)!)}</span>} {acting.includes(t.id) && <span className="acting spinner inline" role="status" aria-label="Working on it" />}</>,
+                  status: <><span>{statusText(t)}</span>{viewOf(t, t0) === 'awaiting' && t.waits?.reason && <span className="bd-waitwhy">{t.waits.reason}</span>}</>,
+                }))} />
             )}
             {rows.length > 0 && mobileList && page.map((t, i) => (
               <article key={t.id} id={`task-${t.id}`} data-tour={i === 0 ? 'task' : undefined} className={`bd-row click${flash.includes(t.id) ? ' flash' : ''}`} aria-busy={acting.includes(t.id)} onClick={(e) => open(e, t)}>
