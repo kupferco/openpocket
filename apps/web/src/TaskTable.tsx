@@ -4,7 +4,7 @@ import type { ReactNode, MouseEvent } from 'react';
 import type { CardChip } from '../../api/src/status';
 import type { Task } from './api';
 import { chipsOf, hasLiveRun, stageName, statusDetail, updatedLine } from './tasks';
-import { COLUMN_HEAD, type ColumnKey, type TableChip } from './tasktablerules';
+import { COLUMN_HEAD, featureCellOf, type ColumnKey, type TableChip } from './tasktablerules';
 
 /** One chip of a card or list row, from the chip engine (chipsOf). A link opens in a new tab; the agent log is OpenPocket's own page. */
 export function ChipEl({ c, running }: { c: CardChip; running?: boolean }) {
@@ -35,11 +35,13 @@ export interface TableRow {
   grey?: boolean; flash?: boolean; busy?: boolean; first?: boolean;
 }
 
-export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, titleOf }: {
+export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, titleOf, onOpenFeature }: {
   columns: ColumnKey[]; rows: TableRow[]; onOpen: (e: MouseEvent, t: Task) => void; now?: number;
   /** Rows the caller renders itself, before the task rows (untracked pull requests). */
   before?: ReactNode;
   titleOf?: (t: Task) => ReactNode;
+  /** Makes the Feature column's name tappable. */
+  onOpenFeature?: (featureId: number) => void;
 }) {
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, now).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, now)} />);
   const title = titleOf ?? ((t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>);
@@ -49,6 +51,13 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       case 'select': return r.select;
       case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
       case 'project': return t.projectName;
+      case 'feature': {
+        const f = featureCellOf(t);
+        if (!f) return null;
+        return onOpenFeature
+          ? <button type="button" className="tm-feat link" onClick={(e) => { e.stopPropagation(); onOpenFeature(f.id); }}>{f.label}</button>
+          : f.label;
+      }
       case 'stage': return r.stage ?? stageName(t, now);
       case 'status': return r.status ?? <span>{statusDetail(t, now)}</span>;
       case 'updated': return updatedLine(t);

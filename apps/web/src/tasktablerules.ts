@@ -3,11 +3,11 @@
 import { STAGE_CHIPS } from './tasks';
 
 export interface TableChip { key: string; label: string }
-export type ColumnKey = 'select' | 'task' | 'project' | 'stage' | 'status' | 'updated' | 'where' | 'type' | 'links';
+export type ColumnKey = 'select' | 'task' | 'project' | 'feature' | 'stage' | 'status' | 'updated' | 'where' | 'type' | 'links';
 
 /** Header text and class of every column the table can show. */
 export const COLUMN_HEAD: Record<ColumnKey, { label: string; cls?: string }> = {
-  select: { label: '' }, task: { label: 'Task' }, project: { label: 'Project', cls: 'c-proj' }, stage: { label: 'Stage' }, status: { label: 'Status' },
+  select: { label: '' }, task: { label: 'Task' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature' }, stage: { label: 'Stage' }, status: { label: 'Status' },
   updated: { label: 'Updated' }, where: { label: 'Where' }, type: { label: 'Type', cls: 'c-type' }, links: { label: 'Links' },
 };
 
@@ -16,7 +16,15 @@ export const LIST_CHIPS: TableChip[] = STAGE_CHIPS.map(({ key, label }) => ({ ke
 
 /** The main Tasks list's columns: a tick column while selecting, Stage only when every stage shows together. */
 export const listColumns = (o: { selecting: boolean; showStage: boolean }): ColumnKey[] =>
-  [...(o.selecting ? ['select' as const] : []), 'task', 'project', ...(o.showStage ? ['stage' as const] : []), 'status', 'updated', 'where', 'type', 'links'];
+  [...(o.selecting ? ['select' as const] : []), 'task', 'project', 'feature', ...(o.showStage ? ['stage' as const] : []), 'status', 'updated', 'where', 'type', 'links'];
+
+/** What the Feature column shows for a task: the feature's number and name, or null for a task that goes to prod on its own. */
+export const featureCellOf = (t: { feature?: { id: number; number: number; title: string } | null }): { id: number; label: string } | null =>
+  t.feature ? { id: t.feature.id, label: `#${t.feature.number} ${t.feature.title}` } : null;
+
+/** Columns per chip: a chip with its own list uses it, every other chip uses the table's base columns. */
+export type ChipColumns = Record<string, ColumnKey[]>;
+export const columnsForChip = (base: ColumnKey[], perChip: ChipColumns | undefined, chip: string): ColumnKey[] => perChip?.[chip] ?? base;
 
 /** The feature page's columns: the task (with its decision buttons), its status, when it changed and where it runs. */
 export const FEATURE_COLUMNS: ColumnKey[] = ['task', 'status', 'updated', 'where'];

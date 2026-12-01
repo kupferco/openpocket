@@ -16,7 +16,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
 import { ChipEl, TableChips, TaskTable } from './TaskTable';
-import { LIST_CHIPS, listColumns } from './tasktablerules';
+import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
@@ -2274,6 +2274,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const { project, kind, projects } = filters;
   // OP #672: the Feature filter above the table. Nothing ticked = every feature, and tasks in none.
   const [featureIds, setFeatureIds] = useState<number[]>([]);
+  const featureNavCtx = useContext(FeatureNav);
   const kinds: Kind[] = kind && kind !== 'untracked' ? [kind] : [];
   const un = useUntracked();
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -2654,7 +2655,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                 action={scope === 'archive' ? undefined : <Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
-              <TaskTable columns={listColumns({ selecting, showStage })} now={t0} onOpen={open}
+              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={open}
                 before={untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
                 rows={page.map((t) => ({
                   task: t, first: t.id === page[0]?.id, flash: flash.includes(t.id), select: tickbox(t),
