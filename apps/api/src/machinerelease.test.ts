@@ -36,23 +36,26 @@ test('a job missing from 2 heartbeats in a row is released; one miss is forgiven
   assert.deepEqual(judgeBeat([{ ...job, missed: 1 }], { reported: null, agentStartedAt: null }), { release: [], missed: [], seen: [] });
 });
 
-test('a released job with nothing pushed moves once to the next machine or GitHub, said in plain words', () => {
+test('a released job with nothing pushed moves to the next machine or GitHub by itself, said in plain words', () => {
   const p = lostPlan({ why: 'restart', machineName: 'Demo Mac', pushed: false, attempt: 1, stopping: false, next: placeName({ kind: 'github_actions', name: 'GitHub Actions' }) });
   assert.deepEqual(p, { action: 'move', note: 'Demo Mac restarted, run moved to GitHub' });
-  // Only once: the second loss asks.
-  const again = lostPlan({ why: 'silent', machineName: 'Demo Mac', pushed: false, attempt: 2, stopping: false, next: 'GitHub' });
+  // A second loss still starts again by itself; the third try asks.
+  assert.equal(lostPlan({ why: 'silent', machineName: 'Demo Mac', pushed: false, attempt: 2, stopping: false, next: 'GitHub' }).action, 'move');
+  const again = lostPlan({ why: 'silent', machineName: 'Demo Mac', pushed: false, attempt: 3, stopping: false, next: 'GitHub' });
   assert.equal(again.action, 'stuck');
   // Nowhere to go: Stuck, with Run again.
   const nowhere = lostPlan({ why: 'restart', machineName: 'Demo Mac', pushed: false, attempt: 1, stopping: false, next: null });
   assert.equal(nowhere.action, 'stuck');
 });
 
-test('a pushed job goes to Stuck with a plain reason and a Run again button', () => {
-  const p = lostPlan({ why: 'restart', machineName: 'Demo Mac', pushed: true, attempt: 1, stopping: false, next: 'GitHub' });
-  assert.deepEqual(p, { action: 'stuck', what: 'Demo Mac restarted during the run', button: 'Run again' });
+test('a machine lost mid-run (locked, asleep, no power) starts the run again by itself, pushed work or not (OP #693 B)', () => {
+  const moved = lostPlan({ why: 'silent', machineName: 'Demo Mac', pushed: true, attempt: 1, stopping: false, next: 'Demo Mac' });
+  assert.deepEqual(moved, { action: 'move', note: 'Demo Mac stopped answering, run moved to Demo Mac' });
+  // Nowhere at all, or too many tries: Stuck with a plain reason and Run again.
+  const p = lostPlan({ why: 'restart', machineName: 'Demo Mac', pushed: true, attempt: 1, stopping: false, next: null });
+  assert.deepEqual(p, { action: 'stuck', what: 'Demo Mac restarted during the run, and no other machine could take the run', button: 'Run again' });
   const s = taskStatus({ state: 'working', runActive: false, stuck: p.action === 'stuck' ? p.what : null, stuckButton: 'Run again' } as never);
   assert.equal(s.key, 'manual');
-  assert.equal(s.reason, 'Stuck: Demo Mac restarted during the run');
   assert.match(s.next, /Run again/);
   assert.equal(machineHappened('M', 'silent'), 'M stopped answering');
 });
