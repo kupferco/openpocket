@@ -141,6 +141,33 @@ export async function addTask(releaseId: number, taskId: number, actor: Actor): 
   return { ok: true };
 }
 
+/**
+ * Move a task to another feature (OP #680). Merged into its feature: that merge is reverted first (Take out), then it joins the other
+ * feature waiting for approval. `target` is an open feature or a new one by name. Nothing else changes for a task that is not merged.
+ */
+export async function moveTask(taskId: number, target: { featureId: number } | { newTitle: string }, actor: Actor, deps: EngineDeps): Promise<Outcome<{ featureId: number; revertedMerge: boolean }>> {
+  const rtask = await getReleaseTask(taskId);
+  const t = await getTask(taskId);
+  if (!rtask || !t) return fail('This task is not in a feature.');
+  let to: Release | null = null;
+  if ('featureId' in target) {
+    to = await getRelease(target.featureId);
+    if (!to) return fail('No such feature.');
+    if (to.id === rtask.releaseId) return fail('This task is already in that feature.');
+    const why = cannotJoin({ id: t.id, projectId: t.projectId, state: t.state, prodState: t.prodState, runActive: t.runActive, followups: t.followups.length, releaseId: rtask.releaseId }, to);
+    if (why) return fail(why);
+  } else if (!target.newTitle.trim()) return fail('A feature needs a name.');
+  const merged = rtask.state === 'in_feature';
+  if (merged) {
+    const out = await takeOut(taskId, actor, deps, 'Moved to another feature');
+    if (!out.ok) return out;
+  }
+  if (!to) to = await createFeature(t.projectId, (target as { newTitle: string }).newTitle, actor);
+  const res = await addTask(to.id, taskId, actor);
+  if (!res.ok) return res;
+  return { ok: true, featureId: to.id, revertedMerge: merged };
+}
+
 /** A task made for a feature joins it as it is created (it is queued, which only blocks joining later). */
 export async function joinAtCreation(releaseId: number, taskId: number, userId: number | null): Promise<Outcome> {
   const r = await getRelease(releaseId);
