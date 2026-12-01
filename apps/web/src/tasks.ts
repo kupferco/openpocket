@@ -4,14 +4,20 @@ import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns'
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
 import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
+// OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
+export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
 // The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
 // Active / Backlog / Archive switch and always shown as a list. 'all' is not a view: it is the unfiltered state a link to a task uses.
-export type View = 'waiting' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived';
+export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived';
 export type Scope = 'active' | 'backlog' | 'archive';
+
+// The one definition of the "In feature" chip: the board stage, the Tasks table chip and the feature screen's task state (OP #634) all read it.
+export const IN_FEATURE_LABEL = 'In feature';
 
 export const BOARD_STAGES: { key: View; label: string; hint: string }[] = [
   { key: 'waiting', label: 'Needs action', hint: 'Waiting for you' },
+  { key: 'infeature', label: IN_FEATURE_LABEL, hint: 'Approved into its feature, the feature goes out later' },
   { key: 'coding', label: 'Coding', hint: 'The agent is writing the change' },
   { key: 'checking', label: 'Checking', hint: 'Checks and tests are running' },
   { key: 'previewing', label: 'Previewing', hint: 'The preview is being built' },
@@ -60,6 +66,8 @@ const isDeploying = (t: Task): boolean => (t.status.key === 'queued_prod' || t.s
 export function viewOf(t: Task, now = Date.now()): View | null {
   if (archived(t, now)) return null;
   const k = t.status.key;
+  // Approved into a feature: the feature carries it from here. Needs action comes back only when the feature owes the owner something (its go-live approval).
+  if (t.inFeature && !t.inFeature.owes && !t.runActive && k !== 'closed' && k !== 'done' && k !== 'live' && k !== 'paused') return 'infeature';
   switch (k) {
     case 'closed': case 'done': return null;
     case 'awaiting': return 'awaiting';

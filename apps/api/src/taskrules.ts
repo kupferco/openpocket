@@ -118,3 +118,44 @@ export const groupRank = (g: NeedsGroup): number => GROUP_RANK[g];
 // Heavier kinds first inside a group: database, workflow, planning, preview, review, then no kind yet.
 const KIND_RANK: Record<Kind, number> = { database: 0, workflow: 1, planning: 2, diagnosis: 2, design: 3, preview: 3, review: 4 };
 export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);
+
+// ---- A task inside a feature (OP #678): when the owner is asked to decide on it ----------------------------------------
+// "Approve into feature" and "Reject" are offered only when the task has finished building and waits for the owner's review: the
+// existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
+// no "Waiting for you". Screens and the server read these two; nothing else decides it.
+export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready';
+
+export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
+export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {
+  if (!i.featureOpen) return [];
+  if (i.state === 'waiting') return readyForFeatureReview(i) ? ['approve', 'reject'] : [];
+  return i.state === 'in_feature' ? ['take_out'] : ['put_back'];
+}
+// The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
+export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
+
+// OP #679 (plan #675): where a version's preview database comes from. THE rule: nothing else picks a source (a test fails
+// when another file reads these facts to decide). First that applies wins: none (the project says it needs no database),
+// neon (connected for the project), server (PREVIEW_DATABASE_URL on the instance), local (the machine's own Postgres).
+export type PreviewDatabaseSource = 'none' | 'neon' | 'server' | 'local';
+export interface PreviewDatabaseProject {
+  /** `.openpocket/project.json` "database": `false` = none; an object or `true` = declared; unknown (not read) = null/undefined. */
+  database?: boolean | object | null;
+  /** db/schema.sql exists on the default branch; null = not known (the machine looks at the version itself). */
+  schemaFile?: boolean | null;
+  /** Neon is connected for this project (a seed branch exists). */
+  neonConnected: boolean;
+}
+export interface PreviewDatabaseTask { needsDatabase?: boolean | null; kind?: string | null; changeType?: string | null }
+export interface PreviewDatabaseEnv { previewDatabaseUrl: boolean }
+export function previewDatabaseSource(project: PreviewDatabaseProject, task: PreviewDatabaseTask, env: PreviewDatabaseEnv): PreviewDatabaseSource {
+  const declared = project.database !== undefined && project.database !== null && project.database !== false;
+  if (project.database === false) return 'none';
+  const wants = declared || project.schemaFile === true || project.schemaFile == null || !!task.needsDatabase || needsOwnDatabase(task);
+  if (!wants) return 'none';
+  if (project.neonConnected) return 'neon';
+  if (env.previewDatabaseUrl) return 'server';
+  return 'local';
+}
+// Does this task need its own copy (a database task), not the shared one? Kind database or change type database.
+export const needsOwnDatabase = (t: { kind?: string | null; changeType?: string | null }): boolean => t.kind === 'database' || t.changeType === 'database';

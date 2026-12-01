@@ -6,6 +6,7 @@ import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type P
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStage } from './tasks';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
+import { IN_FEATURE_LABEL } from './tasks';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -76,7 +77,7 @@ export function ReasonSheet({ title, intro, confirm, danger, onConfirm, onClose 
   );
 }
 
-const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting for you', in_feature: 'In feature', rejected: 'Rejected', taken_out: 'Taken out' };
+const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting for you', in_feature: IN_FEATURE_LABEL, rejected: 'Rejected', taken_out: 'Taken out' };
 
 function TaskTable({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | null; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
   const nav = useContext(FeatureNav);
@@ -266,7 +267,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
 
-  const waiting = f.tasks.filter((t) => t.state === 'waiting').length;
+  const waiting = f.tasks.filter((t) => t.waitsForOwner).length;
   const run = async (fn: () => Promise<{ text: string }>) => { const r = await fn(); onMessage(r.text); load(); };
   const act = (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => {
     if (a === 'put_back') void run(() => api.featureTaskAction(t.taskId, 'put-back')).catch((e: Error) => setErr(e.message));

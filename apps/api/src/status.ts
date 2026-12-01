@@ -554,7 +554,7 @@ export function boardGroup(s: TaskStatus): BoardGroup {
 // --- Card chips (task 540): the one place that decides what a board card or list row shows besides its title. ---
 // A card shows only where it runs, the ticket type and link chips. No stage chip (the column says it), no status
 // sentence, and risk only when the owner has to decide. Rule: no link, no chip. The type chip is not a link.
-export type BoardStage = 'waiting' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live';
+export type BoardStage = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live';
 
 export interface CardChip {
   key: 'where' | 'type' | 'flag' | 'preview' | 'review' | 'risk';
@@ -608,4 +608,21 @@ export function cardChips(i: ChipInput): CardChip[] {
   const risk = i.risk ?? i.riskLevel ?? null;
   if (risk) out.push({ key: 'risk', label: risk, href: null });
   return out;
+}
+
+// OP #679: why a version has no preview database, in plain words. The one place that words these; the web app only shows them
+// (apps/web/src/tasks.ts), the agent's own text for a missing Postgres is kept equal by a test.
+export const POSTGRES_INSTALL = 'brew install postgresql@16';
+export type PreviewDatabaseReasonInput =
+  | { kind: 'postgres_missing'; machine: string }
+  // A GitHub or Cloud preview of a project whose database needs a machine (no Neon, no server): never a failure.
+  | { kind: 'no_database_here' }
+  // The answer to "set up a database?" for a project that has no Vercel/Neon: the machine makes one.
+  | { kind: 'local_database' };
+export function previewDatabaseReason(r: PreviewDatabaseReasonInput): string {
+  switch (r.kind) {
+    case 'postgres_missing': return `Postgres is not installed on ${r.machine}. Install it once with: ${POSTGRES_INSTALL}`;
+    case 'no_database_here': return 'No preview database here, use the machine preview.';
+    case 'local_database': return 'Previews on your machine use a local database, nothing to set up.';
+  }
 }

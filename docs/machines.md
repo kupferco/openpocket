@@ -102,3 +102,26 @@ dropdown of the versions that need a preview and the picked one in an iframe. Ea
   After a database task goes Live, main's schema is applied to the shared data; one that loses data waits for approval.
   Reset it to the fake seed with `POST /api/projects/:id/reset-preview-data` `{ "confirm": true }`.
 - `GET /api/projects/:id/preview-data` lists who opened which version.
+
+## Preview database on the machine (OP #679, plan #675)
+
+Every project gets a working preview database on a preview machine with no special setup. For each version, the first rule that applies wins (`previewDatabaseSource` in `apps/api/src/taskrules.ts`, the only place that chooses):
+
+1. **none**: the project says it needs no database.
+2. **neon**: Neon is connected for the project (as before).
+3. **server**: `PREVIEW_DATABASE_URL` is set on the instance (as before).
+4. **local**: the machine's own Postgres.
+
+**What the agent does (1.9.0).** It finds Postgres (PATH, then Homebrew). It starts one throwaway server per machine in `~/.openpocket/pg` (127.0.0.1 only, started on demand) and makes one database per version (`op_<repo>_<task>`). It loads the schema, then runs the seed, then starts `.openpocket/dev.sh` with `DATABASE_URL`. The database is dropped when the version is evicted or the task ends. Databases of versions that no longer exist are dropped when the agent starts. The server stops after 2 hours of no use. A changed schema or seed (digest) makes the database again; a plain agent restart keeps it. The heartbeat reports `capabilities.postgres`. Without Postgres the version fails with "Postgres is not installed on <machine>. Install it once with: `brew install postgresql@16`". A `DATABASE_URL` from the agent's environment, a repo's `.env` or its secrets is never passed to a preview.
+
+**The contract** (`.openpocket/project.json`):
+
+```json
+{ "database": { "engine": "postgres", "schema": "db/schema.sql", "seed": "npm run seed" } }
+```
+
+- Defaults: engine `postgres`, `schema` = `db/schema.sql` if the file exists, `seed` = none.
+- `"database": false` says none. A project with no declaration and no `db/schema.sql` gets none.
+- `DATABASE_URL` is always set when a database is declared, never half-set: it is ready, or the version does not start and says what is missing. A project that declares none gets no `DATABASE_URL`.
+- The seed runs after the schema in the version's folder (after the dependencies are installed) with `DATABASE_URL` and `APP_ENV=preview`. It must be safe on an empty database, use fake data only and finish in 60 seconds. Its output is in the version's log. A project that makes its own tables on start declares no schema; the seed or the app fills the data.
+- GitHub and Cloud previews have no machine: their workflow is left alone and the card says "No preview database here, use the machine preview.". It never fails the task.

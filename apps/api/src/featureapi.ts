@@ -13,6 +13,7 @@ import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
+import { featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { cannotJoin, nextHeldBy, stagePath, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
 export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
@@ -26,7 +27,11 @@ export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
 export interface FeatureTaskView {
   taskId: number; ref: string; title: string; state: ReleaseTaskState; kind: string | null; mergeSha: string | null; updatedAt: string; runActive: boolean;
   /** What can be done with it right now, so the screen shows only buttons that work. */
-  actions: ('approve' | 'reject' | 'take_out' | 'put_back')[];
+  actions: FeatureTaskAction[];
+  /** The task's own status label, shown instead of "Waiting for you" while it is not ready for review. */
+  statusLabel: string;
+  /** Waiting for the owner's decision: waiting and ready for review (taskrules `featureTaskWaitsForOwner`). */
+  waitsForOwner: boolean;
 }
 export interface FeatureView {
   id: number; number: number; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string; solo: boolean;
@@ -122,7 +127,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const open = r.state === 'open';
       tasks.push({
         taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha, updatedAt: t.updatedAt, runActive: Boolean(t.runActive || t.state === 'working' || t.state === 'queued'),
-        actions: !open ? [] : rt.state === 'waiting' ? ['approve', 'reject'] : rt.state === 'in_feature' ? ['take_out'] : ['put_back'],
+        actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key }),
+        statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key }),
       });
     }
     const rules = { useStaging: fs.useStaging, requireQa: fs.requireQa };
@@ -203,14 +209,16 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       return 'It is no longer in a feature: it goes to prod on its own.';
     },
     approve: async (taskId: number, reason?: unknown) => {
-      const { release } = await taskFeature(taskId);
+      const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
+      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
       done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
       return `Approved into feature #${release.number}: its branch is merged into the feature.`;
     },
     reject: async (taskId: number, reason?: unknown) => {
-      const { release } = await taskFeature(taskId);
+      const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'reject a task from a feature');
+      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
       done(await engine.rejectFromFeature(taskId, await actor(release.projectId, role), reason));
       return `Rejected. It stays listed in feature #${release.number}, greyed out, and can be put back in.`;
     },
