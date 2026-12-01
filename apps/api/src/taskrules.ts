@@ -125,6 +125,7 @@ export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);
 export type TaskFeatureState = 'waiting' | 'in_feature' | 'rejected' | 'taken_out';
 export interface TaskFeatureInfo {
   id: number; number: number; title: string;
+  ref?: string;                  // the customer-facing id, OP-F31 (OP #686); `id` stays internal
   stageLabel: string;            // the feature's own stage word ("Building", "On staging", "Live")
   taskState: TaskFeatureState;   // this task's place in it
   tasksIn: number; tasksTotal: number;
@@ -140,7 +141,7 @@ export function featureStage(f: Pick<TaskFeatureInfo, 'taskState'> | null | unde
   return f && (FEATURE_OWNED_STAGES as readonly string[]).includes(stage) ? IN_FEATURE_STAGE : stage;
 }
 export const featureStripRows = (f: TaskFeatureInfo | null | undefined): { partOf: { label: string; status: string }; runsWith: { machine: string; agent: string } } | null =>
-  f ? { partOf: { label: `#${f.number} ${f.title}`, status: `${f.stageLabel} · ${f.tasksIn} of ${f.tasksTotal} in` }, runsWith: { machine: f.machine, agent: f.agent } } : null;
+  f ? { partOf: { label: `${f.ref ?? `#${f.number}`} ${f.title}`, status: `${f.stageLabel} · ${f.tasksIn} of ${f.tasksTotal} in` }, runsWith: { machine: f.machine, agent: f.agent } } : null;
 
 export type ChecksChoiceId = 'full' | 'cheap' | 'none';
 export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }[] = [
@@ -189,3 +190,51 @@ export function previewDatabaseSource(project: PreviewDatabaseProject, task: Pre
 }
 // Does this task need its own copy (a database task), not the shared one? Kind database or change type database.
 export const needsOwnDatabase = (t: { kind?: string | null; changeType?: string | null }): boolean => t.kind === 'database' || t.changeType === 'database';
+
+// ---- One customer-facing id per kind of thing (OP #686) ----
+// People, links, notifications, tool replies and logs use ONE id per kind of thing: a task is `OP-644` (its project code and per-project
+// number), a feature is `OP-F31` (the project code, `F`, the feature number shown in the app). The global `tasks.id` and `releases.id`
+// stay inside the database and code. These pure rules are the only place that writes or reads those forms (API and web import them).
+// Old links that carry an internal id keep working: `canonicalSearch` says what the address bar should be rewritten to.
+
+export const featureRef = (code: string | null | undefined, number: number | string): string => `${code ?? 'PRJ'}-F${number}`;
+
+export type FeatureRefInput = { kind: 'id'; id: number } | { kind: 'ref'; code: string; number: number };
+/** "OP-F31", "op f31", "op-f-31" into code and number; a bare number ("56", "#56") is the internal id (an old link). */
+export function parseFeatureRef(input: unknown): FeatureRefInput | null {
+  if (typeof input === 'number') return Number.isSafeInteger(input) && input > 0 ? { kind: 'id', id: input } : null;
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  const bare = /^#?(\d{1,15})$/.exec(s);
+  if (bare) return Number(bare[1]) > 0 ? { kind: 'id', id: Number(bare[1]) } : null;
+  const m = /^([A-Za-z][A-Za-z0-9]{1,7})\s*-\s*[Ff]\s*-?\s*(\d{1,15})$/.exec(s);
+  if (!m) return null;
+  const number = Number(m[2]);
+  return number > 0 ? { kind: 'ref', code: m[1]!.toUpperCase(), number } : null;
+}
+
+/** The value of `?task=` for a task: its ref, else the id (only while no ref is known). */
+export const taskParam = (t: { id: number; ref?: string | null }): string => t.ref || String(t.id);
+/** The value of `?feature=` for a feature: its ref, else the id. */
+export const featureParam = (f: { id: number; ref?: string | null }): string => f.ref || String(f.id);
+export const taskHref = (t: { id: number; ref?: string | null }): string => `/?task=${encodeURIComponent(taskParam(t))}`;
+export const featureHref = (f: { id: number; ref?: string | null }): string => `/?feature=${encodeURIComponent(featureParam(f))}`;
+
+const isInternalParam = (v: string | null): boolean => v !== null && /^#?\d+$/.test(v.trim());
+
+/** Does this address carry an internal id in `task` or `feature`? Then it must be resolved and redirected. */
+export const needsRedirect = (search: string): boolean => {
+  const q = new URLSearchParams(search);
+  return isInternalParam(q.get('task')) || isInternalParam(q.get('feature'));
+};
+
+/** The address query with internal ids replaced by the refs of the things they resolved to; null when nothing changes.
+ *  Other parameters keep their order and values. A param that is already a ref is left as typed. */
+export function canonicalSearch(search: string, known: { task?: { ref: string } | null; feature?: { ref: string } | null }): string | null {
+  const q = new URLSearchParams(search);
+  let changed = false;
+  for (const [key, hit] of [['task', known.task], ['feature', known.feature]] as const) {
+    if (hit && isInternalParam(q.get(key)) && q.get(key) !== hit.ref) { q.set(key, hit.ref); changed = true; }
+  }
+  return changed ? `?${q.toString()}` : null;
+}

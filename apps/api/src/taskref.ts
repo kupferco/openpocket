@@ -46,6 +46,9 @@ export const forgetRefs = (): void => seen.clear();
 /** The ref of a task known only by id (`OP-625`), or `#id` when it has not been read yet. */
 export const idRef = (id: number): string => seen.get(id) ?? `#${id}`;
 
+/** The value of `?task=` in a link for a task known only by id: its ref when it has been read, else the id (the address is rewritten once opened). */
+export const idParam = (id: number): string => { const r = seen.get(id); return r ? encodeURIComponent(r) : String(id); };
+
 // Resolving what a person typed or said to a task id. The lookups are the caller's, already limited to what the caller may see.
 export interface RefCandidate { id: number; ref: string }
 export interface RefLookup {
