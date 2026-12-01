@@ -68,7 +68,7 @@ Owner steps, once, against the Vercel address (not Cloud Run). Full table: `docs
 ## Owner's manual steps (nothing here is automated)
 
 1. Claim the hosted `*.vercel.app` name and set up the proxy to Cloud Run (see Open point).
-2. Register the getopenpocket domain for the landing page and the legal site (`site/README.md`).
+2. Point `openpocket.cloud` (bought) at the landing page and legal site in `site/` (`site/README.md`), and put the app on a subdomain (`app.openpocket.cloud`). Then change `LANDING_URL`, `PUBLIC_URL` and the GitHub App URLs together.
 3. Create the hosted Neon database and the secrets.
 4. Register the GitHub App and store its secrets.
 5. Read and approve the terms and privacy drafts.

@@ -2,6 +2,8 @@
 // it is needed, never earlier and never twice after a "no": the Vercel account at the first preview or publish, a free Neon
 // database when the task needs one. Pure over a state read by the caller, so the journeys are tested with mocks.
 
+import { previewDatabaseReason } from './status.js';
+
 export type Moment = 'start' | 'preview' | 'publish' | 'database';
 export type Provider = 'vercel' | 'neon';
 
@@ -54,7 +56,8 @@ export function answerDatabase(answer: 'yes' | 'no', s: Omit<JitState, 'moment'>
   if (!s.needsDatabase || s.dbReady) return { action: 'nothing', text: s.dbReady ? 'The database is already set up.' : 'This task does not need a database, so nothing was set up.' };
   if (answer === 'no') return { action: 'decline', text: 'Okay, I will not set up a database for this task and will not ask again.' };
   if (s.hostedVercel && !s.vercelConnected) return { action: 'connect', provider: 'vercel', text: vercelPrompt('preview', s.vercelUrl) };
-  if (!s.projectLinked) return { action: 'nothing', text: 'This project is not linked to a Vercel project yet, so I cannot set up its database. Link it first.' };
+  // OP #679: no Vercel link is no dead end: previews on a machine use a local database.
+  if (!s.projectLinked) return { action: 'nothing', text: previewDatabaseReason({ kind: 'local_database' }) };
   if (!s.neonConnected) return { action: 'connect', provider: 'neon', text: neonConnectPrompt(s.neonUrl) };
   return { action: 'setup' };
 }

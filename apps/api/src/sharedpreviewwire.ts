@@ -8,6 +8,7 @@ import { atlasAvailable, cliAtlasRunner } from './atlasrun.js';
 import { applyToPreview } from './atlasplan.js';
 import * as github from './github.js';
 import { withDatabase } from './previewdb.js';
+import { previewDatabaseSource, type PreviewDatabaseSource, type PreviewDatabaseTask } from './taskrules.js';
 import { ensureShared, ensureTaskBranch, migrateShared, resetShared, sharedDatabaseName, SHARED_BRANCH, type SharedPorts } from './sharedpreview.js';
 
 // Production wiring of sharedpreview.ts (OP #552): jobs that make the shared preview database and the database tasks' own
@@ -61,10 +62,10 @@ async function ensureSqlShared(projectId: number): Promise<string | null> {
   return withDatabase(config.previewDatabaseUrl, name);
 }
 
-// Can OpenPocket make a preview database for this project (Neon linked with a seed, or PREVIEW_DATABASE_URL)? Else it needs none from us.
-export async function databaseCanBeMade(projectId: number): Promise<boolean> {
-  if (config.previewDatabaseUrl) return true;
-  return (await neonLink(projectId).catch(() => null)) !== null;
+// The facts the source rule reads (taskrules.ts previewDatabaseSource); the choice itself is made there, nowhere else.
+export async function databaseSourceFor(projectId: number, task: PreviewDatabaseTask = {}): Promise<PreviewDatabaseSource> {
+  const neonConnected = (await neonLink(projectId).catch(() => null)) !== null;
+  return previewDatabaseSource({ neonConnected }, task, { previewDatabaseUrl: !!config.previewDatabaseUrl });
 }
 
 export interface DbJob { projectId: number; taskId: number | null }

@@ -1441,7 +1441,6 @@ CREATE TABLE IF NOT EXISTS preview_slots (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS preview_slots_version ON preview_slots (runner_id, project_id, COALESCE(task_id, 0));
 CREATE INDEX IF NOT EXISTS preview_slots_by_project ON preview_slots (project_id, state);
 
 -- Features engine (OP #555, plan #554 part 1; releases.ts). A feature is a group of tasks that ship together; "release" in code and tables.
@@ -1716,3 +1715,7 @@ CREATE INDEX IF NOT EXISTS webhook_log_open ON webhook_log (id) WHERE status IN 
 
 -- OP #652: repositories a project lived in before it was moved ('owner/name'), so old PR links and titles keep resolving.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEFAULT '{}';
+
+-- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;

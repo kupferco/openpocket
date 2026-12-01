@@ -27,11 +27,11 @@ test('a paused task offers Continue, Close and Archive; continuing it puts it ba
   assert.equal(matchesView(resumed, 'paused'), false);
 });
 
-test('the eight board columns are in order, with Backlog and Live outside the board; Next step is never blank', async () => {
+test('the nine board columns are in order, with Backlog and Live outside the board; Next step is never blank', async () => {
   const { VIEWS, nextHint } = await import('./tasks');
-  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live']);
+  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live']);
   const { BOARD_STAGES } = await import('./tasks');
-  assert.deepEqual(BOARD_STAGES.map((v) => v.label), ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused']);
+  assert.deepEqual(BOARD_STAGES.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused']);
   assert.equal(nextHint({ status: { key: 'backlog' } } as never), 'Start when ready');
 });
 
@@ -635,4 +635,22 @@ test('dependency text names tasks by ref once the ref is known, else #id', () =>
   rememberRef(663, 'OP-625');
   assert.equal(chainText(deps), 'after OP-625 is live');
   forgetRefs();
+});
+
+test('a task in a feature never shows a stage the feature owns (OP #673)', async () => {
+  const { stageName, hasTaskSettings } = await import('./tasks');
+  const feature = { id: 1, number: 2, title: 'F', stageLabel: 'Building', taskState: 'in_feature', tasksIn: 1, tasksTotal: 2, machine: 'Always GitHub', agent: 'Sonnet' };
+  const t = { status: { key: 'live', label: 'Live', waiting: null }, updatedAt: new Date().toISOString(), feature } as unknown as Task;
+  assert.equal(stageName(t), 'In feature');
+  assert.equal(hasTaskSettings(t), true);
+});
+
+test('a task approved into its feature shows In feature, not Needs action, until the feature owes the owner something', () => {
+  const inF = (owes: boolean) => task('ready', { inFeature: { id: 3, number: 2, title: 'F', owes } });
+  assert.equal(matchesView(inF(false), 'infeature'), true);
+  assert.equal(matchesView(inF(false), 'waiting'), false);
+  assert.equal(viewLabel('infeature'), 'In feature');
+  assert.equal(matchesView(inF(true), 'waiting'), true);
+  assert.equal(matchesView(inF(true), 'infeature'), false);
+  assert.equal(matchesView(task('ready'), 'waiting'), true);
 });

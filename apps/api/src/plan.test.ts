@@ -70,6 +70,7 @@ test('plan header has number, title, date and link; rules carry it', () => {
   assert.match(h, /Task: #246/);
   assert.match(h, /Date: 2026-11-17/);
   assert.match(h, /Link: https:\/\/x\/tasks\/246/);
+  assert.match(planHeader({ id: 246, title: 'A' }, 'https://host.example/?task=246', '2026-11-17'), /Link: \/\?task=246/);
   const rules = planningRules('docs/plans/246-auth/plan.md', h);
   assert.match(rules, /docs\/plans\/246-auth\/plan\.md/);
   assert.match(rules, /Task: #246/);

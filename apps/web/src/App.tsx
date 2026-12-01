@@ -2,7 +2,8 @@ import { ProjectsPage } from './adminprojects';
 import { PlanningPage, SetupPage } from './adminsetup';
 import { AdminShell, ProfileMenu, ProfilePage, type AdminSection } from './team';
 import { Btn, Chip, Drawer, Empty, Group, Icon, IconBtn, MenuItem, Modal, Page, Pop, Row, Tabs, Toggle, TopBar, Toast, useMaxWidth, useMobile } from './ui/ui';
-import { FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
+import { CHECKS_CHOICES } from '../../api/src/taskrules';
+import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
 import { Fragment, createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ProjectApprovalsSection, AcceptInvite } from './teamproject';
 import { api, AUTOPILOT_CATEGORIES, type Milestone, type SpawnReply, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type ProjectSettings, type Activity, type Kind, type LivePreview, type PlanView, type DiagnosisView, type Project, type Round, type RunProgress, type SchemaApproval, type NotificationSettings, type NotifyChannels, type Setup, type DoctorCheck, type SketchCard, type Task, type UsageLimits, type TaskEvent, type TaskComment, type TaskRequestInfo, type TaskFileView } from './api';
@@ -18,7 +19,7 @@ import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCost
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -487,18 +488,35 @@ function TaskSettingsSheet({ task, onDone, onClose }: { task: Task; onDone: (m: 
   const sw = previewSwitch(task);
   const [busy, setBusy] = useState(false);
   const mobile = useMobile();
-  if (!sw) return null;
+  if (!hasTaskSettings(task)) return null;
   const set = (v: boolean | null) => {
     setBusy(true);
     api.setPreviewChoice(task.id, v).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
   };
+  const setChecks = (m: 'full' | 'cheap' | 'none' | null) => {
+    setBusy(true);
+    api.setChecksMode(task.id, m).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
+  };
   const body = (
-    <div data-preview={sw.on ? 'on' : 'off'} onClick={(e) => e.stopPropagation()}>
-      <Group title={mobile ? undefined : 'Task settings'} hint="When on, every code change builds a preview you can open and try before approving. When off, only the checks run.">
-        <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />
+    <div data-preview={sw?.on ? 'on' : 'off'} onClick={(e) => e.stopPropagation()}>
+      {sw && (
+        <Group title={mobile ? undefined : 'Task settings'} hint="When on, every code change builds a preview you can open and try before approving. When off, only the checks run.">
+          <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />
+        </Group>
+      )}
+      <Group title="Checks" hint="Between rounds. The full run before staging or prod always happens.">
+        {CHECKS_CHOICES.map((c) => (
+          <Row key={c.id} label={c.label} sub={c.hint} chevron={false} onClick={() => { if (!busy && task.checksMode !== c.id) setChecks(c.id); }} trail={task.checksMode === c.id ? <Icon n="check" size={14} /> : undefined} />
+        ))}
       </Group>
+      {task.feature && (
+        <Group title="Runs with" hint="Set by the feature, not by the task.">
+          <Row label="Machine" sub={task.feature.machine} chevron={false} />
+          <Row label="Agent" sub={task.feature.agent} chevron={false} />
+        </Group>
+      )}
       <div className="actions">
-        {task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
+        {sw && task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
         {!mobile && <Btn onClick={onClose}>Done</Btn>}
       </div>
     </div>
@@ -922,7 +940,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   const first = keys[0]!;
   const quiet = first === 'archive' || first === 'unarchive';
   const link = taskIconLinks(task);
-  const hasSettings = !!previewSwitch(task);
+  const hasSettings = hasTaskSettings(task);
   const stopHelp = stopNote(task);
   const swNow = previewSwitch(task);
   const previewOff = swNow && !swNow.on && task.previewChoice == null && task.previewGuess === false ? swNow.hint.replace(/\.$/, '') : null;
@@ -1946,6 +1964,18 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   );
 }
 
+// OP #673: the two-row "Part of feature" strip. Every word comes from featureStrip (tasks.ts); a task outside a feature has none.
+function FeatureStrip({ task }: { task: Task }) {
+  const s = featureStrip(task);
+  if (!s || !task.feature) return null;
+  return (
+    <div className="tm-fstrip" data-testid="feature-strip">
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span><a href={`/?feature=${task.feature.id}`}>{s.partOf.label}</a><span className="muted">{s.partOf.status}</span></div>
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Runs with</span><span>Machine: {s.runsWith.machine}</span><span>Agent: {s.runsWith.agent}</span></div>
+    </div>
+  );
+}
+
 function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   task: Task; note?: string; onChanged: () => void; onMessage: (id: number, m: string) => void; openHistory: (id: number) => void;
 }) {
@@ -1978,6 +2008,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   return (
     <div className="tm-td expanded">
       {/* A failure is said once, in What happened (#527): here only "Failed". */}
+      <FeatureStrip task={task} />
       <div className="tm-td-s"><span className={`tm-pill ${tone}`}>{isFailedAny(task) ? 'Failed' : task.status.label}</span>{!isFailedAny(task) && <span>{task.status.reason ?? nextAction(task)}</span>}</div>
       <TaskActions task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       {note && <p className="tm-hint tm-td-done note" role="status"><Icon n="check" size={13} /> {note}</p>}
@@ -2254,6 +2285,8 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   filters: TaskFilters; resetFilters: () => void; newTask: number;
 }) {
   const { project, kind, projects } = filters;
+  // OP #672: the Feature filter above the table. Nothing ticked = every feature, and tasks in none.
+  const [featureIds, setFeatureIds] = useState<number[]>([]);
   const kinds: Kind[] = kind && kind !== 'untracked' ? [kind] : [];
   const un = useUntracked();
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -2406,7 +2439,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   if (!tasks) return <p className="muted">Loading…</p>;
   const t0 = Date.now();
   const onlyUntracked = kind === 'untracked';
-  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && matchesKind(t, kinds) && matchesSearch(t, search));
+  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && matchesKind(t, kinds) && matchesSearch(t, search) && (featureIds.length === 0 || (!!t.feature && featureIds.includes(t.feature.id))));
   // Untracked pull requests (OP #582) sit in Needs action of the Active scope, with the same Project, Type and search filters.
   const untrackedShown = scope === 'active' && (kind === '' || onlyUntracked) ? un.rows.filter((r) => (!project || r.projectId === project) && matchesUntrackedSearch(r, search)) : [];
   const untrackedHere = untrackedShown.length > 0 && (stageFilter === 'all' || stageFilter === 'waiting');
@@ -2562,6 +2595,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           </div>
         </div>
         <div className="tm-filters">
+          <FeatureFilter project={project} value={featureIds} onChange={setFeatureIds} />
           <label className="tm-search"><Icon n="search" size={14} /><input type="search" placeholder="Search tasks" aria-label="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
           {failed && !refreshing
             ? <span className="tm-upd bad-note" role="status">Couldn't update <button type="button" className="linkbtn" onClick={() => void load(true)}>Retry</button></span>
@@ -2733,6 +2767,11 @@ function AppInner() {
   const [featureNote, setFeatureNote] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const go = (t: Tab) => { setFocus(null); setHistoryTask(null); setTab(t); };
+  // The task window is one window: a feature page opens it on the Tasks tab, and its feature link comes back here.
+  const featureNav = useMemo(() => ({
+    openTask: (id: number) => { setBoardTab('Tasks'); setFocus(null); setTimeout(() => setFocus(id), 0); },
+    openFeature: (id: number) => { setFocus(null); setBoardTab('Features'); setFeatureId(id); setFeatureNote(null); },
+  }), []);
   const onFeatures = tab === 'tasks' && boardTab === 'Features';
   const [theme, setTheme] = useTheme();
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -2799,6 +2838,7 @@ function AppInner() {
         action={tab === 'tasks' ? <button type="button" className="bd-new" data-tour="create" aria-label={onFeatures ? 'New feature' : 'New task'} onClick={() => (onFeatures ? setNewFeature((n) => n + 1) : setNewTask((n) => n + 1))}><Icon n="plus" size={16} /><span className="bd-new-t">{onFeatures ? 'New feature' : 'New task'}</span></button> : undefined}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
+      <FeatureNav.Provider value={featureNav}>
       <main className={`tm-wrap tm-main${tab === 'admin' ? ' wide' : ''}${tab === 'tasks' ? ' bwide' : ''}`}>
         {tab === 'tasks' && <div className="ft-tabs"><Tabs tabs={['Tasks', 'Features']} tab={boardTab} onTab={(t) => { setBoardTab(t as 'Tasks' | 'Features'); setFeatureId(null); setFeatureNote(null); }} /></div>}
         {onFeatures && featureNote && <p className="ft-note" role="status">{featureNote}</p>}
@@ -2809,6 +2849,7 @@ function AppInner() {
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}
       </main>
+      </FeatureNav.Provider>
       {tour > 0 && <BoardTour key={tour} onView={tourView} onDone={endTour} />}
     </div>
   );
