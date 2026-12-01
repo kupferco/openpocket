@@ -635,6 +635,14 @@ test('dependency text names tasks by ref once the ref is known, else #id', () =>
   forgetRefs();
 });
 
+test('a task in a feature never shows a stage the feature owns (OP #673)', async () => {
+  const { stageName, hasTaskSettings } = await import('./tasks');
+  const feature = { id: 1, number: 2, title: 'F', stageLabel: 'Building', taskState: 'in_feature', tasksIn: 1, tasksTotal: 2, machine: 'Always GitHub', agent: 'Sonnet' };
+  const t = { status: { key: 'live', label: 'Live', waiting: null }, updatedAt: new Date().toISOString(), feature } as unknown as Task;
+  assert.equal(stageName(t), 'In feature');
+  assert.equal(hasTaskSettings(t), true);
+});
+
 test('a task approved into its feature shows In feature, not Needs action, until the feature owes the owner something', () => {
   const inF = (owes: boolean) => task('ready', { inFeature: { id: 3, number: 2, title: 'F', owes } });
   assert.equal(matchesView(inF(false), 'infeature'), true);

@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
-import { ago, featureStage } from './tasks';
+import { ago, featureStageKey } from './tasks';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import './features.css';
@@ -83,7 +83,7 @@ function TaskTable({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | null
   const nav = useContext(FeatureNav);
   const [stage, setStage] = useState<FeatureStageKey | 'all'>('all');
   const byId = new Map((tasks ?? []).map((t) => [t.id, t]));
-  const rows = f.tasks.map((rt) => ({ rt, task: byId.get(rt.taskId), stage: byId.get(rt.taskId) ? featureStage(byId.get(rt.taskId)!, rt.state) : (rt.state === 'in_feature' ? 'in_feature' : 'waiting') as FeatureStageKey }));
+  const rows = f.tasks.map((rt) => ({ rt, task: byId.get(rt.taskId), stage: byId.get(rt.taskId) ? featureStageKey(byId.get(rt.taskId)!, rt.state) : (rt.state === 'in_feature' ? 'in_feature' : 'waiting') as FeatureStageKey }));
   const shown = rows.filter((r) => stage === 'all' || r.stage === stage);
   const count = (k: FeatureStageKey | 'all') => rows.filter((r) => k === 'all' || r.stage === k).length;
   return (

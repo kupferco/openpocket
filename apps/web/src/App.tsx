@@ -2,6 +2,7 @@ import { ProjectsPage } from './adminprojects';
 import { PlanningPage, SetupPage } from './adminsetup';
 import { AdminShell, ProfileMenu, ProfilePage, type AdminSection } from './team';
 import { Btn, Chip, Drawer, Empty, Group, Icon, IconBtn, MenuItem, Modal, Page, Pop, Row, Tabs, Toggle, TopBar, Toast, useMaxWidth, useMobile } from './ui/ui';
+import { CHECKS_CHOICES } from '../../api/src/taskrules';
 import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
 import { Fragment, createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ProjectApprovalsSection, AcceptInvite } from './teamproject';
@@ -18,7 +19,7 @@ import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCost
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -487,18 +488,35 @@ function TaskSettingsSheet({ task, onDone, onClose }: { task: Task; onDone: (m: 
   const sw = previewSwitch(task);
   const [busy, setBusy] = useState(false);
   const mobile = useMobile();
-  if (!sw) return null;
+  if (!hasTaskSettings(task)) return null;
   const set = (v: boolean | null) => {
     setBusy(true);
     api.setPreviewChoice(task.id, v).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
   };
+  const setChecks = (m: 'full' | 'cheap' | 'none' | null) => {
+    setBusy(true);
+    api.setChecksMode(task.id, m).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false));
+  };
   const body = (
-    <div data-preview={sw.on ? 'on' : 'off'} onClick={(e) => e.stopPropagation()}>
-      <Group title={mobile ? undefined : 'Task settings'} hint="When on, every code change builds a preview you can open and try before approving. When off, only the checks run.">
-        <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />
+    <div data-preview={sw?.on ? 'on' : 'off'} onClick={(e) => e.stopPropagation()}>
+      {sw && (
+        <Group title={mobile ? undefined : 'Task settings'} hint="When on, every code change builds a preview you can open and try before approving. When off, only the checks run.">
+          <Row label="Build a preview" sub={sw.hint} chevron={false} trail={<Toggle on={sw.on} onChange={(v) => { if (!busy) set(v); }} label="Build a preview for this task" />} />
+        </Group>
+      )}
+      <Group title="Checks" hint="Between rounds. The full run before staging or prod always happens.">
+        {CHECKS_CHOICES.map((c) => (
+          <Row key={c.id} label={c.label} sub={c.hint} chevron={false} onClick={() => { if (!busy && task.checksMode !== c.id) setChecks(c.id); }} trail={task.checksMode === c.id ? <Icon n="check" size={14} /> : undefined} />
+        ))}
       </Group>
+      {task.feature && (
+        <Group title="Runs with" hint="Set by the feature, not by the task.">
+          <Row label="Machine" sub={task.feature.machine} chevron={false} />
+          <Row label="Agent" sub={task.feature.agent} chevron={false} />
+        </Group>
+      )}
       <div className="actions">
-        {task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
+        {sw && task.previewChoice != null && <Btn disabled={busy} onClick={() => set(null)}>Use the guess</Btn>}
         {!mobile && <Btn onClick={onClose}>Done</Btn>}
       </div>
     </div>
@@ -916,7 +934,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   const first = keys[0]!;
   const quiet = first === 'archive' || first === 'unarchive';
   const link = taskIconLinks(task);
-  const hasSettings = !!previewSwitch(task);
+  const hasSettings = hasTaskSettings(task);
   const stopHelp = stopNote(task);
   const swNow = previewSwitch(task);
   const previewOff = swNow && !swNow.on && task.previewChoice == null && task.previewGuess === false ? swNow.hint.replace(/\.$/, '') : null;
@@ -1940,6 +1958,18 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   );
 }
 
+// OP #673: the two-row "Part of feature" strip. Every word comes from featureStrip (tasks.ts); a task outside a feature has none.
+function FeatureStrip({ task }: { task: Task }) {
+  const s = featureStrip(task);
+  if (!s || !task.feature) return null;
+  return (
+    <div className="tm-fstrip" data-testid="feature-strip">
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span><a href={`/?feature=${task.feature.id}`}>{s.partOf.label}</a><span className="muted">{s.partOf.status}</span></div>
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Runs with</span><span>Machine: {s.runsWith.machine}</span><span>Agent: {s.runsWith.agent}</span></div>
+    </div>
+  );
+}
+
 function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   task: Task; note?: string; onChanged: () => void; onMessage: (id: number, m: string) => void; openHistory: (id: number) => void;
 }) {
@@ -1972,6 +2002,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   return (
     <div className="tm-td expanded">
       {/* A failure is said once, in What happened (#527): here only "Failed". */}
+      <FeatureStrip task={task} />
       <div className="tm-td-s"><span className={`tm-pill ${tone}`}>{isFailedAny(task) ? 'Failed' : task.status.label}</span>{!isFailedAny(task) && <span>{task.status.reason ?? nextAction(task)}</span>}</div>
       <TaskActions task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       {note && <p className="tm-hint tm-td-done note" role="status"><Icon n="check" size={13} /> {note}</p>}

@@ -2,13 +2,14 @@
 // One place, so `GET /tasks` and the live push (`publishTask`) send the same shape.
 import { fastView, startFailureView } from './fastmodewire.js';
 import { openRunMachines } from './machinerun.js';
-import { featureOfTasks, type TaskFeatureInfo } from './featureextras.js';
 import { taskSketch } from './sketchboard.js';
 import { pool } from './db.js';
 import type { Task } from './repos/tasks.js';
+import { featureInfoFor } from './taskfeaturewire.js';
+import type { TaskFeatureInfo } from './taskrules.js';
 
 type Fast = Awaited<ReturnType<typeof fastView>> extends Map<number, infer V> ? V : never;
-export type TaskExtras = Partial<Fast> & { startFailure: Awaited<ReturnType<typeof startFailureView>> extends Map<number, infer V> ? V | null : never; runsOn: string | null; feature: TaskFeatureInfo | null; sketch: Awaited<ReturnType<typeof taskSketch>> | null; inFeature: { id: number; number: number; title: string; owes: boolean } | null };
+export type TaskExtras = Partial<Fast> & { startFailure: Awaited<ReturnType<typeof startFailureView>> extends Map<number, infer V> ? V | null : never; runsOn: string | null; sketch: Awaited<ReturnType<typeof taskSketch>> | null; feature: TaskFeatureInfo | null; inFeature: { id: number; number: number; title: string; owes: boolean } | null };
 
 // The feature owes the owner something when its prod deploy waits for an approval (GitHub environment or database change).
 const FEATURE_OWES = ['approval', 'schema'];
@@ -16,7 +17,6 @@ const FEATURE_OWES = ['approval', 'schema'];
 export async function taskExtras(tasks: Pick<Task, 'id' | 'sketchId'>[], full: Task[] = tasks as Task[]): Promise<Map<number, TaskExtras>> {
   const onMachine = await openRunMachines(tasks.map((t) => t.id)).catch(() => new Map<number, string>());
   const fast = await fastView(full).catch(() => new Map<number, Fast>());
-  const featureInfo = await featureOfTasks(tasks.map((t) => t.id)).catch(() => new Map<number, TaskFeatureInfo>());
   const failed = await startFailureView(full).catch(() => new Map());
   const inFeature = new Map<number, NonNullable<TaskExtras['inFeature']>>();
   if (tasks.length) {
@@ -26,10 +26,11 @@ export async function taskExtras(tasks: Pick<Task, 'id' | 'sketchId'>[], full: T
     for (const r of rows) inFeature.set(Number(r.task_id), { id: Number(r.id), number: r.number, title: r.title, owes: FEATURE_OWES.includes(r.prod_state ?? '') });
   }
   const cache = new Map<string, Awaited<ReturnType<typeof taskSketch>>>();
+  const feats = await featureInfoFor(tasks.map((t) => t.id)).catch(() => new Map<number, TaskFeatureInfo>());
   const out = new Map<number, TaskExtras>();
   for (const t of tasks) {
     if (t.sketchId && !cache.has(t.sketchId)) cache.set(t.sketchId, await taskSketch(t.sketchId));
-    out.set(t.id, { ...(fast.get(t.id) ?? {}), startFailure: failed.get(t.id) ?? null, runsOn: onMachine.get(t.id) ?? null, feature: featureInfo.get(t.id) ?? null, sketch: t.sketchId ? cache.get(t.sketchId) ?? null : null, inFeature: inFeature.get(t.id) ?? null });
+    out.set(t.id, { ...(fast.get(t.id) ?? {}), startFailure: failed.get(t.id) ?? null, runsOn: onMachine.get(t.id) ?? null, sketch: t.sketchId ? cache.get(t.sketchId) ?? null : null, feature: feats.get(t.id) ?? null, inFeature: inFeature.get(t.id) ?? null });
   }
   return out;
 }
