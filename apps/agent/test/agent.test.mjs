@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, healthPath, appHealthy } from '../openpocket-agent.mjs';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, aheadOf, healthPath, appHealthy } from '../openpocket-agent.mjs';
 import { previewDatabaseReason } from '../../api/src/status.ts';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
@@ -631,6 +631,13 @@ test('the seed runs in the version folder with the database url and APP_ENV=prev
   await runSeed('echo "$DATABASE_URL $APP_ENV" > seen.txt', { DATABASE_URL: 'postgres://127.0.0.1:1/op_x', APP_ENV: 'preview' }, dir, logFile);
   assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8').trim(), 'postgres://127.0.0.1:1/op_x preview');
   await assert.rejects(runSeed('echo nope >&2; exit 3', {}, dir, logFile), /exited with code 3/);
+});
+
+test('OP #693 B: a commit made but never pushed (machine lost mid-run) still counts as something to push', () => {
+  assert.equal(aheadOf('27f3955', 'abc1234', '27f3955'), true); // the re-run starts at the old local head; GitHub is behind
+  assert.equal(aheadOf('abc1234', 'abc1234', 'abc1234'), false);
+  assert.equal(aheadOf('abc1234', '', 'abc1234'), false); // branch not on GitHub, nothing changed
+  assert.equal(aheadOf('def5678', '', 'abc1234'), true);
 });
 
 test('warm means the app answers: a dead API behind the dev server is not healthy', async () => {

@@ -175,6 +175,7 @@ interface RawCheckRun {
   name: string;
   event?: string;
   path?: string;
+  workflow_id?: number;
   status: string;
   conclusion: string | null;
   created_at?: string;
@@ -196,6 +197,15 @@ export function isNonCheckRun(r: { name: string; path?: string }): boolean {
   return task(r.path) || task(r.name) || /^\.github\/workflows\/.+\.ya?ml/.test(r.name);
 }
 
+// OP #693 A: which workflow a run belongs to. Never the run's name: it can carry the pull request title, and the title changes
+// once a task is in a feature, so runs of one workflow on one commit would otherwise look like different workflows.
+export function workflowKey(r: { name: string; path?: string; workflow_id?: number; workflowId?: number }): string {
+  const id = r.workflow_id ?? r.workflowId;
+  if (id) return `id:${id}`;
+  const file = ((r.path ?? '').split('@')[0] ?? '').split('/').pop() ?? '';
+  return file ? `file:${file}` : `name:${r.name}`;
+}
+
 // The run that speaks for one workflow and event on one commit: the newest one still going, else the newest
 // complete one that was not cancelled. A cancelled run (a duplicate GitHub cancelled, a newer push, concurrency)
 // says nothing about the code while a sibling run of the same workflow on the same commit finished; only when every
@@ -203,7 +213,7 @@ export function isNonCheckRun(r: { name: string; path?: string }): boolean {
 export function pickLatestRuns<T extends RawCheckRun>(raw: T[]): T[] {
   const groups = new Map<string, T[]>();
   for (const r of raw.filter((x) => !isNonCheckRun(x))) {
-    const key = `${r.name}|${r.event ?? ''}`;
+    const key = `${workflowKey(r)}|${r.event ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   const newest = (xs: T[]) => xs.reduce((a, b) => (runLatestStart(b) > runLatestStart(a) ? b : a));
@@ -219,11 +229,17 @@ export function pickLatestRuns<T extends RawCheckRun>(raw: T[]): T[] {
 // counts: an older run that was cancelled or failed, followed by a newer one
 // that passed, is not a problem any more.
 export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
-  const runs = pickLatestRuns(raw);
+  const latest = pickLatestRuns(raw);
+  // OP #693 A: one push starts the same workflow for the push and the pull request, and they cancel each other whatever the order
+  // they were created in. A cancelled run is dropped whenever another run of the same workflow on this commit was not cancelled
+  // (passed, failed or still going); only a cancelled run with nothing beside it counts.
+  const dupe = (r: RawCheckRun) => r.conclusion === 'cancelled' && latest.some((o) => o !== r && workflowKey(o) === workflowKey(r) && o.conclusion !== 'cancelled');
+  const runs = latest.filter((r) => !dupe(r));
   const ok = new Set(['success', 'neutral', 'skipped']);
   const done = (r: RawCheckRun) => r.status === 'completed';
   // The Deploy workflow's run is the preview deploy (its check job is part of it).
-  const deploys = runs.filter((r) => r.name === 'Deploy');
+  const isDeploy = (r: RawCheckRun) => r.name === 'Deploy' || /(^|\/)deploy\.ya?ml(@|$)/.test(r.path ?? '');
+  const deploys = runs.filter(isDeploy);
   // A cancelled run is not a problem when a newer Deploy run replaced it
   // (a newer push to the same branch); only one with no replacement counts.
   const at = (r: RawCheckRun) => Date.parse(r.created_at ?? '') || 0;
@@ -242,7 +258,7 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
   return {
     total: runs.length,
     passed: runs.filter((r) => done(r) && ok.has(r.conclusion ?? '')).length,
-    failed: runs.filter((r) => done(r) && !ok.has(r.conclusion ?? '') && !(r.name === 'Deploy' && replaced(r))).map((r) => r.name),
+    failed: runs.filter((r) => done(r) && !ok.has(r.conclusion ?? '') && !(isDeploy(r) && replaced(r))).map((r) => r.name),
     pending: runs.filter((r) => !done(r)).map((r) => r.name),
     deploy,
     cancelledRunId: deploy === 'cancelled' ? (bad?.id ?? null) : null,
@@ -724,7 +740,7 @@ export async function rerunRun(repo: Repo, runId: number): Promise<boolean> {
   return status === 201;
 }
 
-export interface CheckRun { id: number; name: string; status: string; conclusion: string | null; url: string; createdAt: string }
+export interface CheckRun { id: number; name: string; path?: string; workflowId?: number; status: string; conclusion: string | null; url: string; createdAt: string }
 
 export type RerunPlan =
   | { action: 'rerun'; run: CheckRun }
@@ -735,7 +751,7 @@ export type RerunPlan =
 // cancelled run is the one; none of those means the checks pass (or there are none).
 export function planRerun(all: CheckRun[]): RerunPlan {
   const groups = new Map<string, CheckRun[]>();
-  for (const r of all) groups.set(r.name, [...(groups.get(r.name) ?? []), r]);
+  for (const r of all) { const k = workflowKey(r); groups.set(k, [...(groups.get(k) ?? []), r]); }
   const newest = (xs: CheckRun[]) => xs.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
   // Same rule as summarizeRuns: a cancelled duplicate never outranks a finished sibling of its workflow.
   const runs = [...groups.values()].map((xs) => {
@@ -753,11 +769,11 @@ export function planRerun(all: CheckRun[]): RerunPlan {
 }
 
 export async function runsForSha(repo: Repo, sha: string): Promise<CheckRun[] | null> {
-  const { status, body } = await gh<{ workflow_runs: { id: number; name: string; status: string; conclusion: string | null; html_url: string; created_at?: string; run_started_at?: string }[] }>(
+  const { status, body } = await gh<{ workflow_runs: { id: number; name: string; path?: string; workflow_id?: number; status: string; conclusion: string | null; html_url: string; created_at?: string; run_started_at?: string }[] }>(
     `/repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${sha}&per_page=100`,
   );
   if (status !== 200) return null;
-  return (body?.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.run_started_at ?? r.created_at ?? '' }));
+  return (body?.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, path: r.path, workflowId: r.workflow_id, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.run_started_at ?? r.created_at ?? '' }));
 }
 
 // True when no job of the run got as far as passing or failing (cancelled before it started).

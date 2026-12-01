@@ -31,6 +31,8 @@ export const HOME = process.env.OPENPOCKET_HOME || join(homedir(), '.openpocket'
 const CONFIG = join(HOME, 'config.json');
 const SETTINGS = join(HOME, 'settings.json');
 export const RUNS = join(HOME, 'runs');
+// OP #693 B: is the local head ahead of the branch on GitHub? No remote branch yet: ahead unless nothing changed since the run started.
+export const aheadOf = (head, remoteHead, startHead = null) => (remoteHead ? head !== remoteHead : head !== startHead);
 // The runs going on now, for `status` and `logs` in another window (the agent itself runs under the service).
 export const CURRENT = join(RUNS, 'current.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -966,7 +968,7 @@ class Agent {
     this.awakeWhy = why;
     if (!why) { this.awake = { state: 'off', reason: null }; return; }
     const os = platform();
-    const cmd = os === 'darwin' ? ['caffeinate', ['-i', '-s']] : os === 'linux' ? ['systemd-inhibit', ['--what=idle:sleep', '--who=OpenPocket agent', '--why=Keeping the machine available', 'sleep', 'infinity']] : null;
+    const cmd = os === 'darwin' ? ['caffeinate', ['-i', '-m', '-s']] : os === 'linux' ? ['systemd-inhibit', ['--what=idle:sleep', '--who=OpenPocket agent', '--why=Keeping the machine available', 'sleep', 'infinity']] : null;
     if (!cmd) { this.awake = { state: 'unsupported', reason: `staying awake is only done on macOS and Linux (this is ${os}).` }; return; }
     try {
       const proc = spawn(cmd[0], cmd[1], { stdio: 'ignore' });
@@ -1241,6 +1243,7 @@ class Agent {
     log(`OpenPocket agent ${VERSION} for ${this.cfg.name} at ${this.cfg.url}`);
     // After a restart: reapply "Keep available" from the last known settings right away, before the network is even up.
     this.syncAwake();
+    this.salvageAfterRestart().catch((err) => log('salvage:', err.message));
     const beat = async () => { try { await this.heartbeat(); } catch (err) { log('heartbeat:', err.message); } };
     // OP #679: databases of versions that are gone are dropped; those of versions still here stay (a restart keeps the data).
     this.localDb.dropOrphans().then((gone) => { if (gone.length) log(`Dropped ${gone.length} preview database(s) of versions that no longer exist.`); }).catch((err) => log('preview databases:', err.message));
@@ -1503,13 +1506,42 @@ class Agent {
     return { syncStatus: o.status === 'needs_ai' ? 'failed' : (o.status ?? ''), syncNote: o.note ?? '', syncRisky: o.risky === 'true', syncFiles: (o.files ?? '').split(', ').filter(Boolean) };
   }
 
+  // Is HEAD ahead of the branch as GitHub has it? Falls back to the run's start head when the branch is not on GitHub yet.
+  async unpushedCommits(dir, branch, startHead = null) {
+    const head = await this.git(dir, ['rev-parse', 'HEAD']);
+    const remote = await this.git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).catch(() => '');
+    return aheadOf(head, remote, startHead);
+  }
+
+  // OP #693 B: after the agent itself restarts (power loss, update, crash), runs of the previous process may have left commits
+  // in their worktree that were never pushed. Push them now, without starting a session; the server re-runs the task from
+  // the branch, which then has them.
+  async salvageAfterRestart() {
+    let prev = null;
+    try { prev = JSON.parse(readFileSync(CURRENT, 'utf8')); } catch { return []; }
+    if (!prev || prev.pid === process.pid || !Array.isArray(prev.runs)) return [];
+    const saved = [];
+    for (const r of prev.runs) {
+      if (!r.repo || !r.branch || !r.taskId) continue;
+      const dir = workDir(r.repo, r.taskId);
+      if (!existsSync(dir)) continue;
+      try {
+        if (await this.git(dir, ['status', '--porcelain']).catch(() => '')) { await this.git(dir, ['add', '-A']); await this.git(dir, ['commit', '-m', `OpenPocket #${r.taskId}: uncommitted work`]); }
+        if (await this.unpushedCommits(dir, r.branch)) { await this.gitRetry(dir, ['push', '--force-with-lease', 'origin', `HEAD:refs/heads/${r.branch}`]); saved.push(r.branch); log(`Pushed commits left by the run that stopped on ${r.branch}.`); }
+      } catch (err) { log(`salvage of ${r.branch}:`, String(err.message).slice(0, 200)); }
+    }
+    return saved;
+  }
+
   async push(job, w) {
     const p = job.payload;
     if (await this.git(w.dir, ['status', '--porcelain']).catch(() => '')) {
       await this.git(w.dir, ['add', '-A']);
       await this.git(w.dir, ['commit', '-m', `OpenPocket #${p.taskId}: uncommitted work`]);
     }
-    if ((await this.git(w.dir, ['rev-parse', 'HEAD'])) === w.startBranchHead) return { pushed: false, error: '' };
+    // OP #693 B: commits an earlier run made here but never pushed (the Mac slept or restarted) count too, so the
+    // test is "ahead of the branch on GitHub", not "different from where this run started".
+    if (!(await this.unpushedCommits(w.dir, p.branch, w.startBranchHead))) return { pushed: false, error: '' };
     try { await this.gitRetry(w.dir, ['push', '--force-with-lease', 'origin', `HEAD:refs/heads/${p.branch}`]); return { pushed: true, error: '' }; }
     catch (err) { return { pushed: false, error: String(err.stderr || err.message).slice(-4000) }; }
   }
