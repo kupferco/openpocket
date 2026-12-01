@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feature page: merged</title>
+<style>
+:root{--bg:#0a0a0a;--card:#1a1a1a;--box:#202020;--line:#2a2a2a;--text:#f2f2f2;--muted:#9a9a9a;--accent:#8e93f6;--btn:#8b8fee;--amber:#e6b455;--red:#f26d6d;--green:#4cc38a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+input.sw{position:absolute;opacity:0;pointer-events:none}
+.bar{padding:12px 20px;background:#000;border-bottom:1px dashed #444;color:#cfcfcf;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar label{cursor:pointer;border:1px solid #3a3a3a;border-radius:9px;padding:5px 12px;color:#ddd}
+#s0:checked~.bar label[for=s0],#s1:checked~.bar label[for=s1],#s2:checked~.bar label[for=s2],#s3:checked~.bar label[for=s3],#g0:checked~.bar label[for=g0],#g1:checked~.bar label[for=g1]{border-color:var(--accent);color:#c9cbff}
+.bar .hint{color:#aaa}
+.page{max-width:940px;margin:0 auto;padding:22px 16px 60px}
+.back{color:var(--muted);font-size:14px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:6px 0 18px}
+.top .sub{color:var(--muted);font-size:14px}
+h1{margin:0;font-size:32px;line-height:1.15;letter-spacing:-.4px}
+.pills{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;border:1px solid #2e2e2e;background:#1c1c1c;border-radius:999px;padding:5px 14px;font-size:14px;color:#ddd}
+.pill.acc{color:var(--accent)}
+.pill.amber{color:var(--amber);border-color:#5a4a26;background:#2a2312}
+.pill.red{color:var(--red);border-color:#6a2c2c;background:#2a1515}
+.dash{outline:1px dashed #5a5db0;outline-offset:2px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
+.col{display:grid;gap:18px;min-width:0}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 20px 22px}
+.card.n{outline:1px dashed #5a5db0;outline-offset:-1px}
+.newtag{position:absolute;top:-11px;right:14px;background:var(--accent);color:#111;font-size:11px;font-weight:700;border-radius:999px;padding:2px 10px}
+h3{margin:0 0 14px;font-size:18px}
+.muted{color:var(--muted)}.small{font-size:13px}
+.step{border-left:2px solid #333;padding:2px 0 2px 14px;margin-bottom:10px;opacity:.6}
+.step b{display:block;font-size:16px}
+.step p{margin:2px 0 0;color:#bdbdbd}
+#s0:checked~.page .step.b,#s1:checked~.page .step.l,#s2:checked~.page .step.l,#s3:checked~.page .step.l{border-color:var(--accent);opacity:1}
+.v0,.v123,.v1,.v2,.v3,.hv0,.hv1,.hv2,.hv3,.q0,.q1,.q2,.q3,.gopanel{display:none}
+#s0:checked~.page .v0,#s1:checked~.page .v123,#s2:checked~.page .v123,#s3:checked~.page .v123,#s1:checked~.page .v1,#s2:checked~.page .v2,#s3:checked~.page .v3,#s0:checked~.page .q0,#s1:checked~.page .q1,#s2:checked~.page .q2,#s3:checked~.page .q3{display:block}
+#s0:checked~.page .hv0,#s1:checked~.page .hv1,#s2:checked~.page .hv2,#s3:checked~.page .hv3{display:inline-flex}
+#s1:checked~#g1:checked~.page .gopanel{display:block}
+.goout{position:relative;margin:12px 0 0;border:1px dashed #5a5db0;border-radius:14px;padding:14px 16px;background:#1d1d1d}
+.goout .t{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.dot{width:9px;height:9px;border-radius:50%;background:#777;flex:none}
+.dot.g{background:var(--green)}.dot.a{background:var(--amber)}.dot.r{background:var(--red)}
+.goout p{margin:6px 0 10px;color:#bdbdbd}
+.btn{display:inline-block;cursor:pointer;border:1px solid #3a3a3a;background:#232323;color:#ddd;border-radius:10px;padding:8px 14px;font-size:14px;margin-right:6px}
+.btn.primary{background:#4a4d8a;border-color:#4a4d8a;color:#e7e8ff;font-weight:600}
+.btn.acc{color:var(--accent)}
+.prev{display:flex;align-items:center;gap:14px;margin:14px 0 0;border:1px solid var(--line);background:#1e1e1e;border-radius:14px;padding:14px 16px;flex-wrap:wrap}
+.prev .info{flex:1;min-width:180px}
+.prev a{color:var(--accent);word-break:break-all}
+.row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.thead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.thead h3{margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chip{border:1px solid #2e2e2e;background:#1d1d1d;border-radius:999px;padding:6px 14px;font-size:14px;color:#bbb}
+.chip.on{background:#f2f2f2;color:#111;border-color:#f2f2f2}
+.tr{display:grid;grid-template-columns:minmax(0,1fr) 120px 80px 110px;gap:10px;align-items:center;padding:14px 8px;border-top:1px solid var(--line)}
+.tr.h{border-top:0;color:var(--muted);font-size:14px;padding:6px 8px}
+.tr b{font-weight:700}
+.tr .s{display:block;color:var(--muted);font-size:13px}
+.st{display:inline-block;border:1px solid #333;background:#222;border-radius:999px;padding:3px 12px;font-size:12px;color:#bbb;white-space:nowrap;justify-self:start}
+@media(max-width:640px){.tr{grid-template-columns:minmax(0,1fr) auto}.tr .u,.tr .w{display:none}}
+.mc{display:flex;align-items:center;gap:12px;border:1px solid var(--line);background:#1e1e1e;border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer}
+.mc:has(input:checked){border-color:var(--accent);background:#1b1c33}
+.mc small{display:block;color:var(--muted)}
+.lbl{color:var(--muted);font-size:12px;letter-spacing:.8px;margin:14px 0 8px}
+select{width:100%;background:#1e1e1e;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit}
+.tg{display:flex;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.tg:first-of-type{border-top:0}
+.sw2{flex:none;width:44px;height:24px;border-radius:999px;background:#3a3a3a;position:relative;margin-top:4px}
+.sw2:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff}
+.amb{color:var(--amber)}
+.qr{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px}
+.qr.me{background:#22243f}
+.qr .n1{width:16px;color:var(--muted);flex:none}
+.qr .tx{flex:1}
+.qr .tx b{display:block}
+.warn{margin:8px 0 2px;border:1px solid #5a4a26;background:#241f12;border-radius:10px;padding:10px 12px;font-size:13px;color:#e8d7a8}
+.fail{margin:8px 0;border:1px solid #6a2c2c;background:#241616;border-radius:10px;padding:10px 12px;font-size:13px;color:#f0bcbc}
+.foot{color:var(--muted);font-size:13px;margin-top:22px}
+</style></head><body>
+<input class="sw" type="radio" name="st" id="s0" checked><input class="sw" type="radio" name="st" id="s1"><input class="sw" type="radio" name="st" id="s2"><input class="sw" type="radio" name="st" id="s3">
+<input class="sw" type="radio" name="gf" id="g0" checked><input class="sw" type="radio" name="gf" id="g1">
+
+<div class="bar"><span>Sketch only. Fake data. State of this feature:</span>
+<label for="s0">Building</label><label for="s1">Waiting its turn</label><label for="s2">Deploying</label><label for="s3">Deploy failed</label>
+<span>Go first panel (waiting its turn):</span><label for="g0">Closed</label><label for="g1">Open</label>
+<span class="hint">Narrow the window for the phone layout: nothing scrolls sideways, the right cards stack below.</span></div>
+
+<div class="page">
+<div class="back">‹ Features</div>
+<div class="top">
+<div><div class="sub">#21 · OpenPocket</div><h1>Landing and Sign Up</h1></div>
+<div class="pills">
+<span class="pill acc hv0">Building</span>
+<span class="pill amber dash hv1">Waiting for #22</span>
+<span class="pill amber dash hv2">Going out</span>
+<span class="pill red dash hv3">Deploy failed</span>
+<span class="pill">Dani Mac Air · Claude Sonnet 5.5</span>
+<span class="pill">↗ Preview whole feature</span>
+</div></div>
+
+<div class="cols">
+<div class="col">
+
+<div class="card"><h3>Progress</h3>
+<div class="step b"><b>Building</b><p>Tasks are being added and approved into the feature.</p></div>
+<div class="step l"><b>Live</b><p>Straight to prod, staging is not updated.</p>
+
+<div class="goout v1"><span class="newtag">New</span><div class="t"><span class="dot"></span>Waiting its turn</div>
+<p>Feature #22 OpenPocket Feature Mode is going out first. This one starts when it is live.</p><span class="btn">Open #22</span></div>
+
+<div class="goout v2"><span class="newtag">New</span><div class="t"><span class="dot a"></span>Production deploy</div>
+<p>started 09:33 · running 2 min</p><span class="btn">Open run</span></div>
+
+<div class="goout v3"><span class="newtag">New</span><div class="t"><span class="dot r"></span>Production deploy failed</div>
+<p>started 09:33 · failed after 3 min</p>
+<div class="fail"><b>Why:</b> the app crashed on startup (database migration).<br>Production is still running the previous version.</div>
+<span class="btn">Open logs</span><span class="btn primary">Retry deploy</span></div>
+</div>
+
+<div class="v0">
+<div class="prev"><span class="dot g"></span><div class="info"><b>Feature preview</b> <span class="muted">· built on Dani Mac Air</span><br><a href="#">https://feature-preview.example.app</a><div class="muted small">Updates each time a task is approved in.</div></div><span class="btn acc">Open preview</span></div>
+<div class="row"><span class="btn acc">Back</span><span class="btn primary">Approve feature</span></div>
+<p class="muted small" style="margin:10px 0 0">2 tasks still waiting, decide them first or leave them out.</p>
+</div>
+</div>
+
+<div class="card"><div class="thead"><h3>Tasks in this feature</h3><span class="btn acc" style="margin:0">+ Add task</span></div>
+<div class="chips"><span class="chip on">All 3</span><span class="chip">Needs action 2</span><span class="chip">Coding 0</span><span class="chip">Checking 0</span><span class="chip">Previewing 0</span><span class="chip">Awaiting 0</span><span class="chip">Paused 0</span></div>
+<div class="tr h"><span>Task</span><span>Status</span><span class="u">Updated</span><span class="w">Where</span></div>
+<div class="tr"><span><b>OP-629</b> Landing page and signup<span class="s">OpenPocket</span></span><span class="st">Needs action</span><span class="u">2 h ago</span><span class="w">Dani Mac Air</span></div>
+<div class="tr"><span><b>OP-632</b> Merge landing page into site<span class="s">OpenPocket</span></span><span class="st">Needs action</span><span class="u">2 h ago</span><span class="w">Dani Mac Air</span></div>
+<div class="tr"><span><b>OP-625</b> Site or landing folder decision<span class="s">OpenPocket</span></span><span class="st">In feature</span><span class="u">1 h ago</span><span class="w">Dani Mac Air</span></div>
+</div>
+
+</div>
+<div class="col">
+
+<div class="card"><h3>Runs with</h3>
+<div class="lbl" style="margin-top:0">MACHINE</div>
+<label class="mc"><input type="radio" name="mach" checked><span><b>Dani Mac Air</b><small>Local machine</small></span></label>
+<label class="mc"><input type="radio" name="mach"><span><b>GitHub</b><small>Built on GitHub Actions</small></span></label>
+<label class="mc"><input type="radio" name="mach"><span><b>Cloud</b><small>OpenPocket cloud agent</small></span></label>
+<div class="lbl">AGENT</div>
+<select><option>Claude Sonnet 5.5</option><option>Claude Opus 5.5</option><option>Claude Haiku 5.5</option><option>GitHub Copilot</option><option>OpenAI Codex</option><option>Google Gemini</option><option>Grok (not connected yet)</option></select>
+<p class="muted small" style="margin:14px 0 0">One machine and one agent for the whole feature. Every task, its checks and the feature preview run here. <span class="amb">Locked while a task is running.</span></p></div>
+
+<div class="card"><h3>Project rules</h3>
+<div class="tg"><div><b>Use staging</b><div class="muted small">Features go to staging first, then to prod.</div></div><span class="sw2"></span></div>
+<div class="tg"><div><b>Require QA approval</b><div class="muted small">Prod stays locked until QA approves.</div></div><span class="sw2"></span></div>
+<p class="muted small" style="margin:10px 0 0">Solo? Turn both off and the feature goes straight to prod.</p></div>
+
+<div class="card n"><span class="newtag">New</span><h3>Checks</h3>
+<div class="muted">Every round runs the full checks. The full run on the feature comes before staging or prod.</div></div>
+
+<div class="card n"><span class="newtag">New</span><h3 style="margin-bottom:4px">Release queue</h3>
+<div class="muted small" style="margin-bottom:8px">Features going out, one at a time, in order.</div>
+
+<div class="q0">
+<div class="qr"><span class="n1">1</span><span class="tx"><b>#22 OpenPocket Feature Mode</b><span class="muted small">deploying now</span></span><span class="pill amber">Going out</span></div>
+<div class="qr me"><span class="n1">2</span><span class="tx"><b>#21 Landing and Sign Up</b> <span class="muted small">(this feature)</span><span class="muted small">not approved yet</span></span></div>
+</div>
+
+<div class="q1">
+<div class="qr"><span class="n1">1</span><span class="tx"><b>#22 OpenPocket Feature Mode</b><span class="muted small">deploying now</span></span><span class="pill amber">Going out</span></div>
+<div class="qr me"><span class="n1">2</span><span class="tx"><b>#21 Landing and Sign Up</b> <span class="muted small">(this feature)</span><span class="muted small">waiting for #22</span></span><label for="g1" class="btn" style="margin:0">Go first</label></div>
+<div class="gopanel warn">Going first puts #21 ahead of #22. Both change <b>apps/web/src/tasks.ts</b>, so one may need a merge fix.<div style="margin-top:8px"><span class="btn primary">Go first anyway</span><label for="g0" class="btn">Cancel</label></div></div>
+</div>
+
+<div class="q2">
+<div class="qr me"><span class="n1">1</span><span class="tx"><b>#21 Landing and Sign Up</b> <span class="muted small">(this feature)</span><span class="muted small">deploying now</span></span><span class="pill amber">Going out</span></div>
+<div class="qr"><span class="n1">2</span><span class="tx"><b>#22 OpenPocket Feature Mode</b><span class="muted small">waiting for #21</span></span></div>
+</div>
+
+<div class="q3">
+<div class="qr me"><span class="n1">1</span><span class="tx"><b>#21 Landing and Sign Up</b> <span class="muted small">(this feature)</span><span class="muted small">deploy failed</span></span><span class="pill red">Failed</span></div>
+<div class="qr"><span class="n1">2</span><span class="tx"><b>#22 OpenPocket Feature Mode</b><span class="muted small">waiting for #21</span></span></div>
+<div class="muted small" style="padding:4px 10px">The queue waits until this deploy is live or retried.</div>
+</div>
+
+<div class="qr" style="border-top:1px solid var(--line);border-radius:0;margin-top:6px"><span class="n1">·</span><span class="tx"><b>#28 Local preview database</b> <span class="muted small">automatic</span><span class="muted small">went live</span></span><span class="pill">Live</span></div>
+</div>
+
+</div></div>
+
+<p class="foot">Everything is as in the feature view (version 13) except the cards marked New, which come from the deploy status sketch. Moving a task is in the task window, not on the table rows.</p>
+</div>
+</body></html>
