@@ -215,14 +215,17 @@ async function journeyShots(browser, vp, theme, states, written) {
   await page.getByRole('heading', { name: 'Sign in with GitHub' }).waitFor();
   await shot('signin');
   await page.getByRole('button', { name: 'Continue as a new test user' }).click();
-  await page.getByRole('heading', { name: 'Install the OpenPocket app' }).waitFor();
+  await page.getByRole('heading', { name: 'Let OpenPocket work on your GitHub projects' }).waitFor();
+  await page.getByRole('button', { name: 'Choose projects on GitHub' }).click();
+  await page.getByRole('heading', { name: 'Let OpenPocket work on your GitHub projects' }).waitFor();
+  await page.getByText('✓ Done: OpenPocket is allowed to work on your projects').waitFor();
   await shot('install');
-  await page.getByRole('button', { name: 'Install on GitHub' }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('heading', { name: 'Choose which AI does the work' }).waitFor();
   await shot('ai');
-  await page.getByRole('button', { name: /^GitHub Copilot/ }).click();
+  await page.getByRole('checkbox', { name: /^GitHub Copilot/ }).check();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByPlaceholder('e.g. Bakery orders').fill('Bakery orders');
+  await page.getByPlaceholder('Your project name').fill('Bakery orders');
   // Kind: website is ticked by default, tick mobile too.
   await page.getByRole('checkbox', { name: /^A mobile app/ }).check();
   await shot('project', true);
