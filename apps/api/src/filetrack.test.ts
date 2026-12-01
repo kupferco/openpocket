@@ -6,7 +6,7 @@ import { WORKFLOW } from './onboard.js';
 
 test('paths are repo-relative and clean', () => {
   assert.deepEqual(cleanPath('./apps/api/src/a.ts'), { path: 'apps/api/src/a.ts' });
-  assert.deepEqual(cleanPath('apps//api/'), { path: 'apps/api/' });
+  assert.deepEqual(cleanPath('apps//api/'), { ignored: 'apps/api/' });
   for (const bad of ['/etc/passwd', '../x.ts', 'a/../../b', 'C:/x', '~/x', '', '  ', 'a\\b', 'a\0b', 5, null]) assert.equal(cleanPath(bad), null, String(bad));
 });
 
@@ -31,17 +31,24 @@ test('the edit hook path becomes repo-relative', () => {
   assert.equal(relativeTo('/work/repo', 'src/a.ts'), 'src/a.ts');
 });
 
-test('a directory covers the files inside it', () => {
-  assert.equal(pathsOverlap('src/', 'src/a.ts'), true);
-  assert.equal(pathsOverlap('src/a.ts', 'src/'), true);
-  assert.equal(pathsOverlap('src/', 'srcs/a.ts'), false);
+test('a folder never overlaps anything, only the same file does (OP #693 D)', () => {
+  assert.equal(pathsOverlap('apps/', 'apps/a.ts'), false);
+  assert.equal(pathsOverlap('apps/a.ts', 'apps/'), false);
+  assert.equal(pathsOverlap('a.ts', 'a.ts'), true);
   assert.equal(pathsOverlap('a.ts', 'b.ts'), false);
+  assert.deepEqual(cleanPaths(['apps/', 'apps/a.ts']).paths, ['apps/a.ts']);
 });
 
-test('overlaps are found per task, lowest number first', () => {
-  const o = overlapsOf(['a.ts', 'b.ts', 'dir/'], [{ id: 9, files: ['dir/x.ts'] }, { id: 3, files: ['b.ts', 'z.ts'] }, { id: 5, files: ['q.ts'] }]);
-  assert.deepEqual(o, [{ taskId: 3, shared: ['b.ts'] }, { taskId: 9, shared: ['dir/'] }]);
+test('overlaps are found per task, lowest number first, per file', () => {
+  const o = overlapsOf(['a.ts', 'b.ts', 'apps/'], [{ id: 9, files: ['apps/x.ts'] }, { id: 3, files: ['b.ts', 'z.ts'] }, { id: 5, files: ['q.ts'] }]);
+  assert.deepEqual(o, [{ taskId: 3, shared: ['b.ts'] }]);
   assert.deepEqual(overlapsOf([], [{ id: 1, files: ['a.ts'] }]), []);
+});
+
+test('the PR diff is added to what a session reported and old folder rows are dropped', () => {
+  const e = effectiveFiles([{ path: 'apps/', source: 'declared' }, { path: 'apps/a.ts', source: 'declared' }], ['apps/b.ts']);
+  assert.deepEqual(e.paths.sort(), ['apps/a.ts', 'apps/b.ts']);
+  assert.deepEqual(effectiveFiles([{ path: 'apps/', source: 'declared' }], null), { paths: [], from: 'none' });
 });
 
 test('the heads-up reads declared files, so it shows before any PR exists', () => {
@@ -49,8 +56,8 @@ test('the heads-up reads declared files, so it shows before any PR exists', () =
   assert.equal(overlapNote(mine, [{ id: 612, files: ['service.ts'] }]), 'Touches files that task 612 is also changing (service.ts).');
 });
 
-test('reported files win; the PR files are the fallback when nothing was reported', () => {
-  assert.deepEqual(effectiveFiles([{ path: 'a.ts', source: 'declared' }, { path: 'b.ts', source: 'edit' }], ['pr.ts']), { paths: ['a.ts', 'b.ts'], from: 'reported' });
+test('reported files plus the PR's files; the PR files alone when nothing was reported', () => {
+  assert.deepEqual(effectiveFiles([{ path: 'a.ts', source: 'declared' }, { path: 'b.ts', source: 'edit' }], ['pr.ts']), { paths: ['a.ts', 'b.ts', 'pr.ts'], from: 'reported' });
   assert.deepEqual(effectiveFiles([], ['pr.ts', 'package-lock.json']), { paths: ['pr.ts'], from: 'pr' });
   assert.deepEqual(effectiveFiles([{ path: 'a.ts', source: 'declared', releasedAt: '2026-01-01' }], null), { paths: [], from: 'none' });
 });
