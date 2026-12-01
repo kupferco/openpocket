@@ -133,3 +133,29 @@ export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' |
 }
 // The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
 export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
+
+// OP #679 (plan #675): where a version's preview database comes from. THE rule: nothing else picks a source (a test fails
+// when another file reads these facts to decide). First that applies wins: none (the project says it needs no database),
+// neon (connected for the project), server (PREVIEW_DATABASE_URL on the instance), local (the machine's own Postgres).
+export type PreviewDatabaseSource = 'none' | 'neon' | 'server' | 'local';
+export interface PreviewDatabaseProject {
+  /** `.openpocket/project.json` "database": `false` = none; an object or `true` = declared; unknown (not read) = null/undefined. */
+  database?: boolean | object | null;
+  /** db/schema.sql exists on the default branch; null = not known (the machine looks at the version itself). */
+  schemaFile?: boolean | null;
+  /** Neon is connected for this project (a seed branch exists). */
+  neonConnected: boolean;
+}
+export interface PreviewDatabaseTask { needsDatabase?: boolean | null; kind?: string | null; changeType?: string | null }
+export interface PreviewDatabaseEnv { previewDatabaseUrl: boolean }
+export function previewDatabaseSource(project: PreviewDatabaseProject, task: PreviewDatabaseTask, env: PreviewDatabaseEnv): PreviewDatabaseSource {
+  const declared = project.database !== undefined && project.database !== null && project.database !== false;
+  if (project.database === false) return 'none';
+  const wants = declared || project.schemaFile === true || project.schemaFile == null || !!task.needsDatabase || needsOwnDatabase(task);
+  if (!wants) return 'none';
+  if (project.neonConnected) return 'neon';
+  if (env.previewDatabaseUrl) return 'server';
+  return 'local';
+}
+// Does this task need its own copy (a database task), not the shared one? Kind database or change type database.
+export const needsOwnDatabase = (t: { kind?: string | null; changeType?: string | null }): boolean => t.kind === 'database' || t.changeType === 'database';

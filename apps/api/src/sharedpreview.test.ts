@@ -87,7 +87,13 @@ test('OP #552 databases without Neon: <app>_preview', () => {
 
 test('OP #666: a version waits for its preview database; a project without one starts at once', () => {
   const start = [{ taskId: 1 }, { taskId: 2 }];
-  assert.deepEqual(holdForDatabase(start, new Set([2]), true), [{ taskId: 2 }]);
-  assert.deepEqual(holdForDatabase(start, new Set(), true), []);
-  assert.deepEqual(holdForDatabase(start, new Set(), false), start);
+  assert.deepEqual(holdForDatabase(start, new Set([2]), 'neon'), [{ taskId: 2 }]);
+  assert.deepEqual(holdForDatabase(start, new Set(), 'server'), []);
+  assert.deepEqual(holdForDatabase(start, new Set(), 'local'), start);
+});
+
+test('holdForDatabase: a local or no database never holds a version (the machine makes it, or none is needed)', () => {
+  const start = [{ taskId: 1 }];
+  assert.deepEqual(holdForDatabase(start, new Set(), 'local'), start);
+  assert.deepEqual(holdForDatabase(start, new Set(), 'none'), start);
 });
