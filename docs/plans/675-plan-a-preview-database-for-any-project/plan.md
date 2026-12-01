@@ -126,7 +126,7 @@ Answer: Use an installed Postgres (Homebrew) now and show the exact install comm
 Context: it is the one file onboarding already writes and every project has; a project with no declaration gets a database only if `db/schema.sql` exists.
 Assumed: Yes. Defaults: `db/schema.sql` when present, no seed, `"database": false` to say none.
 Type: technical
-Answer: _open_
+Answer: Yes. Defaults: `db/schema.sql` when present, no seed, `"database": false` to say none.
 
 ### Q4. Should this wait until task #666 (local preview works for any project) is merged?
 Context: #666 changes the same files (`previewslots.ts`, `sharedpreview*.ts`, the agent) and adds the hold-until-database rule this plan replaces.
