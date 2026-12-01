@@ -838,7 +838,7 @@ class PreviewSlots {
     proc.on('exit', () => { if (s.proc === proc && s.state !== 'evicted') { s.state = 'failed'; s.failedAt = Date.now(); s.reason = why(!db && /DATABASE_URL/.test(logTail(logFile, [], 40, 4000)) ? 'The preview database for this version is not ready yet: OpenPocket makes it before the server starts. It is tried again in two minutes, or press Try again.' : 'The dev server stopped.'); } });
     for (let i = 0; i < 90 && s.state === 'starting' && s.proc === proc; i++) {
       await sleep(1000);
-      if (await portOpen(s.port)) { s.state = 'warm'; s.lastRequestAt = s.lastRequestAt ?? null; return; }
+      if (await portOpen(s.port) && await appHealthy(s.port, healthPath(s.dir))) { s.state = 'warm'; s.lastRequestAt = s.lastRequestAt ?? null; return; }
     }
     if (s.state === 'starting') { killTree(proc); s.state = 'failed'; s.failedAt = Date.now(); s.reason = why('The dev server did not start in 90 seconds.'); }
   }
@@ -1528,6 +1528,18 @@ class Agent {
   }
 }
 
+// "Warm" means the app answers, not only that a port is open: a dev server in front of a dead API still opens its port.
+// The path is `.openpocket/project.json` "health" (default "/"); any answer below 500 is healthy (a 401 is an app that works).
+export function healthPath(dir) {
+  try { const h = JSON.parse(readFileSync(join(dir, '.openpocket', 'project.json'), 'utf8'))?.health; if (typeof h === 'string' && h.startsWith('/') && !h.startsWith('//')) return h; } catch { /* default */ }
+  return '/';
+}
+export const appHealthy = (port, path = '/') => new Promise((resolve) => {
+  const req = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', timeout: 5000, headers: { accept: 'text/html,application/json' } }, (res) => { res.resume(); resolve(res.statusCode < 500); });
+  req.on('timeout', () => { req.destroy(); resolve(false); });
+  req.on('error', () => resolve(false));
+  req.end();
+});
 const portOpen = (port) => new Promise((resolve) => { const s = connect(port, '127.0.0.1'); s.on('connect', () => { s.destroy(); resolve(true); }); s.on('error', () => resolve(false)); });
 
 async function run() {

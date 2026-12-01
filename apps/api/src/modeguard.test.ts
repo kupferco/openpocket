@@ -72,3 +72,13 @@ test('config refuses to load when the environment mixes the modes', () => {
   assert.equal(load({ OPENPOCKET_MODE: 'multi', OPENPOCKET_ENV: 'preview', PREVIEW_ID: '1', CLAUDE_OAUTH_TOKEN: '' }).status, 0);
   assert.match(load({ OPENPOCKET_MODE: 'bogus' }).stderr, /must be "single" or "multi"/);
 });
+
+test('preview: boots with only what .openpocket/dev.sh sets (no GitHub token, no engine)', () => {
+  const devSh = { OPENPOCKET_ENV: 'preview', ADMIN_PASSWORD: 'preview', MCP_SECRET: 'preview-mcp-secret', ENCRYPTION_KEY: 'k', HOOK_SECRET: 'h' };
+  assert.deepEqual(envProblems('single', devSh), []);
+  assert.doesNotThrow(() => assertEnv('single', devSh));
+  // Only previews are exempt, and the other checks still hold.
+  assert.match(envProblems('single', { ...devSh, OPENPOCKET_ENV: 'production' }).join(), /GITHUB_TOKEN/);
+  assert.match(envProblems('single', { ...devSh, OPENPOCKET_ENV: undefined }).join(), /No coding engine/);
+  assert.match(envProblems('single', { ...devSh, ADMIN_PASSWORD: '' }).join(), /ADMIN_PASSWORD/);
+});

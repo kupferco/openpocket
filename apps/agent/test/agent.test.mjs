@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION } from '../openpocket-agent.mjs';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, healthPath, appHealthy } from '../openpocket-agent.mjs';
 import { previewDatabaseReason } from '../../api/src/status.ts';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
@@ -631,6 +631,29 @@ test('the seed runs in the version folder with the database url and APP_ENV=prev
   await runSeed('echo "$DATABASE_URL $APP_ENV" > seen.txt', { DATABASE_URL: 'postgres://127.0.0.1:1/op_x', APP_ENV: 'preview' }, dir, logFile);
   assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8').trim(), 'postgres://127.0.0.1:1/op_x preview');
   await assert.rejects(runSeed('echo nope >&2; exit 3', {}, dir, logFile), /exited with code 3/);
+});
+
+test('warm means the app answers: a dead API behind the dev server is not healthy', async () => {
+  const { createServer } = await import('node:http');
+  const web = createServer((req, res) => { res.statusCode = req.url === '/api/me' ? 500 : 200; res.end('x'); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const port = web.address().port;
+  try {
+    assert.equal(await appHealthy(port, '/'), true);
+    assert.equal(await appHealthy(port, '/api/me'), false);
+  } finally { web.close(); }
+  assert.equal(await appHealthy(1, '/'), false);
+});
+
+test('healthPath reads project.json, defaults to /, refuses other hosts', () => {
+  const d = mkdtempSync(join(tmpdir(), 'op-health-'));
+  assert.equal(healthPath(d), '/');
+  mkdirSync(join(d, '.openpocket'));
+  writeFileSync(join(d, '.openpocket', 'project.json'), JSON.stringify({ health: '/api/me' }));
+  assert.equal(healthPath(d), '/api/me');
+  writeFileSync(join(d, '.openpocket', 'project.json'), JSON.stringify({ health: '//evil.example' }));
+  assert.equal(healthPath(d), '/');
+  rmSync(d, { recursive: true });
 });
 
 test('OP #686 the switcher finds a version by its ref (any case), its number or the older internal id', () => {

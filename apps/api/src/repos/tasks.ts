@@ -1173,6 +1173,9 @@ export async function listStaleChecks(minAgeMs: number): Promise<number[]> {
            AND (checks_running_since IS NULL OR checks_running_since <= now() - ($1::int * interval '1 millisecond')))
          -- a stored "failed" in a stage OpenPocket moves branches in: the head may have moved since
          OR (checks = 'failed' AND state IN ('prod_queued', 'waiting_checks'))
+         -- a failed check whose cause could not be read (no error line, cancelled): GitHub is asked again until it says
+         OR (checks = 'failed' AND state IN ('pr_open', 'preview_ready') AND (failure IS NULL OR COALESCE(failure->>'error', '') = '' OR failure->>'category' IN ('unknown', 'infra'))
+           AND updated_at <= now() - ($1::int * interval '1 millisecond'))
        ) ORDER BY id`, [minAgeMs]);
   return rows.map((r) => Number(r.id));
 }
