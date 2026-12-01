@@ -48,7 +48,7 @@ Plan #650, phases 2 to 5. Tools: `scripts/export-fresh.sh`, `scripts/cutover-che
    Switch the project code to `OP` here.
 5. `node scripts/cutover-check.mjs --repo NEW --old OLD --url SERVICE_URL` must be clean (the old repo line proves it no longer deploys).
 6. Start a tiny docs task in `NEW` and take it to Live. Ask Claude through the GitHub connector to read the repo, a PR and the Actions run.
-7. Point the landing page's Vercel project at `NEW` with Root Directory `site` (`docs/deploy-landing-page.md`).
+7. Point the landing page's Vercel project at `NEW` with Root Directory `site` (`docs/deploy-landing-page.md`; `landing/` no longer exists).
 
 ## Phase 5: make public, retire the old repo
 

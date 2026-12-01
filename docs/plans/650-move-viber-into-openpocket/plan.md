@@ -157,7 +157,7 @@ Cleanups that follow (task 5): delete the legacy names layer (`apps/api/src/lega
 
 - **`docs/openpocket/plan.md` and `tasks.md` contradict this plan.** They assume a private mirror (`openpocket-private`, T42 and T43 `publish.sh`/sync-down), Vercel + Neon as OpenPocket's own host (T38 to T40), and a retirement of Viber as step D1. This plan keeps one repo, keeps Cloud Run as the host and does not run a mirror. The owner's context (OpenPocket Cloud first, self-hosting means forks, other deploy targets later) matches this plan. Raised as Q7.
 - **`docs/plans/481-openpocket-cloud-signup-and-guides/plan.md`** already says the hosted code runs on Cloud Run and supersedes T52 and T54; consistent. It does not mention where the code lives, so nothing there changes.
-- **Open task PRs (#300 landing page and legal pages, #345, #346, #351 train with features, #353, #355, #356, #357)** all land in the old repo. They must be merged or closed in the drain; none of the open plans depends on the repo name.
+- **Open task PRs (#300 landing page and legal pages; the landing page now lives in `site/`, Root Directory `site`, OP #670, #345, #346, #351 train with features, #353, #355, #356, #357)** all land in the old repo. They must be merged or closed in the drain; none of the open plans depends on the repo name.
 - **#591 (how Viber reads GitHub)** is read-only analysis about timing; unaffected.
 - **Roadmap "other deploy targets"** (`docs/roadmap.md`): the copy keeps `Dockerfile`, `scripts/deploy.sh` and `deploy.yml` as the Cloud Run target, parameterised; a Vercel or other target later is a new task. Not decided here.
 
