@@ -222,6 +222,10 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   builds no preview for `1` and keeps task 534's rules otherwise. Going `0` removes the host link from tasks and asks GitHub for a preview (`dropHostLinks`). Onboarding
   sets the variable (`0` for a project nobody serves). Admin Machines page: "Serves previews", projects, versions at once, warm versions per project, address, Reset preview data,
   and the running versions with Stop (stays stopped until someone opens it). Not yet: the cloud VM host.
+- **Local preview database on the machine** (OP #679, task 1 of plan #675; `previewDatabaseSource` in `taskrules.ts` is the one rule: none, neon, server, local; `status.ts` `previewDatabaseReason`;
+  agent 1.9.0 `LocalPostgres`, `databaseContract`, `docs/machines.md`). Every project gets a throwaway Postgres on the preview machine (`~/.openpocket/pg`, one database per version, schema then seed, idle stop after 2 h,
+  dropped on eviction/task end and for orphans at start, recreated on a schema/seed digest change), declared in `.openpocket/project.json` `database`. `DATABASE_URL` is set whole or not at all, never inherited.
+  `holdForDatabase` holds only for neon/server urls. `answerDatabase` no longer says "link it first". Not yet: Machines page and card UI (task 3), Neon without Vercel (task 2).
 - **Start script for previews** (OP #597, part 3 of plan #590; agent 1.8.0 `startCommand`, `.openpocket/dev.sh`, `docs/machines.md`). A project says how its preview starts with
   `.openpocket/dev.sh` in the repo (bash, in the version's folder, `PORT`/`HOST`/`OPENPOCKET_API_PORT`/`OPENPOCKET_PREVIEW_TASK` plus the slot's settings); it wins over the `dev`/`start` scripts.
   Viber has one, so it is served from the Mac like any project. Failed starts keep the existing log (#596, `~/.openpocket/preview/<repo>/<task id>.log`) as the reason. Not yet: a project setting instead of a file.
