@@ -16,5 +16,5 @@ OpenPocket uses GitHub to know who you are and to open pull requests in your pro
 
 **If it did not work**
 
-- You see "App not found" or no repositories: the install was cancelled. Press **Install on GitHub** again.
+- You see "App not found" or no repositories: the install was cancelled. Press **Choose projects on GitHub** again.
 - A repository is missing: open GitHub, Settings, Applications, Configure, and add it under **Repository access**.

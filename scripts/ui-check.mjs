@@ -126,7 +126,7 @@ const go = async (page, re) => {
   if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('tab', { name: new RegExp('^' + name) }).click();
 };
 const TASKS_SEL = '.tm-task, tr.click, .bd-row, .card.task, .tgroup';
-const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for #/ }).first().click(); await page.getByRole('dialog').waitFor(); };
+const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await page.getByRole('dialog').waitFor(); };
 const closeDialog = async (page) => { await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'detached' }); };
 // An action that sits behind the dialog's More menu (or is the main button).
 const moreAction = async (page, name) => {
@@ -206,7 +206,7 @@ async function run() {
         await route.fulfill({ response: res, json: list });
       });
       const list = await (await dl.request.get(`${BASE}/api/tasks`)).json().catch(() => []);
-      const ids = [list[0]?.id, list[1]?.id, 999999].filter((x) => x);
+      const ids = [list[0]?.id, list[0]?.ref, list[1]?.id, 999999].filter((x) => x);
       for (const id of ids) {
         await dl.goto(`${BASE}/?task=${id}`);
         await dl.locator('.tm-avbtn').waitFor().catch(() => {});
@@ -369,7 +369,7 @@ async function run() {
       await dlg.waitFor({ state: 'detached' });
     }
     // OP #584: Task settings opens inside the modal on desktop (a bottom sheet only on a phone); nothing outside is covered.
-    const rows = page.getByRole('button', { name: /^Show details for #/ });
+    const rows = page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ });
     for (let i = 0, n = Math.min(await rows.count(), 8); i < n; i++) {
       await rows.nth(i).click();
       await page.getByRole('dialog').waitFor();
@@ -432,7 +432,7 @@ async function run() {
       // A Coding card: title, number and only the where / type / link chips (no stage chip, no status sentence).
       const card = page.locator('.bd-card', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
       await card.waitFor();
-      if (!/#\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its number`);
+      if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
       if (!/^(Agent|Actions): /.test(await card.locator('.bd-where').innerText())) fail(`${tag}: running card does not say where it runs`);
       if (await card.locator('button:not(.ttitle), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
@@ -550,9 +550,9 @@ async function run() {
     }
 
     // Every task opened in turn (one dialog at a time), so any long content is covered.
-    const n = await page.getByRole('button', { name: /^Show details for #/ }).count();
+    const n = await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).count();
     for (let i = 0; i < Math.min(n, 25); i++) {
-      await page.getByRole('button', { name: /^Show details for #/ }).nth(i).click();
+      await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).nth(i).click();
       await page.getByRole('dialog').waitFor();
       const o = await overflow(page);
       if (o.scroll > o.inner) fail(`${tag} task ${i} opened: overflow ${o.scroll} > ${o.inner}`);
@@ -622,13 +622,13 @@ async function run() {
     await contrast(page, `${tag} history`);
     await page.screenshot({ path: `${shots}${file}-history-collapsed.png` });
     if (p.name === 'desktop') await alignment(page, `${tag} history`, '.hgrid .thead > *', '.hgrid .trow.main');
-    await page.getByRole('button', { name: /^Show details for #/ }).first().click();
+    await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click();
     await noOverflow(page, `${tag} history expanded`);
     await contrast(page, `${tag} history expanded`);
     await page.screenshot({ path: `${shots}${file}-history-expanded.png` });
-    const hn = await page.getByRole('button', { name: /^(Show|Hide) details for #/ }).count();
+    const hn = await page.getByRole('button', { name: /^(Show|Hide) details for [A-Z][A-Z0-9]+-\d+/ }).count();
     for (let i = 0; i < Math.min(hn, 25); i++) {
-      await page.getByRole('button', { name: /^(Show|Hide) details for #/ }).nth(i).click();
+      await page.getByRole('button', { name: /^(Show|Hide) details for [A-Z][A-Z0-9]+-\d+/ }).nth(i).click();
       const o = await overflow(page);
       if (o.scroll > o.inner) fail(`${tag} history row ${i} expanded: overflow ${o.scroll} > ${o.inner}`);
     }
@@ -647,7 +647,7 @@ async function firstRun(browser, p, theme, tag, file) {
   await context.addInitScript((t) => { try { localStorage.setItem('openpocket_theme', t); } catch { /* blocked */ } }, theme);
   const page = await context.newPage();
   const step = async (n, label) => {
-    await page.locator(`.ob-st:nth-child(${n + 1})[aria-current="step"]`).waitFor({ timeout: 10000 }).catch(() => fail(`${tag} first run: step ${n} (${label}) is not the current step`));
+    await page.locator(`.tl > div:nth-child(${n})[aria-current="step"]`).waitFor({ timeout: 10000 }).catch(() => fail(`${tag} first run: step ${n} (${label}) is not the current step`));
     await noOverflow(page, `${tag} first run ${label}`);
     await contrast(page, `${tag} first run ${label}`);
     await page.screenshot({ path: `${shots}${file}-firstrun-${label}.png` });
@@ -657,26 +657,41 @@ async function firstRun(browser, p, theme, tag, file) {
   await page.getByRole('heading', { name: 'Sign in with GitHub' }).waitFor();
   await step(1, 'signin');
   await page.getByRole('button', { name: 'Continue as a new test user' }).click();
-  await page.getByRole('heading', { name: 'Install the OpenPocket app' }).waitFor();
+  await page.getByRole('heading', { name: 'Let OpenPocket work on your GitHub projects' }).waitFor();
   await step(2, 'install');
-  await page.getByRole('button', { name: 'Install on GitHub' }).click();
+  if (await page.getByRole('heading', { name: 'Install the OpenPocket app' }).count()) fail(`${tag} first run: the old step 3 heading is still there`);
+  if (!(await page.getByRole('button', { name: 'Next', exact: true }).isDisabled())) fail(`${tag} first run: Next should wait until the GitHub install is detected`);
+  if (await page.getByText('Done: OpenPocket is allowed to work on your projects').count()) fail(`${tag} first run: "Done" shows before the install`);
+  await page.getByRole('button', { name: 'Choose projects on GitHub' }).click();
   await page.waitForURL((u) => u.pathname === '/welcome', { timeout: 10000 });
+  // Back from GitHub the step shows the green "Done" line and Next works; the person goes on with Next.
+  await page.getByText('Done: OpenPocket is allowed to work on your projects').waitFor({ timeout: 10000 }).catch(() => fail(`${tag} first run: no "Done" line after the install`));
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('heading', { name: 'Choose which AI does the work' }).waitFor();
-  console.log(`ok   ${tag} first run: Install on GitHub came back from /github/installed to /welcome with step 2 done`);
+  console.log(`ok   ${tag} first run: Choose projects on GitHub came back from /github/installed to /welcome with step 2 done`);
   await step(3, 'ai');
-  await page.getByRole('button', { name: /^GitHub Copilot/ }).click();
-  // Ticking an AI never opens instructions; they open only from "How do I get this?". Next waits until the chosen AI is really set up.
+  // Both boxes start unticked and closed: no controls to reach until one is ticked.
+  const copilotBox = page.getByRole('checkbox', { name: /^GitHub Copilot/ }); const keyBox = page.getByRole('checkbox', { name: /^Your own API key/ });
+  if ((await copilotBox.isChecked()) || (await keyBox.isChecked())) fail(`${tag} first run: the AI boxes should start unticked`);
+  if (await page.getByLabel('Provider').isVisible() || await page.getByRole('button', { name: 'Save key' }).isVisible()) fail(`${tag} first run: the API key box should start closed`);
+  if (await page.getByRole('button', { name: 'How do I get this?' }).count()) fail(`${tag} first run: a closed AI box still shows "How do I get this?"`);
+  if (!(await page.getByRole('button', { name: 'Next', exact: true }).isDisabled())) fail(`${tag} first run: Next should wait until an AI is chosen`);
+  if ((await copilotBox.evaluate((e) => parseFloat(getComputedStyle(e.nextElementSibling).borderTopLeftRadius))) > 10) fail(`${tag} first run: the AI tick box is not square`);
+  await copilotBox.check();
+  // Ticking an AI opens its controls in the box and never instructions; they open only from "How do I get this?".
   if (await page.getByRole('dialog').count()) fail(`${tag} first run: ticking an AI opened instructions`);
-  if (await page.getByRole('button', { name: 'Save key' }).count() !== 1) fail(`${tag} first run: the key field is not always shown in its card`);
-  if (!(await page.getByRole('button', { name: 'Save key' }).isDisabled())) fail(`${tag} first run: Save key should be disabled until the key option is ticked`);
+  // A preview can't read GitHub, so its stand-in finds Copilot at once and shows it as connected.
+  await page.getByText('Connected', { exact: false }).first().waitFor();
   await page.getByRole('button', { name: 'How do I get this?' }).first().click();
   await page.getByRole('dialog').waitFor();
   if (!(await page.getByRole('dialog').getByRole('link', { name: /^More on/ }).getAttribute('href'))?.match(/docs\.github\.com\/en\/copilot\/.*copilot-plan/)) fail(`${tag} first run: the Copilot link does not go to the Copilot guide`);
   await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'detached' });
-  // A preview can't read GitHub, so its stand-in finds Copilot at once and shows it as connected.
-  await page.getByText('Connected', { exact: false }).first().waitFor();
-  // The key card names its provider; the instructions and their link follow the choice.
-  await page.getByRole('button', { name: /Your own API key/ }).click();
+  // Both can be ticked; the key box opens with the provider, key field and Save key (disabled until a key is typed).
+  await keyBox.check();
+  if (!(await copilotBox.isChecked())) fail(`${tag} first run: ticking the key box unticked Copilot`);
+  await page.getByLabel('Provider').waitFor({ state: 'visible' });
+  if (!(await page.getByRole('button', { name: 'Save key' }).isDisabled())) fail(`${tag} first run: Save key should be disabled until a key is typed`);
+  // The key box names its provider; the instructions and their link follow the choice.
   const provSel = page.getByLabel('Provider');
   for (const [val, re] of [['anthropic', /platform\.claude\.com\/docs/], ['openai', /openai\.com\/api\/docs\/quickstart/], ['gemini', /ai\.google\.dev\/gemini-api\/docs\/api-key/]]) {
     await provSel.selectOption(val);
@@ -686,53 +701,56 @@ async function firstRun(browser, p, theme, tag, file) {
     await page.keyboard.press('Escape'); await pd.waitFor({ state: 'detached' });
   }
   await provSel.selectOption('anthropic');
-  await page.getByRole('button', { name: /Your own API key/ }).click();
+  await noOverflow(page, `${tag} first run both AI boxes open`);
+  // Unticking closes the box again.
+  await keyBox.uncheck();
+  await provSel.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => fail(`${tag} first run: unticking the key box did not close it`));
+  // With reduced motion the box opens and closes without animation.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const dur = await page.locator('.opt .body').first().evaluate((e) => getComputedStyle(e).transitionDuration);
+  if (!/^0s(, 0s)*$/.test(dur)) fail(`${tag} first run: the AI boxes still animate with reduced motion (${dur})`);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('heading', { name: 'Start a project' }).waitFor();
-  // The "?" next to the heading: centred glyph, one tooltip beside it (no native title copy), opens the guide.
-  // Ticking an AI opens its guide in a modal; close it before going on.
   if (await page.getByRole('dialog').count()) { await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'detached' }); }
-  const help = page.getByRole('button', { name: 'Click to learn what starting a project involves' });
-  if (await help.getAttribute('title')) fail(`${tag} first run: the ? button has a native title, which shows a second tooltip`);
-  const hb = await help.boundingBox();
-  if (!hb || Math.abs(hb.width - hb.height) > 1) fail(`${tag} first run: the ? button is not a circle`);
-  await help.hover(); await page.waitForTimeout(800);
-  const tipBox = await help.evaluate((el) => { const r = getComputedStyle(el, '::after').getBoundingClientRect ? null : null; const b = el.getBoundingClientRect(); const a = getComputedStyle(el, '::after'); return { opacity: a.opacity, left: parseFloat(a.left), w: b.width, pos: getComputedStyle(el).position }; });
-  if (tipBox.pos !== 'relative' || tipBox.opacity !== '1') fail(`${tag} first run: the ? tooltip is not anchored to the button (${JSON.stringify(tipBox)})`);
-  // The guide modal opened from the heading must not inherit the heading's weight or size.
-  await help.click();
-  const gd = page.getByRole('dialog');
-  await gd.waitFor();
-  await gd.locator('.ob-guide li').first().waitFor();
-  const gw = await gd.evaluate((d) => { const p = d.querySelector('.ob-guide p'); const li = d.querySelector('.ob-guide li'); const c = (e) => e ? { w: getComputedStyle(e).fontWeight, s: parseFloat(getComputedStyle(e).fontSize) } : null; return { p: c(p), li: c(li) }; });
-  for (const k of ['p', 'li']) if (!gw[k] || Number(gw[k].w) > 400 || gw[k].s > 17) fail(`${tag} first run: guide modal ${k} is bold or large (${JSON.stringify(gw[k])})`);
-  await page.keyboard.press('Escape'); await gd.waitFor({ state: 'detached' });
   await page.mouse.move(0, 0);
-  await page.getByPlaceholder('e.g. Bakery orders').fill('Bakery orders');
-  if (await page.getByLabel('Repo name').inputValue() !== 'bakery-orders') fail(`${tag} first run: repo name not suggested from the project name`);
-  if (await page.getByLabel('Task key').inputValue() !== 'BO') fail(`${tag} first run: task key not suggested from the project name`);
-  // Kind: square checkboxes, website ticked by default, both can be ticked, the last one cannot be unticked. Hosting: round radios, nothing selected by default.
+  // Project name is empty at first; typing it fills the repository name and the task key until they are edited by hand.
+  const nameIn = page.getByLabel('Project name'); const repoIn = page.getByLabel('GitHub repository name'); const keyIn = page.getByLabel('Task key');
+  if ((await nameIn.inputValue()) !== '' || (await nameIn.getAttribute('placeholder')) !== 'Your project name') fail(`${tag} first run: Project name should start empty with the placeholder "Your project name"`);
+  await nameIn.pressSequentially('Bakery orders');
+  if ((await repoIn.inputValue()) !== 'bakery-orders') fail(`${tag} first run: repository name not filled from the project name`);
+  if ((await keyIn.inputValue()) !== 'BO') fail(`${tag} first run: task key not filled from the project name`);
+  if (!(await page.getByText('BO-1', { exact: false }).count())) fail(`${tag} first run: the task key help does not follow the key`);
+  await keyIn.fill('BAKE');
+  await nameIn.fill('Bakery orders app');
+  if ((await keyIn.inputValue()) !== 'BAKE') fail(`${tag} first run: the task key was overwritten after being edited`);
+  if ((await repoIn.inputValue()) !== 'bakery-orders-app') fail(`${tag} first run: repository name should keep following the project name until edited`);
+  await repoIn.fill('my-bakery');
+  await nameIn.fill('Bakery orders');
+  if ((await repoIn.inputValue()) !== 'my-bakery') fail(`${tag} first run: the repository name was overwritten after being edited`);
+  await repoIn.fill('bakery-orders'); await keyIn.fill('BO');
+  // Block 1 tabs: Existing project swaps the repository name for a repository dropdown.
+  await page.getByRole('button', { name: 'Existing project', exact: true }).click();
+  await page.getByRole('combobox', { name: /^GitHub repository/ }).waitFor();
+  if (await repoIn.count()) fail(`${tag} first run: the existing-project tab still asks for a repository name`);
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await repoIn.waitFor();
+  // Block 2: four square tick boxes. Block 3: round radios, nothing selected by default.
+  for (const n of ['A website', 'A mobile app', 'A CAD project', 'Something else']) if (!(await page.getByRole('checkbox', { name: new RegExp(`^${n}`) }).count())) fail(`${tag} first run: "${n}" is missing from "What are you making?"`);
   const site = page.getByRole('checkbox', { name: /^A website/ }); const mobile = page.getByRole('checkbox', { name: /^A mobile app/ });
-  if (!(await site.isChecked()) || (await mobile.isChecked())) fail(`${tag} first run: only "A website" should be ticked at first`);
-  await mobile.check();
+  const cad = page.getByRole('checkbox', { name: /^A CAD project/ }); const other = page.getByRole('checkbox', { name: /^Something else/ });
+  await site.check(); await mobile.check();
   if (!(await site.isChecked()) || !(await mobile.isChecked())) fail(`${tag} first run: a website and a mobile app could not both be ticked`);
-  // The second untick must be refused; uncheck() would throw on that, so click and read the state.
-  await site.uncheck(); await mobile.click();
-  if (!(await mobile.isChecked())) fail(`${tag} first run: the last ticked kind could be unticked`);
-  await site.check();
-  const radius = (loc) => loc.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius) / (e.getBoundingClientRect().width || 1));
+  await cad.check(); await cad.uncheck(); await other.check(); await other.uncheck();
+  const radius = (loc) => loc.evaluate((e) => { const b = e.nextElementSibling; return parseFloat(getComputedStyle(b).borderTopLeftRadius) / (b.getBoundingClientRect().width || 1); });
   const connect = page.getByRole('radio', { name: /^Connect Vercel now/ }); const skip = page.getByRole('radio', { name: /^Skip for now/ });
   if ((await connect.isChecked()) || (await skip.isChecked())) fail(`${tag} first run: neither hosting choice should be selected at first`);
+  if (await page.getByRole('textbox', { name: 'Vercel token' }).isVisible()) fail(`${tag} first run: the Vercel token field should start closed`);
   if (!(await page.getByRole('button', { name: 'Start project', exact: true }).isDisabled())) fail(`${tag} first run: "Start project" should stay disabled until hosting is chosen`);
   if ((await radius(connect)) < 0.4) fail(`${tag} first run: the hosting radio is not round`);
   if ((await radius(site)) > 0.4) fail(`${tag} first run: the kind checkbox is not square`);
   await noOverflow(page, `${tag} first run kind and hosting`);
   await contrast(page, `${tag} first run kind and hosting`);
-  // Each control sits on the same row as its label, left of it (not stacked above it).
-  for (const [name, loc] of [['A website', site], ['A mobile app', mobile], ['Connect Vercel now', connect], ['Skip for now', skip]]) {
-    const beside = await loc.evaluate((e) => { const b = e.parentElement.querySelector('b').getBoundingClientRect(); const r = e.getBoundingClientRect(); return r.right <= b.left && Math.abs(r.top - b.top) < 12; });
-    if (!beside) fail(`${tag} first run: the "${name}" control is not beside its label`);
-  }
   await site.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${shots}${file}-firstrun-controls.png` });
   await connect.scrollIntoViewIfNeeded();
@@ -742,16 +760,17 @@ async function firstRun(browser, p, theme, tag, file) {
   await step(4, 'project');
   await connect.check();
   if (await skip.isChecked()) fail(`${tag} first run: "Skip for now" stayed selected after choosing "Connect Vercel now"`);
-  if (await page.getByRole('dialog').count()) fail(`${tag} first run: choosing Vercel opened a dialog; the token field belongs in the card`);
+  if (await page.getByRole('dialog').count()) fail(`${tag} first run: choosing Vercel opened a dialog; the token field belongs in the box`);
   const vtok = page.getByRole('textbox', { name: 'Vercel token' });
-  if (await vtok.isDisabled()) fail(`${tag} first run: the Vercel token field is still disabled after choosing Vercel`);
+  await vtok.waitFor({ state: 'visible' });
   const vsave = page.getByRole('button', { name: 'Save', exact: true });
-  const inCard = await vtok.evaluate((e, c) => e.closest('.ob-ai')?.contains(c.parentElement.querySelector('input[type=radio]')) ?? false, await connect.elementHandle());
-  if (!inCard) fail(`${tag} first run: the Vercel token field is not inside the "Connect Vercel now" card`);
+  if (!(await vsave.isDisabled())) fail(`${tag} first run: Save should wait for a Vercel token`);
+  const inCard = await vtok.evaluate((e, c) => e.closest('.opt')?.contains(c) ?? false, await connect.elementHandle());
+  if (!inCard) fail(`${tag} first run: the Vercel token field is not inside the "Connect Vercel now" box`);
   const [ib, sb] = await Promise.all([vtok.boundingBox(), vsave.boundingBox()]);
   if (ib && sb && Math.abs((ib.y + ib.height / 2) - (sb.y + sb.height / 2)) > 2) fail(`${tag} first run: Save is not lined up with the Vercel token box`);
   await skip.check();
-  if (!(await vtok.isDisabled())) fail(`${tag} first run: the Vercel token field should be disabled unless Vercel is chosen`);
+  await vtok.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => fail(`${tag} first run: the Vercel token field should close unless Vercel is chosen`));
   await connect.check();
   await page.getByRole('button', { name: 'How do I get this?' }).last().click();
   const vd = page.getByRole('dialog'); await vd.waitFor();
@@ -762,7 +781,7 @@ async function firstRun(browser, p, theme, tag, file) {
   await page.screenshot({ path: `${shots}${file}-firstrun-vercel.png` });
   await page.getByRole('radio', { name: /^Skip for now/ }).check();
   await page.getByRole('button', { name: 'Start project', exact: true }).click();
-  await page.locator('.ob-prog').waitFor();
+  await page.locator('.ob-run .prog').waitFor();
   await page.waitForURL((u) => u.pathname === '/' && u.search.includes('tour=1'), { timeout: 15000 });
   // A fresh account starts with one real task, the project's own setup (OP #576), so every board step has something to point at.
   await page.locator('[data-tour="task"]').first().waitFor({ timeout: 10000 }).catch(() => fail(`${tag} first run: the new project has no first task`));

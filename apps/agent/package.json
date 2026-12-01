@@ -1,6 +1,6 @@
 {
   "name": "@openpocket/agent",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "OpenPocket machine agent: runs coding tasks on your own computer and shows them live through a Cloudflare Tunnel.",
   "type": "module",
   "bin": { "openpocket-agent": "openpocket-agent.mjs" },

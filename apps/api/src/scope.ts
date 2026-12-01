@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // The one door to user-owned data for route handlers and MCP tools (OP T7).
 //
 // `scope(userId)` returns an object whose every method is limited to that user's
@@ -28,7 +29,8 @@ import { fileMeasures } from './repos/filemeasures.js';
 import { fileView } from './filetrackwire.js';
 import type { FileMode } from './filetrack.js';
 import { conflictCounts, finalAnswers, latestFiles, listRounds, type RoundFilter } from './repos/rounds.js';
-import { findTaskByBranch, getTask, listTasks, updateTask, tasksQueuedForProd, type Task } from './repos/tasks.js';
+import { resolveTaskArg, resolveTaskArgs } from './taskref.js';
+import { findTaskByBranch, getTask, listTasks, refLookupFor, updateTask, tasksQueuedForProd, type Task } from './repos/tasks.js';
 import { openWaits } from './repos/waits.js';
 import { getSketch } from './repos/sketches.js';
 import * as service from './service.js';
@@ -91,7 +93,7 @@ export function scope(userId: number, orgId?: number) {
   };
   const task = async (id: number): Promise<Task> => {
     const t = Number.isFinite(id) ? await getTask(id, userId, orgId) : null;
-    if (!t) throw new NotFound(`There's no task #${id}.`);
+    if (!t) throw new NotFound(`There's no task ${idRef(id)}.`);
     return t;
   };
   const detectDatabase = async (taskId: number) => {
@@ -246,6 +248,9 @@ export function scope(userId: number, orgId?: number) {
 
     tasks: {
       get: (id: number) => getTask(id, userId, orgId),
+      // What a person said ("OP-12", "op 12", a number) to the global id, among the tasks this user may see.
+      resolve: (input: unknown) => resolveTaskArg(input, refLookupFor(userId, orgId)),
+      resolveArgs: (args: unknown) => resolveTaskArgs(args, refLookupFor(userId, orgId)),
       update: async (id: number, patch: Parameters<typeof updateTask>[1]) => {
         await task(id);
         return updateTask(id, patch);

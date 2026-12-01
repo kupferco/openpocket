@@ -157,6 +157,7 @@
       "path": "/",
       "nav": "Projects",
       "states": [
+        "general",
         "deploy"
       ]
     },

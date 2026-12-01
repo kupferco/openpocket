@@ -8,6 +8,8 @@ export type ProdApproval = 'github_approval' | 'voice_confirm';
 
 export interface Project {
   id: number;
+  /** The task code (OP, PFM): every task of the project is shown as CODE-n (OP #665). */
+  code: string;
   slug: string;
   name: string;
   repoOwner: string;
@@ -55,6 +57,7 @@ export interface Project {
 
 interface Row {
   id: string;
+  code: string | null;
   slug: string;
   name: string;
   repo_owner: string;
@@ -90,13 +93,14 @@ interface Row {
 }
 
 const columns =
-  'id, slug, name, repo_owner, repo_name, previous_repos, default_branch, staging_url, enabled, has_preview, preview_kind, app_paths, sketch_kinds, extra_secrets, workflow_dropped, web_search, prod_approval, enhanced_security, auto_deploy, autopilot, prod_window_seconds, copilot_actions_checks, train_max_wait_seconds, train_deploy_deadline_seconds, engine, prod_deploy_workflow, prod_deploy_job, staging_deploy_workflow, staging_deploy_job, webhook_id, onboarded_at, created_at, user_id';
+  'id, code, slug, name, repo_owner, repo_name, previous_repos, default_branch, staging_url, enabled, has_preview, preview_kind, app_paths, sketch_kinds, extra_secrets, workflow_dropped, web_search, prod_approval, enhanced_security, auto_deploy, autopilot, prod_window_seconds, copilot_actions_checks, train_max_wait_seconds, train_deploy_deadline_seconds, engine, prod_deploy_workflow, prod_deploy_job, staging_deploy_workflow, staging_deploy_job, webhook_id, onboarded_at, created_at, user_id';
 
 function map(r: Row): Project {
   return {
     id: Number(r.id),
     slug: r.slug,
     name: r.name,
+    code: r.code ?? 'PRJ',
     repoOwner: r.repo_owner,
     repoName: r.repo_name,
     previousRepos: r.previous_repos ?? [],
@@ -177,13 +181,21 @@ export interface NewProject {
   stagingUrl: string | null;
   prodApproval?: ProdApproval;
   autopilot?: AutopilotSettings;
+  /** The task code; without one it is made from the name. */
+  code?: string | null;
+}
+
+// Is this task code used by another project of the org (OP #665)?
+export async function projectCodeTaken(orgId: number | null | undefined, code: string, exceptProjectId?: number): Promise<boolean> {
+  const { rowCount } = await pool.query('SELECT 1 FROM projects WHERE org_id IS NOT DISTINCT FROM $1 AND code = $2 AND id <> $3', [orgId ?? null, code, exceptProjectId ?? 0]);
+  return !!rowCount;
 }
 
 export async function createProject(p: NewProject, userId = 1, orgId?: number): Promise<Project> {
   const { rows } = await pool.query<Row>(
-    `INSERT INTO projects (slug, name, repo_owner, repo_name, default_branch, staging_url, prod_approval, autopilot, onboarded_at, user_id, org_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now(), $9, $10) RETURNING ${columns}`,
-    [p.slug, p.name, p.repoOwner, p.repoName, p.defaultBranch, p.stagingUrl, p.prodApproval ?? 'voice_confirm', p.autopilot ? JSON.stringify(p.autopilot) : null, userId, orgId ?? null],
+    `INSERT INTO projects (slug, name, repo_owner, repo_name, default_branch, staging_url, prod_approval, autopilot, onboarded_at, user_id, org_id, code)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now(), $9, $10, $11) RETURNING ${columns}`,
+    [p.slug, p.name, p.repoOwner, p.repoName, p.defaultBranch, p.stagingUrl, p.prodApproval ?? 'voice_confirm', p.autopilot ? JSON.stringify(p.autopilot) : null, userId, orgId ?? null, p.code ?? null],
   );
   return map(rows[0]!);
 }
