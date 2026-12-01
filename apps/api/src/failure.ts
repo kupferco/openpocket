@@ -76,12 +76,15 @@ export function parseCause(answer: string | null | undefined): string | null {
   return lines.at(-1) ?? null;
 }
 
+/** The plain cause when a cancelled duplicate run is all that failed and a run of the same commit passed. */
+export const DUPLICATE_CANCELLED = 'A duplicate run was cancelled; the real checks passed';
+
 export interface Explained { reason: string; rerun: boolean }
 
 const minutes = (s: number) => `${Math.max(1, Math.round(s / 60))} minute${Math.round(s / 60) === 1 || s < 90 ? '' : 's'}`;
 
 // A short, plain reason for the failing step, or null when nothing recognisable is in it.
-export function explainFailure(i: { step?: string; error?: string; conclusion?: string | null; seconds?: number | null; hasManual?: boolean; conflicts?: boolean; cancelled?: boolean }): Explained | null {
+export function explainFailure(i: { step?: string; error?: string; conclusion?: string | null; seconds?: number | null; hasManual?: boolean; conflicts?: boolean; cancelled?: boolean; siblingPassed?: boolean }): Explained | null {
   const step = (i.step ?? '').trim();
   const text = `${step}\n${i.error ?? ''}`;
   const at = step ? ` at '${step}'` : '';
@@ -101,6 +104,7 @@ export function explainFailure(i: { step?: string; error?: string; conclusion?: 
   if (/econnreset|etimedout|socket hang up|rate limit|\b50[234]\b|service unavailable|runner (?:has )?(?:received a shutdown|lost)|lost communication with the server|no space left|could not resolve host|network/i.test(text)) {
     return { reason: `GitHub or the network had a hiccup${at}, probably temporary, re-run it`, rerun: true };
   }
+  if (i.cancelled && i.siblingPassed) return { reason: DUPLICATE_CANCELLED, rerun: false };
   if (i.cancelled) return { reason: `The run was cancelled${at}`, rerun: true };
   if (/waiting for (?:a )?database change|database change needs approval/i.test(text)) return { reason: 'Database change needs approval', rerun: false };
   if (/rejected|failed to push|non-fast-forward/i.test(text) && /\bgit\b|push|remote:|\bref\b/i.test(text)) {
