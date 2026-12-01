@@ -594,6 +594,25 @@ ${SYNC_SCRIPT.replace(/^/gm, '          ')}
             exit 1
           fi
 
+      # Plan and findings documents never contain an instance address (OP #677). Any changed docs/plans or docs/diagnoses
+      # markdown file is rewritten and committed before the push, so a session that still wrote one cannot turn main red.
+      # The same rules are SCRUB_RULES in docscrub.ts.
+      - name: Scrub instance addresses
+        if: always()
+        run: |
+          git fetch origin "$BASE" >/dev/null 2>&1 || true
+          FILES="$({ git diff --name-only "origin/$BASE" 2>/dev/null; git ls-files -o --exclude-standard; } | grep -E '^docs/(plans|diagnoses)/.+\\.md$' || true)"
+          for F in $FILES; do
+            [ -f "$F" ] || continue
+            sed -E -i 's|https?://[A-Za-z0-9.-]+(:[0-9]+)?/\\?task=([0-9]+)|/?task=\\2|gI; s|(https?://)?v[i]ber-[a-z0-9]{10}-[a-z]{2}\\.a\\.run\\.app|(instance address removed)|gI' "$F"
+          done
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name  >/dev/null || git config user.name  "OpenPocket"
+            git config user.email >/dev/null || git config user.email "openpocket@users.noreply.github.com"
+            git add -A docs/plans docs/diagnoses
+            git commit -m "OpenPocket #\${{ inputs.task_id }}: remove instance addresses from documents" || true
+          fi
+
       - name: Push the branch
         id: push
         if: always()
