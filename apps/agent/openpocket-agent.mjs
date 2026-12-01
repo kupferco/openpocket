@@ -18,12 +18,12 @@ import { connect } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync, copyFileSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { homedir, platform, arch, uptime, tmpdir } from 'node:os';
-import { dirname, join, resolve as resolvePath } from 'node:path';
+import { delimiter, dirname, join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.8.1';
+export const VERSION = '1.9.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -531,6 +531,163 @@ export function readSecrets(projectId, home = HOME) {
 // APP_ENV is always preview. Prod's secrets are never on this machine for this to mix up.
 export const slotEnv = (secrets, own) => ({ ...secrets, ...own, APP_ENV: 'preview' });
 
+// ---- local preview database (OP #679, plan #675 task 1) --------------------------------------------------------------
+// One throwaway Postgres server per machine in ~/.openpocket/pg, one database per version. The project declares what it
+// needs in .openpocket/project.json ("database": { engine, schema, seed } | false). Only the machine's own server is ever
+// used: a DATABASE_URL from the environment, a repo's .env or its secrets never reaches a preview.
+export const POSTGRES_INSTALL = 'brew install postgresql@16';
+// Same words as previewDatabaseReason('postgres_missing') in apps/api/src/status.ts (a test keeps them equal).
+export const postgresMissingReason = (machine) => `Postgres is not installed on ${machine}. Install it once with: ${POSTGRES_INSTALL}`;
+export const PG_IDLE_MS = 2 * 60 * 60_000;
+export const SEED_TIMEOUT_MS = 60_000;
+const PG_TOOLS = ['initdb', 'pg_ctl', 'psql'];
+const PG_DIRS = ['/opt/homebrew/opt/postgresql@18/bin', '/opt/homebrew/opt/postgresql@17/bin', '/opt/homebrew/opt/postgresql@16/bin', '/opt/homebrew/opt/postgresql@15/bin', '/opt/homebrew/opt/postgresql@14/bin', '/opt/homebrew/bin', '/usr/local/opt/postgresql@17/bin', '/usr/local/opt/postgresql@16/bin', '/usr/local/opt/postgresql@15/bin', '/usr/local/opt/postgresql@14/bin', '/usr/local/bin', '/usr/lib/postgresql/18/bin', '/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin', '/usr/lib/postgresql/15/bin', '/usr/lib/postgresql/14/bin'];
+// The folder that holds initdb, pg_ctl and psql: PATH first, then Homebrew. Null: Postgres is not installed.
+export function findPostgres(pathVar = process.env.PATH ?? '', extra = PG_DIRS) {
+  for (const dir of [...pathVar.split(delimiter).filter(Boolean), ...extra]) if (PG_TOOLS.every((t) => existsSync(join(dir, t)))) return dir;
+  return null;
+}
+export const pgDir = (home = HOME) => join(home, 'pg');
+// The declaration. `false` or no database at all: null (nothing is made, no DATABASE_URL). Otherwise { engine, schema, seed }.
+export function databaseContract(dir) {
+  let decl;
+  try { decl = JSON.parse(readFileSync(join(dir, '.openpocket', 'project.json'), 'utf8'))?.database; } catch { decl = undefined; }
+  if (decl === false) return null;
+  const schemaFile = 'db/schema.sql';
+  if (decl === undefined || decl === null || decl === true) return existsSync(join(dir, schemaFile)) ? { engine: 'postgres', schema: schemaFile, seed: null } : null;
+  if (typeof decl !== 'object') throw new Error('.openpocket/project.json: "database" must be an object or false.');
+  const engine = decl.engine ?? 'postgres';
+  if (engine !== 'postgres') throw new Error(`.openpocket/project.json: database engine "${engine}" is not supported on a preview machine (only postgres).`);
+  const schema = decl.schema === undefined ? (existsSync(join(dir, schemaFile)) ? schemaFile : null) : decl.schema;
+  if (schema !== null && (typeof schema !== 'string' || !schema || schema.startsWith('/') || schema.split('/').includes('..'))) throw new Error('.openpocket/project.json: database.schema must be a file path inside the repository.');
+  if (schema && !existsSync(join(dir, schema))) throw new Error(`.openpocket/project.json: database.schema ${schema} does not exist in this version.`);
+  const seed = decl.seed === undefined || decl.seed === null || decl.seed === false ? null : decl.seed;
+  if (seed !== null && (typeof seed !== 'string' || !seed.trim())) throw new Error('.openpocket/project.json: database.seed must be a command.');
+  return { engine: 'postgres', schema, seed };
+}
+// Changes when the schema file, the seed command or the seed file it names changes: then the database is made again.
+export function databaseDigest(dir, c) {
+  const h = createHash('sha256');
+  h.update(`schema:${c.schema ? readFileSync(join(dir, c.schema), 'utf8') : ''}\nseed:${c.seed ?? ''}\n`);
+  for (const w of (c.seed ?? '').split(/\s+/)) { const f = join(dir, w); if (w && !w.startsWith('-') && !w.startsWith('/') && !w.includes('..') && existsSync(f) && statSync(f).isFile()) h.update(`file:${w}:${readFileSync(f)}\n`); }
+  return h.digest('hex').slice(0, 16);
+}
+export const databaseName = (repo, taskId) => `op_${repo.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30)}_${taskId}`;
+// The environment of a launched version: nothing inherited from the agent's own environment ever supplies DATABASE_URL.
+export function launchEnv(base, env) {
+  const out = { ...base, ...env };
+  if (!env.DATABASE_URL) delete out.DATABASE_URL;
+  return out;
+}
+const freePort = (from) => new Promise((resolve) => { const next = (p) => { const s = createServer(); s.once('error', () => next(p + 1)); s.listen(p, '127.0.0.1', () => s.close(() => resolve(p))); }; next(from); });
+
+export class LocalPostgres {
+  constructor({ home = HOME, machine = 'this machine', pathVar, extra, run = execFileP, now = () => Date.now() } = {}) {
+    this.home = home; this.machine = machine; this.pathVar = pathVar; this.extra = extra; this.run = run; this.now = now;
+    this.lastUsed = 0;
+    this.chain = Promise.resolve();
+  }
+  bin() { return findPostgres(this.pathVar, this.extra); }
+  // Sent in every heartbeat (capabilities.postgres): the server knows before it assigns a version.
+  available() { return this.bin() !== null; }
+  get dir() { return pgDir(this.home); }
+  get meta() { return join(this.dir, 'dbs.json'); }
+  readMeta() { try { return JSON.parse(readFileSync(this.meta, 'utf8')); } catch { return {}; } }
+  writeMeta(m) { mkdirSync(this.dir, { recursive: true }); writeFileSync(this.meta, JSON.stringify(m, null, 2)); }
+  // Serialised: two versions starting at once never race on the server or on one database.
+  exclusive(fn) { const r = this.chain.then(fn); this.chain = r.catch(() => undefined); return r; }
+  async tool(name, args, opts = {}) { return this.run(join(this.bin(), name), args, { env: { ...process.env, PGCLIENTENCODING: 'UTF8' }, ...opts }); }
+  async running() { try { await this.tool('pg_ctl', ['-D', join(this.dir, 'data'), 'status']); return true; } catch { return false; } }
+  port() { try { return Number(readFileSync(join(this.dir, 'port'), 'utf8')); } catch { return 0; } }
+  url(name) { return `postgres://openpocket@127.0.0.1:${this.port()}/${name}`; }
+  async sql(db, text) { return (await this.tool('psql', ['-h', '127.0.0.1', '-p', String(this.port()), '-U', 'openpocket', '-d', db, '-v', 'ON_ERROR_STOP=1', '-Atqc', text])).stdout; }
+  // Started on demand, listens on 127.0.0.1 only, trust auth for the local user. The data folder is made once.
+  async ensureServer() {
+    if (!this.bin()) throw new Error(postgresMissingReason(this.machine));
+    const data = join(this.dir, 'data');
+    mkdirSync(this.dir, { recursive: true });
+    if (!existsSync(join(data, 'PG_VERSION'))) await this.tool('initdb', ['-D', data, '-U', 'openpocket', '--auth=trust', '-E', 'UTF8', '--no-locale']);
+    if (!(await this.running())) {
+      const port = await freePort(this.port() || 54320);
+      writeFileSync(join(this.dir, 'port'), String(port));
+      await this.tool('pg_ctl', ['-D', data, '-l', join(this.dir, 'server.log'), '-w', '-t', '30', '-o', `-p ${port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${this.dir} -c fsync=off -c synchronous_commit=off -c full_page_writes=off`, 'start']);
+    }
+    this.lastUsed = this.now();
+  }
+  async databases() { return (await this.sql('postgres', "SELECT datname FROM pg_database WHERE datname LIKE 'op\\_%' ORDER BY 1")).split('\n').filter(Boolean); }
+  async dropNamed(name) { await this.sql('postgres', `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); const m = this.readMeta(); delete m[name]; this.writeMeta(m); }
+  // Ready database for one version: the url to hand to .openpocket/dev.sh, or null when the project declares none. Throws one
+  // plain sentence when it cannot be made (the version then fails with it instead of starting without a url).
+  // `seedRun(command, env)` runs the seed in the version's folder; it is injected so the log of the version gets the output.
+  prepare({ repo, taskId, dir, seedRun }) {
+    return this.exclusive(async () => {
+      const c = databaseContract(dir);
+      if (!c) return null;
+      if (!this.bin()) throw new Error(postgresMissingReason(this.machine));
+      await this.ensureServer();
+      const name = databaseName(repo, taskId);
+      const digest = databaseDigest(dir, c);
+      const meta = this.readMeta();
+      const have = (await this.databases()).includes(name);
+      if (have && meta[name]?.digest === digest) return { url: this.url(name), digest, reused: true, name };
+      if (have) await this.dropNamed(name);
+      await this.sql('postgres', `CREATE DATABASE "${name}"`);
+      try {
+        if (c.schema) await this.tool('psql', ['-h', '127.0.0.1', '-p', String(this.port()), '-U', 'openpocket', '-d', name, '-v', 'ON_ERROR_STOP=1', '-q', '-f', join(dir, c.schema)]);
+      } catch (err) { await this.dropNamed(name).catch(() => undefined); throw new Error(`Loading ${c.schema} into the preview database failed: ${String(err.stderr || err.message).trim().split('\n')[0].slice(0, 300)}`); }
+      if (c.seed) {
+        try { await seedRun(c.seed, { DATABASE_URL: this.url(name), APP_ENV: 'preview' }); }
+        catch (err) { await this.dropNamed(name).catch(() => undefined); throw new Error(`The seed command (${c.seed}) failed: ${String(err.message).split('\n')[0].slice(0, 300)}`); }
+      }
+      const m = this.readMeta(); m[name] = { digest, taskId, repo, dir }; this.writeMeta(m);
+      this.lastUsed = this.now();
+      return { url: this.url(name), digest, reused: false, name };
+    });
+  }
+  // Eviction or task end: the version's database goes. Nothing to do when the server is not running.
+  drop(repo, taskId) {
+    return this.exclusive(async () => {
+      if (!this.bin() || !(await this.running())) { const m = this.readMeta(); delete m[databaseName(repo, taskId)]; if (existsSync(this.dir)) this.writeMeta(m); return; }
+      await this.dropNamed(databaseName(repo, taskId));
+      this.lastUsed = this.now();
+    });
+  }
+  // Agent start: databases of versions that no longer exist (their folder is gone) or that nobody recorded are dropped.
+  // Databases of versions that are still there stay, so a plain restart keeps the data.
+  dropOrphans(exists = existsSync) {
+    return this.exclusive(async () => {
+      if (!this.bin() || !existsSync(join(this.dir, 'data', 'PG_VERSION'))) return [];
+      if (!(await this.running())) { const m = this.readMeta(); for (const [n, e] of Object.entries(m)) if (!exists(e.dir)) delete m[n]; this.writeMeta(m); return []; }
+      const meta = this.readMeta();
+      const gone = (await this.databases()).filter((n) => !meta[n] || !exists(meta[n].dir));
+      for (const n of gone) await this.dropNamed(n);
+      return gone;
+    });
+  }
+  // Called from the loop: the server stops once no database was prepared for `PG_IDLE_MS` and no version holds one.
+  idleStop(inUse) {
+    return this.exclusive(async () => {
+      if (inUse > 0 || this.now() - this.lastUsed < PG_IDLE_MS || !this.bin() || !(await this.running())) return false;
+      await this.tool('pg_ctl', ['-D', join(this.dir, 'data'), '-m', 'fast', '-w', 'stop']);
+      return true;
+    });
+  }
+  stopServer() { return this.exclusive(async () => { if (this.bin() && (await this.running())) await this.tool('pg_ctl', ['-D', join(this.dir, 'data'), '-m', 'fast', '-w', 'stop']); }); }
+}
+// The seed runs in the version's folder, 60 seconds at most; its output lands in the version's log.
+export function runSeed(command, env, dir, logFile, secretValues = []) {
+  return new Promise((resolve, reject) => {
+    mkdirSync(dirname(logFile), { recursive: true });
+    appendFileSync(logFile, `$ ${command}  (seed)\n`);
+    const proc = spawn('bash', ['-c', command], { cwd: dir, env: launchEnv(process.env, env), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    const keep = (chunk) => { try { appendLog(logFile, chunk); } catch { /* the log is a help */ } };
+    proc.stdout.on('data', keep); proc.stderr.on('data', keep);
+    const timer = setTimeout(() => { killTree(proc); reject(new Error(`it did not finish in ${SEED_TIMEOUT_MS / 1000} seconds`)); }, SEED_TIMEOUT_MS);
+    proc.on('error', (err) => { clearTimeout(timer); reject(err); });
+    proc.on('exit', (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`it exited with code ${code}. ${logTail(logFile, secretValues, 3, 300).replace(/\n/g, ' ')}`)); });
+  });
+}
+
 const RETRY_MS = 120_000;
 const killTree = (proc) => { if (!proc?.pid) return; try { process.kill(-proc.pid, 'SIGTERM'); } catch { try { proc.kill(); } catch { /* gone */ } } };
 
@@ -547,7 +704,7 @@ class PreviewSlots {
   taken() { return [...this.slots.values()].map((s) => s.port).filter(Boolean); }
   // What goes into the heartbeat's load.slots.
   report() {
-    return Object.fromEntries([...this.slots].map(([id, s]) => [id, { state: s.state, reason: s.reason ?? null, port: s.port ?? null, sha: s.sha ?? null, lastRequestAt: s.lastRequestAt ?? null, openedAt: s.openedAt ?? null, ...(s.dbDigest ? { db: s.dbDigest } : {}) }]));
+    return Object.fromEntries([...this.slots].map(([id, s]) => [id, { state: s.state, reason: s.reason ?? null, port: s.port ?? null, sha: s.sha ?? null, lastRequestAt: s.lastRequestAt ?? null, openedAt: s.openedAt ?? null, ...(s.dbDigest ? { db: s.dbDigest } : {}), ...(s.localDb ? { localDb: s.localDb } : {}) }]));
   }
   // The proxy saw a request for this version (the switcher opened it).
   touch(taskId, opened = false) { const s = this.slots.get(taskId); if (!s) return; s.lastRequestAt = Date.now(); if (opened) s.openedAt = Date.now(); }
@@ -658,11 +815,20 @@ class PreviewSlots {
     s.state = 'starting'; s.reason = null;
     const db = this.dbs.get(s.taskId);
     s.dbDigest = db?.digest ?? null;
-    const env = slotEnv(readSecrets(s.projectId), { ...cmd.env, ...(db?.env ?? {}), OPENPOCKET_PREVIEW_TASK: String(s.number) });
     const logFile = previewLog(s.repo, s.taskId);
     mkdirSync(dirname(logFile), { recursive: true });
     writeFileSync(logFile, `$ ${cmd.cmd} ${cmd.args.join(' ')}\n`);
-    s.proc = spawn(cmd.cmd, cmd.args, { cwd: s.dir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    // OP #679: no database url from OpenPocket (Neon or a server) means the machine's own: made from the project's
+    // declaration (schema, seed) before the server starts. DATABASE_URL is set completely or not at all.
+    s.localDb = null;
+    let localUrl = null;
+    if (!db?.env?.DATABASE_URL) {
+      const secrets = readSecrets(s.projectId);
+      const r = await this.agent.localDb.prepare({ repo: s.repo, taskId: s.taskId, dir: s.dir, seedRun: (command, own) => runSeed(command, slotEnv(secrets, { ...cmd.env, ...own, OPENPOCKET_PREVIEW_TASK: String(s.number) }), s.dir, logFile, Object.values(secrets ?? {})) });
+      if (r) { localUrl = r.url; s.localDb = { source: 'local', state: 'ready', digest: r.digest }; }
+    }
+    const env = slotEnv(readSecrets(s.projectId), { ...cmd.env, ...(db?.env ?? {}), ...(localUrl ? { DATABASE_URL: localUrl } : {}), OPENPOCKET_PREVIEW_TASK: String(s.number) });
+    s.proc = spawn(cmd.cmd, cmd.args, { cwd: s.dir, env: launchEnv(process.env, env), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     const proc = s.proc;
     const secretValues = Object.values(readSecrets(s.projectId) ?? {});
     const keep = (chunk) => { try { appendLog(logFile, chunk); } catch { /* the log is a help, not a need */ } };
@@ -710,13 +876,14 @@ class PreviewSlots {
     if (!s) return;
     const proc = s.proc; s.proc = null;
     killTree(proc);
-    s.state = 'evicted'; s.reason = why;
+    s.state = 'evicted'; s.reason = why; s.localDb = null;
+    this.agent.localDb.drop(s.repo, taskId).catch((err) => log('preview database:', err.message));
   }
   stopAll(why) { for (const id of this.slots.keys()) this.stop(id, why); }
   // The task ended (or the version sat unused for a week): process and worktree both go.
   remove(taskId) {
     const s = this.slots.get(taskId);
-    if (s) { killTree(s.proc); this.slots.delete(taskId); }
+    if (s) { killTree(s.proc); this.slots.delete(taskId); this.agent.localDb.drop(s.repo, taskId).catch((err) => log('preview database:', err.message)); }
     const dir = s?.dir ?? null;
     if (dir && existsSync(dir)) {
       const mirror = mirrorDir(s.repo);
@@ -724,6 +891,8 @@ class PreviewSlots {
     }
   }
   killAll() { for (const s of this.slots.values()) killTree(s.proc); }
+  // Versions that hold a local database right now (the server is not stopped while any is warm or starting).
+  localDbInUse() { return [...this.slots.values()].filter((s) => s.localDb && (s.state === 'warm' || s.state === 'starting')).length; }
 }
 
 // ---- the agent -------------------------------------------------------------------------------------------------------
@@ -742,6 +911,7 @@ class Agent {
     this.awake = { state: 'off', reason: null };
     this.grant = null;
     this.previews = new Map(); // taskId -> { proc, port, state, reason, lastUse }
+    this.localDb = new LocalPostgres({ machine: cfg.name }); // OP #679: one throwaway Postgres per machine for previews
     this.slots = new PreviewSlots(this); // preview host versions (OP #551)
     this.opens = []; // OP #552: who opened which version, sent with the next heartbeat
     this.stopped = false;
@@ -767,7 +937,7 @@ class Agent {
     const previews = {};
     for (const [id, p] of this.previews) previews[id] = { state: p.state, reason: p.reason ?? null };
     const host = this.slots.active || this.slots.slots.size > 0;
-    const body = { ...(host ? { previewKey: previewKeys().publicKey, previewDigests: secretDigests() } : {}), version: VERSION, authMode: this.authMode(), wantTunnel: this.settings.allowApp, jobs: [...this.jobs.keys()], bootId: this.bootId, uptime: Math.round(process.uptime() * 10) / 10, load: { startedAt: this.startedAt, bootAt: new Date(Date.now() - uptime() * 1000).toISOString(), service: process.env.OPENPOCKET_SERVICE || null, power: this.power, running: this.jobs.size, capacity: this.capacity, platform: platform(), tunnel: this.tunnel, awake: this.awake, previews, ...(host ? { slots: this.slots.report() } : {}) } };
+    const body = { ...(host ? { previewKey: previewKeys().publicKey, previewDigests: secretDigests() } : {}), version: VERSION, authMode: this.authMode(), wantTunnel: this.settings.allowApp, jobs: [...this.jobs.keys()], bootId: this.bootId, uptime: Math.round(process.uptime() * 10) / 10, load: { startedAt: this.startedAt, bootAt: new Date(Date.now() - uptime() * 1000).toISOString(), service: process.env.OPENPOCKET_SERVICE || null, power: this.power, running: this.jobs.size, capacity: this.capacity, platform: platform(), tunnel: this.tunnel, awake: this.awake, previews, capabilities: { postgres: this.localDb.available() }, ...(host ? { slots: this.slots.report() } : {}) } };
     const opens = this.opens.splice(0, 200);
     if (opens.length) body.previewOpens = opens;
     let hb;
@@ -1065,6 +1235,9 @@ class Agent {
     // After a restart: reapply "Keep available" from the last known settings right away, before the network is even up.
     this.syncAwake();
     const beat = async () => { try { await this.heartbeat(); } catch (err) { log('heartbeat:', err.message); } };
+    // OP #679: databases of versions that are gone are dropped; those of versions still here stay (a restart keeps the data).
+    this.localDb.dropOrphans().then((gone) => { if (gone.length) log(`Dropped ${gone.length} preview database(s) of versions that no longer exist.`); }).catch((err) => log('preview databases:', err.message));
+    setInterval(() => { this.localDb.idleStop(this.slots.localDbInUse()).then((stopped) => { if (stopped) log('The preview Postgres server was idle for 2 hours and is stopped.'); }).catch(() => undefined); }, 5 * 60 * 1000).unref();
     await beat();
     setInterval(beat, 15000);
     const update = async () => {

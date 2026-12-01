@@ -3,7 +3,7 @@
 - Task: #675
 - Title: Plan a preview database for any project
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=675
+- Link: /?task=675
 
 ## Goal
 
