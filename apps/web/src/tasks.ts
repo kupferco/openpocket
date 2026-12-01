@@ -3,6 +3,8 @@ import type { Kind, Round, Task } from './api';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
 import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
+// OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
+export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
 // The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
 // Active / Backlog / Archive switch and always shown as a list. 'all' is not a view: it is the unfiltered state a link to a task uses.
