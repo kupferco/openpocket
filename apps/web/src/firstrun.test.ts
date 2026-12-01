@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADMIN_SECTIONS, SETUP_STEPS, TOUR, canContinue, dotState, freshSetup, suggestCode, suggestSlug, timelineFill, skipStep, tourDone, tourFor, tourNext, EMPTY_TOUR } from './firstrun.ts';
+import { ADMIN_SECTIONS, SETUP_STEPS, TOUR, canContinue, dotState, freshSetup, suggestCode, suggestSlug, taskKeyHelp, timelineFill, skipStep, tourDone, tourFor, tourNext, EMPTY_TOUR } from './firstrun.ts';
 
 test('onboarding has four steps and the demo steps live in the tour', () => {
   assert.equal(SETUP_STEPS.length, 4);
@@ -49,7 +49,7 @@ test('repo name and task code are suggested from the project name', () => {
   assert.equal(suggestSlug('Bakery Orders!'), 'bakery-orders');
   assert.equal(suggestSlug('  Café  Menu '), 'cafe-menu');
   assert.equal(suggestCode('Bakery orders'), 'BO');
-  assert.equal(suggestCode('Bakery'), 'BAKE');
+  assert.equal(suggestCode('Bakery'), 'BAK');
   assert.equal(suggestCode(''), '');
 });
 
@@ -79,4 +79,29 @@ test('a step with no target on screen is dropped, so the count follows the steps
   const b = skipStep(r.steps, 2, true);
   assert.equal(b.i, 1);
   assert.ok(tourDone(tourNext(3, EMPTY_TOUR), EMPTY_TOUR));
+});
+
+test('the progress bar says what the sketch says', () => {
+  assert.deepEqual(SETUP_STEPS.map((x) => [x.label, x.badge]), [['Sign in', 'GitHub'], ['Allow access', 'GitHub'], ['Choose your AI', 'AI provider'], ['Start a project', 'Hosting provider']]);
+});
+
+test('task key: initials of up to four words, or the first three letters of one word', () => {
+  assert.equal(suggestCode('Bakery orders'), 'BO');
+  assert.equal(suggestCode('My very big bakery shop'), 'MVBB');
+  assert.equal(suggestCode('Bakery'), 'BAK');
+  assert.equal(suggestCode('Io'), 'IO');
+});
+
+test('the task key help follows the key and keeps the settings sentence', () => {
+  assert.match(taskKeyHelp(''), /like BO-1, BO-2\./);
+  assert.match(taskKeyHelp('MVBB'), /like MVBB-1, MVBB-2\. You can change it later in project settings\.$/);
+});
+
+test('"Allow access" waits for the GitHub install; CAD and Something else are not part of the saved types', () => {
+  const s = { ...freshSetup(), step: 1 };
+  assert.equal(canContinue(s, false), false);
+  assert.equal(canContinue(s, true), true);
+  const p = { ...freshSetup(), step: 3, name: 'Bakery', slug: 'bakery', code: 'BAK', host: 'skip' as const };
+  assert.equal(canContinue({ ...p, types: [], also: ['cad'] }), false, 'only CAD ticked: nothing the project data can hold');
+  assert.equal(canContinue({ ...p, types: ['website'], also: ['cad', 'other'] }), true);
 });

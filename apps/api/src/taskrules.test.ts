@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsGroup, hasVisual, NEEDS_LABEL, NEEDS_ORDER } from './taskrules.js';
+import { needsGroup, hasVisual, NEEDS_LABEL, NEEDS_ORDER, moveTargets, moveNote, canMoveToAnotherFeature } from './taskrules.js';
 
 const base = { kind: 'preview' as const, statusKey: 'ready', previewUrl: 'https://p', changeType: 'app' };
 
@@ -77,4 +77,29 @@ test('a task in a feature offers Approve and Reject only when it is ready for re
   assert.deepEqual(at('working', 'in_feature'), ['take_out']);
   assert.deepEqual(at('working', 'rejected'), ['put_back']);
   assert.deepEqual(at('ready', 'waiting', false), []);
+});
+
+// ---- OP #680: move a task to another feature ----
+const moveAll = [
+  { id: 1, number: 1, title: 'Task codes', state: 'open', stage: 'building', solo: false, projectId: 7, tasksIn: 1, tasksTotal: 3 },
+  { id: 2, number: 2, title: 'Search', state: 'open', stage: 'building', solo: false, projectId: 7, tasksIn: 1, tasksTotal: 2 },
+  { id: 3, number: 3, title: 'On staging', state: 'open', stage: 'staging', solo: false, projectId: 7, tasksIn: 2, tasksTotal: 2 },
+  { id: 4, number: 4, title: 'Other project', state: 'open', stage: 'building', solo: false, projectId: 8, tasksIn: 0, tasksTotal: 0 },
+  { id: 5, number: 5, title: 'Solo', state: 'open', stage: 'building', solo: true, projectId: 7, tasksIn: 0, tasksTotal: 1 },
+  { id: 6, number: 6, title: 'Live', state: 'live', stage: 'building', solo: false, projectId: 7, tasksIn: 0, tasksTotal: 1 },
+];
+test('move targets: only the other open, building, real features of the project', () => {
+  assert.deepEqual(moveTargets({ id: 1 }, 7, moveAll), [{ id: 2, label: '#2 Search', status: 'Building · 1 of 2 tasks done' }]);
+});
+test('move note: warns about the revert for a merged task, else says nothing is undone', () => {
+  const merged = moveNote('OP-665', { taskState: 'in_feature', title: 'Task codes' }, 'the new feature');
+  assert.equal(merged.kind, 'revert_first');
+  assert.equal(merged.tone, 'warning');
+  assert.match(merged.text, /reverted/);
+  const waiting = moveNote('OP-665', { taskState: 'waiting', title: 'Task codes' }, 'Search');
+  assert.equal(waiting.kind, 'nothing_undone');
+  assert.match(waiting.text, /nothing is undone/);
+  assert.equal(canMoveToAnotherFeature({ stageLabel: 'Building' }), true);
+  assert.equal(canMoveToAnotherFeature({ stageLabel: 'On staging' }), false);
+  assert.equal(canMoveToAnotherFeature(null), false);
 });

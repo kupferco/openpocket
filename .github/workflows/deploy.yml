@@ -46,6 +46,13 @@ permissions:
   contents: read
   id-token: write
 
+# OP #691: one run of this workflow per pull request. A label, a synchronize or a reopen on the same pull request cancels
+# the older run (its jobs end "cancelled" after a second, with no log); pushes to main, staging and every other event keep
+# a group of their own, so nothing there is ever cancelled by this line (the jobs below keep their own groups).
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # The unit tests (typecheck, the tests the change needs, build). The `check` job below is the required check on pull
   # requests (branch protection on main) and the gate before every deploy.

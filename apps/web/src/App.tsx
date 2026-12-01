@@ -3,7 +3,7 @@ import { PlanningPage, SetupPage } from './adminsetup';
 import { AdminShell, ProfileMenu, ProfilePage, type AdminSection } from './team';
 import { Btn, Chip, Drawer, Empty, Group, Icon, IconBtn, MenuItem, Modal, Page, Pop, Row, Tabs, Toggle, TopBar, Toast, useMaxWidth, useMobile } from './ui/ui';
 import { CHECKS_CHOICES } from '../../api/src/taskrules';
-import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
+import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector, MoveFeatureSheet } from './features';
 import { Fragment, createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ProjectApprovalsSection, AcceptInvite } from './teamproject';
 import { api, AUTOPILOT_CATEGORIES, type Milestone, type SpawnReply, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type ProjectSettings, type Activity, type Kind, type LivePreview, type PlanView, type DiagnosisView, type Project, type Round, type RunProgress, type SchemaApproval, type NotificationSettings, type NotifyChannels, type Setup, type DoctorCheck, type SketchCard, type Task, type UsageLimits, type TaskEvent, type TaskComment, type TaskRequestInfo, type TaskFileView } from './api';
@@ -19,6 +19,7 @@ import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCost
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
+import { canMoveToAnotherFeature } from '../../api/src/taskrules';
 import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
@@ -1959,12 +1960,16 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
 }
 
 // OP #673: the two-row "Part of feature" strip. Every word comes from featureStrip (tasks.ts); a task outside a feature has none.
-function FeatureStrip({ task }: { task: Task }) {
+function FeatureStrip({ task, onMoved }: { task: Task; onMoved?: (m: string) => void }) {
+  const [moving, setMoving] = useState(false);
   const s = featureStrip(task);
   if (!s || !task.feature) return null;
+  // OP #680: the name opens "Move to another feature" while the feature is Building; otherwise it stays a link to the feature page.
+  const movable = canMoveToAnotherFeature(task.feature);
   return (
     <div className="tm-fstrip" data-testid="feature-strip">
-      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span><a href={`/?feature=${task.feature.id}`}>{s.partOf.label}</a><span className="muted">{s.partOf.status}</span></div>
+      {moving && <MoveFeatureSheet task={task} onClose={() => setMoving(false)} onDone={(m) => onMoved?.(m)} />}
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span>{movable ? <a href={`/?feature=${task.feature.id}`} data-testid="feature-move-open" onClick={(e) => { e.preventDefault(); setMoving(true); }}>{s.partOf.label}</a> : <a href={`/?feature=${task.feature.id}`}>{s.partOf.label}</a>}<span className="muted">{s.partOf.status}</span></div>
       <div className="tm-fstrip-r"><span className="tm-fstrip-k">Runs with</span><span>Machine: {s.runsWith.machine}</span><span>Agent: {s.runsWith.agent}</span></div>
     </div>
   );
@@ -2002,7 +2007,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
   return (
     <div className="tm-td expanded">
       {/* A failure is said once, in What happened (#527): here only "Failed". */}
-      <FeatureStrip task={task} />
+      <FeatureStrip task={task} onMoved={(m) => { onMessage(task.id, m); onChanged(); }} />
       <div className="tm-td-s"><span className={`tm-pill ${tone}`}>{isFailedAny(task) ? 'Failed' : task.status.label}</span>{!isFailedAny(task) && <span>{task.status.reason ?? nextAction(task)}</span>}</div>
       <TaskActions task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       {note && <p className="tm-hint tm-td-done note" role="status"><Icon n="check" size={13} /> {note}</p>}

@@ -32,3 +32,7 @@ h2{font-size:1.6rem;letter-spacing:-.02em;margin:0 0 16px}
 footer{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between;padding-block:32px;color:var(--mute);font-size:.9rem;border-top:1px solid var(--line)}
 footer a{text-decoration:none}
 @media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}.hero{padding-block:64px}}
+.right{display:flex;align-items:center;gap:18px}
+.btn.small{padding:8px 16px;border-radius:10px}
+.btn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.cta-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}

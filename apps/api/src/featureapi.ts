@@ -233,6 +233,17 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       done(await engine.takeOut(taskId, await actor(release.projectId, role), await realDeps(), reason));
       return `Taken out of feature #${release.number}: its merge is reverted and the checks run again.`;
     },
+    /** Move a task to another open feature or a new one (OP #680). A merged task has its merge reverted first. */
+    moveTask: async (taskId: number, target: { featureId?: unknown; newTitle?: unknown }) => {
+      const { release } = await taskFeature(taskId);
+      const role = await need(release.projectId, 'feature.approve', 'move a task to another feature');
+      const fid = target.featureId;
+      const to = typeof fid === 'number' ? { featureId: fid } : typeof target.newTitle === 'string' ? { newTitle: target.newTitle } : null;
+      if (!to) return bad('Pick a feature or name a new one.');
+      if (typeof fid === 'number') { const dest = await feature(fid); if (dest.projectId !== release.projectId) return bad('A feature belongs to one project, and this task is in another.'); }
+      const res = done(await engine.moveTask(taskId, to, await actor(release.projectId, role), await realDeps()));
+      return 'revertedMerge' in res && res.revertedMerge ? 'Moved: its merge was reverted from the old feature, and it now waits for approval in the new one.' : 'Moved: it now waits for approval in the new feature.';
+    },
     /** Next: the feature goes out. Back: nothing earlier than Building until staging exists. */
     move: async (featureId: number, direction: 'next' | 'back', reason?: unknown) => {
       const r = await feature(featureId);
