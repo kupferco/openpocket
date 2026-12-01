@@ -56,7 +56,7 @@ test('the heads-up reads declared files, so it shows before any PR exists', () =
   assert.equal(overlapNote(mine, [{ id: 612, files: ['service.ts'] }]), 'Touches files that task 612 is also changing (service.ts).');
 });
 
-test('reported files plus the PR's files; the PR files alone when nothing was reported', () => {
+test('reported files plus the PR files; the PR files alone when nothing was reported', () => {
   assert.deepEqual(effectiveFiles([{ path: 'a.ts', source: 'declared' }, { path: 'b.ts', source: 'edit' }], ['pr.ts']), { paths: ['a.ts', 'b.ts', 'pr.ts'], from: 'reported' });
   assert.deepEqual(effectiveFiles([], ['pr.ts', 'package-lock.json']), { paths: ['pr.ts'], from: 'pr' });
   assert.deepEqual(effectiveFiles([{ path: 'a.ts', source: 'declared', releasedAt: '2026-01-01' }], null), { paths: [], from: 'none' });
