@@ -118,3 +118,18 @@ export const groupRank = (g: NeedsGroup): number => GROUP_RANK[g];
 // Heavier kinds first inside a group: database, workflow, planning, preview, review, then no kind yet.
 const KIND_RANK: Record<Kind, number> = { database: 0, workflow: 1, planning: 2, diagnosis: 2, design: 3, preview: 3, review: 4 };
 export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);
+
+// ---- A task inside a feature (OP #678): when the owner is asked to decide on it ----------------------------------------
+// "Approve into feature" and "Reject" are offered only when the task has finished building and waits for the owner's review: the
+// existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
+// no "Waiting for you". Screens and the server read these two; nothing else decides it.
+export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready';
+
+export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
+export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {
+  if (!i.featureOpen) return [];
+  if (i.state === 'waiting') return readyForFeatureReview(i) ? ['approve', 'reject'] : [];
+  return i.state === 'in_feature' ? ['take_out'] : ['put_back'];
+}
+// The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
+export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string }): boolean => i.state === 'waiting' && readyForFeatureReview(i);

@@ -54,3 +54,15 @@ test('facts: visual and blocking steps', () => {
   assert.equal(taskFacts({ ...base, statusKey: 'manual' }).blocked, true);
   assert.equal(taskFacts(base).blocked, false);
 });
+
+import { featureTaskActions, featureTaskWaitsForOwner } from './taskrules.js';
+test('a task in a feature offers Approve and Reject only when it is ready for review', () => {
+  const at = (statusKey: string, state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out' = 'waiting', featureOpen = true) => featureTaskActions({ featureOpen, state, statusKey });
+  assert.deepEqual(at('ready'), ['approve', 'reject']);
+  for (const k of ['working', 'fixing', 'nopreview', 'awaiting', 'manual', 'paused']) assert.deepEqual(at(k), [], k);
+  assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'working' }), false);
+  assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'ready' }), true);
+  assert.deepEqual(at('working', 'in_feature'), ['take_out']);
+  assert.deepEqual(at('working', 'rejected'), ['put_back']);
+  assert.deepEqual(at('ready', 'waiting', false), []);
+});

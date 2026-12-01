@@ -49,7 +49,7 @@ function TaskRow({ t, onAct }: { t: FeatureTaskView; onAct: (t: FeatureTaskView,
       <div className="ft-task-l">
         <b>{t.ref}</b> <span>{t.title}</span>
         <div className="ft-chips">
-          <Chip>{STATE_TEXT[t.state]}</Chip>
+          <Chip>{t.state === 'waiting' && !t.waitsForOwner ? t.statusLabel : STATE_TEXT[t.state]}</Chip>
           {t.kind && <Chip>{t.kind}</Chip>}
         </div>
       </div>
@@ -183,7 +183,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
 
-  const waiting = f.tasks.filter((t) => t.state === 'waiting').length;
+  const waiting = f.tasks.filter((t) => t.waitsForOwner).length;
   const run = async (fn: () => Promise<{ text: string }>) => { const r = await fn(); onMessage(r.text); load(); };
   const act = (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => {
     if (a === 'put_back') void run(() => api.featureTaskAction(t.taskId, 'put-back')).catch((e: Error) => setErr(e.message));
