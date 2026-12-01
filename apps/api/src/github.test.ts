@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesCode, hasRequiredReviewers, summarizeRuns } from './github.js';
+import { changesCode, hasRequiredReviewers, planRerun, summarizeRuns } from './github.js';
 
-const run = (o: Partial<{ id: number; name: string; event: string; status: string; conclusion: string | null; created_at: string }>) =>
+const run = (o: Partial<{ id: number; name: string; path: string; workflow_id: number; event: string; status: string; conclusion: string | null; created_at: string }>) =>
   ({ name: 'Deploy', event: 'pull_request', status: 'completed', conclusion: 'success', created_at: '2026-01-01T00:00:00Z', ...o });
 
 test('a cancelled deploy run is reported as cancelled', () => {
@@ -211,4 +211,28 @@ test('a cancelled duplicate beside a run that is still going is not a failure, a
   assert.equal(going.deploy, 'running');
   const lone = summarizeRuns([run({ id: 5, name: 'Other', conclusion: 'cancelled' })]);
   assert.deepEqual(lone.failed, ['Other']);
+});
+
+// OP #693 A (OP-642, task 680): the run name carries the pull request title, which changes once the task is in a feature.
+// The cancelled Preview run and the green run of the same workflow on the same head commit must not be told apart by name.
+test('a cancelled Preview run is no failure beside the green run of the same workflow with another run name', () => {
+  const wf = { path: '.github/workflows/deploy.yml', workflow_id: 7, event: 'pull_request' };
+  const r = summarizeRuns([
+    run({ id: 46649595000, name: 'OpenPocket #680: Task window', path: '.github/workflows/openpocket.yml', workflow_id: 3, event: 'workflow_dispatch', conclusion: 'success' }),
+    run({ ...wf, id: 46649596834, name: 'Preview · OpenPocket #680: Task window: move to another feature', conclusion: 'cancelled', created_at: '2026-12-01T12:47:00Z' }),
+    run({ ...wf, id: 46649599730, name: 'OP-642: Task window: move to another feature into feature #31', conclusion: 'success', created_at: '2026-12-01T12:47:03Z' }),
+    run({ ...wf, event: 'push', id: 46649599715, name: 'OP-642: Task window: move to another feature into feature #31', conclusion: 'success', created_at: '2026-12-01T12:47:02Z' }),
+  ]);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.deploy, 'success');
+});
+
+test('re-running the checks ignores the cancelled run when the same workflow passed under another name', () => {
+  const base = { workflowId: 7, path: '.github/workflows/deploy.yml', status: 'completed', url: 'u' };
+  const plan = planRerun([
+    { ...base, id: 1, name: 'Preview · OpenPocket #680: x', conclusion: 'cancelled', createdAt: '2026-12-01T12:47:00Z' },
+    { ...base, id: 2, name: 'OP-642: x into feature #31', conclusion: 'success', createdAt: '2026-12-01T12:47:03Z' },
+  ]);
+  assert.equal(plan.action, 'refuse');
 });
