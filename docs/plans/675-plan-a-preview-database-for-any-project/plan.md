@@ -150,7 +150,7 @@ Answer: Leave the project's own workflow alone and show "No preview database her
 Context: #475 decided the shared preview copy is Neon `preview-shared`; this plan only adds a local source in front when Neon is not connected and keeps Neon where it is.
 Assumed: No contradiction; read as an extension of #475 phases 1 and 4 and of #590's start script.
 Type: business
-Answer: _open_
+Answer: No contradiction; read as an extension of #475 phases 1 and 4 and of #590's start script.
 
 ## Suggested tasks
 1. Local preview database on the machine: agent Postgres module, `database` declaration in `project.json`, the pure source rule in `taskrules.ts`, status reasons, hold rule, contract in `docs/machines.md` (after #666 is merged)
