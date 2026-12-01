@@ -47,7 +47,7 @@ function CurrentRuns({ runs }: { runs: CurrentRun[] }) {
       {runs.map((r) => (
         <li key={r.jobId}>
           <span className={`pill mstatus-${r.status === 'running' ? 'busy' : 'asleep'}`}>{r.status === 'running' ? 'Running' : 'Waiting'}</span>
-          <a href={`/?task=${r.taskId}`}>{r.ref ?? idRef(r.taskId)} {r.title}</a>
+          <a href={`/?task=${encodeURIComponent(r.ref ?? idRef(r.taskId))}`}>{r.ref ?? idRef(r.taskId)} {r.title}</a>
           <span className="muted">{r.projectName} · {r.status === 'running' ? `${r.phase ? (PHASE[r.phase] ?? titleCase(r.phase)) : 'started'}${r.startedAt ? ` since ${new Date(r.startedAt).toLocaleTimeString()}` : ''}` : `queued ${new Date(r.queuedAt).toLocaleTimeString()}`}</span>
           <a href={r.url}>Live log</a>
         </li>
@@ -247,7 +247,7 @@ function PreviewHost({ m, projects, set, onChange }: { m: Machine; projects: Pro
               {slots.map((s) => (
                 <li key={s.taskId}>
                   <span className={`pill slot-${s.state}`}>{s.stopped ? 'Stopped' : SLOT_STATE[s.state]}</span>
-                  <a href={`/?task=${s.taskId}`}>{idRef(s.taskId)} {s.title}</a>
+                  <a href={`/?task=${encodeURIComponent(idRef(s.taskId))}`}>{idRef(s.taskId)} {s.title}</a>
                   <span className="muted">{s.projectName}{s.reason ? ` · ${s.reason.split('\n')[0]}` : ''}{s.lastRequestAt ? ` · opened ${new Date(s.lastRequestAt).toLocaleTimeString()}` : ''}</span>
                   {s.reason && s.reason.includes('\n') && <pre className="muted small" aria-label={`Output of ${idRef(s.taskId)}`} style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0' }}>{s.reason.split('\n').slice(1).join('\n')}</pre>}
                   {s.state === 'failed' && <button type="button" className="ghost small" aria-label={`Try ${idRef(s.taskId)} again`} onClick={() => void onChange(() => api.retryPreviewSlot(m.id, s.taskId))}>Try again</button>}

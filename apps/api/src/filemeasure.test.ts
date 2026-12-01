@@ -34,10 +34,17 @@ test('early overlaps of finished tasks without a conflict count as avoided', () 
 
 test('an overlap whose shared file still conflicted is not avoided', () => {
   const m = measureOverlaps(
-    [{ taskId: 1, otherId: 2, timing: 'early', paths: ['src/'], finished: true }],
+    [{ taskId: 1, otherId: 2, timing: 'early', paths: ['src/a.ts'], finished: true }],
     [{ taskId: 2, files: ['src/a.ts'] }], new Map(), decl);
   assert.equal(m.withConflict, 1);
   assert.equal(m.avoided, 0);
+});
+
+test('a folder-only declaration is not a shared file, so it is not counted as a conflict', () => {
+  const m = measureOverlaps(
+    [{ taskId: 1, otherId: 2, timing: 'early', paths: ['src/'], finished: true }],
+    [{ taskId: 2, files: ['src/a.ts'] }], new Map(), decl);
+  assert.equal(m.withConflict, 0);
 });
 
 test('a conflict on a file the task never reported is missed, only for tasks that reported', () => {

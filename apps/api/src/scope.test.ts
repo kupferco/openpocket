@@ -61,7 +61,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #497: org policies, roles, weekly counts, org history, project code and archive. All through the caller's org principal.
   'GET /orgs/current/policies': ['orgAdmin.policies'], 'PUT /orgs/current/policies/:key': ['orgAdmin.setPolicy'],
   'PUT /orgs/current/members/:userId/role': ['orgAdmin.setRole'], 'DELETE /orgs/current/members/:userId': ['orgAdmin.removeMember'],
-  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['tasks.resolve'],
+  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['tasks.resolve'], 'GET /feature-refs/:ref': ['features.resolve', 'features.get'],
   'PUT /projects/:id/code': ['orgAdmin.renameProjectCode'], 'PUT /projects/:id/archived': ['orgAdmin.setProjectArchived'],
   'GET /profile': ['orgs.profile'], 'PUT /profile': ['orgs.setProfileName'],
   'POST /login': PUBLIC, 'POST /logout': PUBLIC, 'GET /login-options': PUBLIC, 'GET /me': PUBLIC,

@@ -48,6 +48,8 @@
 .tm .bd-table th, .tm .bd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
 .tm .bd-table th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .tm .bd-table td .bd-chip { margin-right: 3px; }
+.tm .bd-table td .bd-chip.link { white-space: normal; overflow-wrap: anywhere; }
+.tm .bd-table td .tm-feat { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .tm .bd-table tr.click { cursor: pointer; }
 .tm .bd-stagename { font-weight: 600; }
 .tm .bd-stagename::after { content: ' · '; font-weight: 400; }

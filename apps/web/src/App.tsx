@@ -17,7 +17,8 @@ import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
 import { ChipEl, TableChips, TaskTable } from './TaskTable';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
-import { stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
+import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
+import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
@@ -1401,9 +1402,11 @@ function ShotStrip({ task, full }: { task: Task; full?: boolean }) {
 // Full-size view of one screenshot.
 function ShotPage() {
   const q = new URLSearchParams(location.search);
-  const id = q.get('task');
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => { void resolveTaskParam(q.get('task')).then((r) => { if (r) { if (r.ref) redirectToRefs({ task: { ref: r.ref } }); setId(String(r.id)); } }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const name = q.get('name');
-  if (!id || !name) return <p className="muted">No screenshot chosen.</p>;
+  if (!q.get('task') || !name) return <p className="muted">No screenshot chosen.</p>;
+  if (!id) return <p className="muted">Loading…</p>;
   const v = q.get('v');
   return <a href={`/api/tasks/${encodeURIComponent(id)}/shot?name=${encodeURIComponent(name)}${v ? `&v=${encodeURIComponent(v)}` : ''}`}><img className="shotfull" src={`/api/tasks/${encodeURIComponent(id)}/shot?name=${encodeURIComponent(name)}${v ? `&v=${encodeURIComponent(v)}` : ''}`} alt={name} /></a>;
 }
@@ -1966,7 +1969,7 @@ function FeatureStrip({ task }: { task: Task }) {
   if (!s || !task.feature) return null;
   return (
     <div className="tm-fstrip" data-testid="feature-strip">
-      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span><a href={`/?feature=${task.feature.id}`}>{s.partOf.label}</a><span className="muted">{s.partOf.status}</span></div>
+      <div className="tm-fstrip-r"><span className="tm-fstrip-k">Part of feature</span><a href={featureHref(task.feature)}>{s.partOf.label}</a><span className="muted">{s.partOf.status}</span></div>
       <div className="tm-fstrip-r"><span className="tm-fstrip-k">Runs with</span><span>Machine: {s.runsWith.machine}</span><span>Agent: {s.runsWith.agent}</span></div>
     </div>
   );
@@ -2722,13 +2725,14 @@ function AppInner() {
   const [tab, setTab] = useState<Tab>('tasks');
   // ?task=13 opens the Tasks tab with that row expanded.
   // ?task=OP-12 (also op12, op 12) opens it too: the ref is resolved to the task once, a bare number stays the global id.
-  const [focus, setFocus] = useState<number | null>(() => {
-    const p = parseTaskRef(new URLSearchParams(location.search).get('task'));
-    return p?.kind === 'id' ? p.id : null;
-  });
+  // An old link with an internal id is resolved and the address rewritten to the ref (links.ts, OP #686).
+  const [focus, setFocus] = useState<number | null>(null);
+  const [linkFeature, setLinkFeature] = useState<number | null>(null);
   useEffect(() => {
-    const p = parseTaskRef(new URLSearchParams(location.search).get('task'));
-    if (p?.kind === 'ref') void api.resolveRef(`${p.code}-${p.number}`).then((r) => setFocus(r.taskId)).catch(() => undefined);
+    void openFromAddress().then(({ task, feature }) => {
+      if (task) setFocus(task.id);
+      if (feature) setLinkFeature(feature.id);
+    });
   }, []);
   const [historyTask, setHistoryTask] = useState<number | null>(null);
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
@@ -2754,6 +2758,7 @@ function AppInner() {
     },
     openFeature: (id: number) => { setOverlay(null); setFocus(null); setBoardTab('Features'); setFeatureId(id); setFeatureNote(null); },
   }), [boardTab]);
+  useEffect(() => { if (linkFeature) featureNav.openFeature(linkFeature); }, [linkFeature, featureNav]);
   const onFeatures = tab === 'tasks' && boardTab === 'Features';
   const [theme, setTheme] = useTheme();
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);

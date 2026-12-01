@@ -602,8 +602,11 @@ admin.get('/refs/:ref', async (req, res) => {
   try {
     const r = await S(res).tasks.resolve(String(req.params.ref));
     if (!r.ok) { res.status(404).json({ error: r.message }); return; }
-    res.json({ taskId: r.id });
+    res.json({ taskId: r.id, ref: (await S(res).tasks.get(r.id))?.ref ?? null });
   } catch (err) { fail(res, err); }
+});
+admin.get('/feature-refs/:ref', async (req, res) => {
+  try { const sc = S(res); const id = await sc.features.resolve(req.params.ref); const f = await sc.features.get(id); res.json({ featureId: id, ref: f.ref }); } catch (err) { res.status(404).json({ error: (err as Error).message }); }
 });
 admin.put('/projects/:id/code', async (req, res) => {
   try { res.json(await S(res).orgAdmin.renameProjectCode(Number(req.params.id), req.body?.code)); } catch (err) { fail(res, err); }
@@ -666,8 +669,9 @@ const previewTarget = async (req: Request, res: Response) => {
   const sc = S(res);
   const project = await sc.projects.get(Number(req.params.id));
   if (!project) { res.status(404).json({ error: 'Not found' }); return null; }
-  const task = Number(req.query.task);
-  return sc.svc.previewOpen(project, { task: Number.isInteger(task) && task > 0 ? task : null, path: typeof req.query.path === 'string' ? req.query.path : null });
+  // A ref (OP-644) or an older number: kept as written, the agent finds the version (OP #686).
+  const task = typeof req.query.task === 'string' && /^[A-Za-z0-9-]{1,24}$/.test(req.query.task) ? req.query.task : null;
+  return sc.svc.previewOpen(project, { task, path: typeof req.query.path === 'string' ? req.query.path : null });
 };
 admin.get('/projects/:id/preview-link', async (req, res) => { try { const r = await previewTarget(req, res); if (r) res.json(r); } catch (err) { fail(res, err); } });
 admin.get('/projects/:id/preview-open', async (req, res) => {
@@ -1348,19 +1352,24 @@ admin.post('/features', async (req, res) => {
 admin.get('/features/candidates', async (req, res) => {
   try { res.json(await S(res).features.candidates(Number(req.query.projectId))); } catch (err) { fail(res, err); }
 });
+// OP #686: a feature is OP-F31 in every address; the internal id of an old link still resolves.
+const actFeature = (fn: (id: number, body: Record<string, unknown>, sc: Scope) => Promise<unknown>) =>
+  async (req: Request, res: Response) => {
+    try { const sc = S(res); res.json(await fn(await sc.features.resolve(req.params.id), (req.body ?? {}) as Record<string, unknown>, sc)); } catch (err) { fail(res, err); }
+  };
 admin.get('/features/:id', async (req, res) => {
-  try { res.json(await S(res).features.get(Number(req.params.id))); } catch (err) { fail(res, err); }
+  try { const sc = S(res); res.json(await sc.features.get(await sc.features.resolve(req.params.id))); } catch (err) { fail(res, err); }
 });
-admin.post('/features/:id/tasks', act(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
-admin.post('/features/:id/move', act(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
-admin.put('/features/:id/runs-with', act(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
-admin.delete('/features/:id', act(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
-admin.post('/features/:id/stop-checks', act(async (id, _b, sc) => ({ text: await sc.features.stopChecks(id) })));
-admin.post('/features/:id/stop-deploy', act(async (id, _b, sc) => ({ text: await sc.features.stopDeploy(id) })));
-admin.post('/features/:id/retry-deploy', act(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
-admin.post('/features/:id/go-first', act(async (id, body, sc) => ({ text: await sc.features.goFirst(id, reasonOf(body)) })));
-admin.post('/features/:id/revert', act(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
-admin.post('/features/:id/comments', act(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
+admin.post('/features/:id/tasks', actFeature(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
+admin.post('/features/:id/move', actFeature(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
+admin.put('/features/:id/runs-with', actFeature(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
+admin.delete('/features/:id', actFeature(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
+admin.post('/features/:id/stop-checks', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopChecks(id) })));
+admin.post('/features/:id/stop-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopDeploy(id) })));
+admin.post('/features/:id/retry-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
+admin.post('/features/:id/go-first', actFeature(async (id, body, sc) => ({ text: await sc.features.goFirst(id, reasonOf(body)) })));
+admin.post('/features/:id/revert', actFeature(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
+admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.
 admin.get('/tasks/:id/feature', act(async (id, _b, sc) => sc.features.ofTask(id)));
 admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ text: await sc.features.approve(id, reasonOf(body)) })));

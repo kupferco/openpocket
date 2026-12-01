@@ -45,7 +45,7 @@ export async function syncHostPreviews(machineId: number, previewReady: (task: N
       const github = raw.preview_url && !isHostLink(raw.preview_url, domain) ? raw.preview_url : null;
       const d = hostPreview({ served: true, hostOnline: true, slot: slot?.state ?? null, slotSha: slot?.sha ?? null, headSha: raw.head_sha, githubUrl: github, hostName: host.name });
       if (d.source === 'host') {
-        const url = hostLink({ label: lab, domain, taskNumber: v.number });
+        const url = hostLink({ label: lab, domain, taskNumber: v.ref ?? v.number });
         const sha = slot?.sha ?? raw.head_sha;
         if (raw.preview_url !== url || (sha && raw.preview_sha !== sha) || raw.preview_host_note) {
           const task = await getTask(v.taskId);

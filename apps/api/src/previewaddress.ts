@@ -41,7 +41,7 @@ export function parseHost(hostHeader: string | undefined, domain: string): HostM
 }
 
 // What the browser opens: the fixed address with the version and route picked. Same-site paths only (deeplink.ts).
-export function switcherUrl(i: { label: string; domain: string; taskNumber?: number | null; path?: string | null; token?: string | null }): string {
+export function switcherUrl(i: { label: string; domain: string; taskNumber?: number | string | null; path?: string | null; token?: string | null }): string {
   const u = new URL(`https://${fixedHost(i.label, i.domain)}/`);
   if (i.token) u.searchParams.set('op_token', i.token);
   if (i.taskNumber) u.searchParams.set('task', String(i.taskNumber));
