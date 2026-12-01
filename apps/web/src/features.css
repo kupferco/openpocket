@@ -100,3 +100,6 @@
   .tm .ft .bd-table tr { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; }
   .tm .ft .bd-table td { border-bottom: 0; padding: 3px 0; }
 }
+
+/* OP #682: a task opened over a feature page shows only its window; the list underneath stays hidden. */
+.ft-under > .tasks-col > :not(.tm-layer) { display: none; }
