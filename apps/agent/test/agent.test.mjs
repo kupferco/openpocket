@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun } from '../openpocket-agent.mjs';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION } from '../openpocket-agent.mjs';
+import { previewDatabaseReason } from '../../api/src/status.ts';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
 
@@ -506,4 +507,128 @@ test('a version folder with files but no valid git checkout is detected, and a r
     writeFileSync(join(good, 'f'), '1'); gitIn(good, 'add', '.'); gitIn(good, 'commit', '-qm', 'c');
     assert.equal(await checkoutIsValid(good, fakeGit), true);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+
+// ---- OP #679: local preview database ----
+const repoWith = (files) => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-db-'));
+  for (const [f, text] of Object.entries(files)) { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), text); }
+  return dir;
+};
+
+test('database contract: defaults, none, and bad declarations', () => {
+  const none = repoWith({});
+  assert.equal(databaseContract(none), null);
+  const withSchema = repoWith({ 'db/schema.sql': 'CREATE TABLE t (id int);' });
+  assert.deepEqual(databaseContract(withSchema), { engine: 'postgres', schema: 'db/schema.sql', seed: null });
+  const off = repoWith({ 'db/schema.sql': 'x', '.openpocket/project.json': JSON.stringify({ database: false }) });
+  assert.equal(databaseContract(off), null);
+  const declared = repoWith({ 'db/s.sql': 'x', '.openpocket/project.json': JSON.stringify({ database: { schema: 'db/s.sql', seed: 'npm run seed' } }) });
+  assert.deepEqual(databaseContract(declared), { engine: 'postgres', schema: 'db/s.sql', seed: 'npm run seed' });
+  const noSchemaButSeed = repoWith({ '.openpocket/project.json': JSON.stringify({ database: { seed: 'npm run seed' } }) });
+  assert.deepEqual(databaseContract(noSchemaButSeed), { engine: 'postgres', schema: null, seed: 'npm run seed' });
+  assert.throws(() => databaseContract(repoWith({ '.openpocket/project.json': JSON.stringify({ database: { engine: 'mysql' } }) })), /not supported/);
+  assert.throws(() => databaseContract(repoWith({ '.openpocket/project.json': JSON.stringify({ database: { schema: '../x.sql' } }) })), /inside the repository/);
+  assert.throws(() => databaseContract(repoWith({ '.openpocket/project.json': JSON.stringify({ database: { schema: 'missing.sql' } }) })), /does not exist/);
+});
+
+test('database digest changes with the schema or the seed, not otherwise', () => {
+  const dir = repoWith({ 'db/schema.sql': 'a', 'seed.sh': 'one' });
+  const c = { engine: 'postgres', schema: 'db/schema.sql', seed: 'bash seed.sh' };
+  const d1 = databaseDigest(dir, c);
+  assert.equal(databaseDigest(dir, c), d1);
+  writeFileSync(join(dir, 'db/schema.sql'), 'b');
+  const d2 = databaseDigest(dir, c);
+  assert.notEqual(d2, d1);
+  writeFileSync(join(dir, 'seed.sh'), 'two');
+  assert.notEqual(databaseDigest(dir, c), d2);
+  assert.notEqual(databaseDigest(dir, { ...c, seed: null }), d2);
+});
+
+test('two versions never share a database name', () => {
+  assert.notEqual(databaseName('acme/OpenPocket', 5), databaseName('acme/OpenPocket', 6));
+  assert.notEqual(databaseName('a/b', 5), databaseName('a/c', 5));
+  assert.match(databaseName('acme/Open-Pocket', 5), /^op_[a-z0-9_]+_5$/);
+});
+
+test('DATABASE_URL never comes from the agent environment, only from the version own database', () => {
+  const base = { PATH: '/bin', DATABASE_URL: 'postgres://prod.example/real' };
+  assert.equal(launchEnv(base, { PORT: '1' }).DATABASE_URL, undefined);
+  assert.equal(launchEnv(base, { DATABASE_URL: 'postgres://127.0.0.1:1/op_x' }).DATABASE_URL, 'postgres://127.0.0.1:1/op_x');
+});
+
+test('Postgres missing: capability false, plain reason with the install command, the same words as the board', () => {
+  const empty = mkdtempSync(join(tmpdir(), 'op-nopg-'));
+  assert.equal(findPostgres(empty, []), null);
+  const pg = new LocalPostgres({ home: empty, machine: 'Demo Mac', pathVar: empty, extra: [] });
+  assert.equal(pg.available(), false);
+  assert.equal(postgresMissingReason('Demo Mac'), `Postgres is not installed on Demo Mac. Install it once with: ${POSTGRES_INSTALL}`);
+  assert.equal(postgresMissingReason('Demo Mac'), previewDatabaseReason({ kind: 'postgres_missing', machine: 'Demo Mac' }));
+  const dir = repoWith({ 'db/schema.sql': 'CREATE TABLE t (id int);' });
+  return assert.rejects(pg.prepare({ repo: 'a/b', taskId: 1, dir, seedRun: async () => undefined }), /Postgres is not installed on Demo Mac.*brew install postgresql@16/)
+    .then(() => pg.prepare({ repo: 'a/b', taskId: 1, dir: repoWith({}), seedRun: async () => undefined }))
+    .then((r) => assert.equal(r, null)); // a project that declares none needs no Postgres
+});
+
+test('the agent version was bumped for the preview database', () => { assert.match(VERSION, /^1\.(9|[1-9]\d)\./); });
+
+const realPg = findPostgres();
+test('local Postgres: one server, a database per version, kept on restart, recreated on schema change, dropped on eviction', { skip: realPg ? false : 'no Postgres on this machine' }, async () => {
+  const home = mkdtempSync(join(tmpdir(), 'op-pg-'));
+  const dirA = repoWith({ 'db/schema.sql': 'CREATE TABLE t (id int);', 'seed.sql': "INSERT INTO t VALUES (1);" });
+  const dirB = repoWith({ 'db/schema.sql': 'CREATE TABLE u (id int);' });
+  const mk = () => new LocalPostgres({ home, machine: 'test' });
+  let pg = mk();
+  const seeded = [];
+  const seedRun = (dir) => async (cmd, env) => { seeded.push(cmd); execFileSync('psql', [env.DATABASE_URL, '-q', '-f', join(dir, 'seed.sql')]); };
+  const count = async (url) => execFileSync('psql', [url, '-Atc', 'SELECT count(*) FROM t']).toString().trim();
+  mkdirSync(join(dirA, '.openpocket'), { recursive: true });
+  writeFileSync(join(dirA, '.openpocket', 'project.json'), JSON.stringify({ database: { seed: 'psql -f seed.sql' } }));
+  try {
+    const a = await pg.prepare({ repo: 'o/app', taskId: 1, dir: dirA, seedRun: seedRun(dirA) });
+    const b = await pg.prepare({ repo: 'o/app', taskId: 2, dir: dirB, seedRun: seedRun(dirB) }); // two versions at once
+    assert.match(a.url, /^postgres:\/\/openpocket@127\.0\.0\.1:\d+\/op_o_app_1$/);
+    assert.notEqual(a.url, b.url);
+    assert.equal(await count(a.url), '1');
+    assert.equal(seeded.length, 1);
+    // A plain agent restart: a new agent object over the same home keeps the database and does not seed again.
+    execFileSync('psql', [a.url, '-qc', 'INSERT INTO t VALUES (2)']);
+    pg = mk();
+    assert.deepEqual(await pg.dropOrphans(), []);
+    const again = await pg.prepare({ repo: 'o/app', taskId: 1, dir: dirA, seedRun: seedRun(dirA) });
+    assert.equal(again.reused, true);
+    assert.equal(await count(again.url), '2');
+    assert.equal(seeded.length, 1);
+    // A changed schema: made again, seeded again.
+    writeFileSync(join(dirA, 'db/schema.sql'), 'CREATE TABLE t (id int, note text);');
+    const fresh = await pg.prepare({ repo: 'o/app', taskId: 1, dir: dirA, seedRun: seedRun(dirA) });
+    assert.equal(fresh.reused, false);
+    assert.equal(await count(fresh.url), '1');
+    assert.equal(seeded.length, 2);
+    // A failing seed leaves no half-made database and says so.
+    await assert.rejects(pg.prepare({ repo: 'o/app', taskId: 3, dir: dirA, seedRun: async () => { throw new Error('boom'); } }), /The seed command .* failed: boom/);
+    assert.ok(!(await pg.databases()).includes('op_o_app_3'));
+    // Orphans: a version whose folder is gone loses its database on the next start; the other stays.
+    pg = mk();
+    const gone = await pg.dropOrphans((d) => d !== dirB);
+    assert.deepEqual(gone, ['op_o_app_2']);
+    // Eviction drops the version's database.
+    await pg.drop('o/app', 1);
+    assert.deepEqual(await pg.databases(), []);
+    // Idle: not stopped while in use or recently used, stopped after two hours.
+    assert.equal(await pg.idleStop(1), false);
+    const later = new LocalPostgres({ home, machine: 'test', now: () => Date.now() + 3 * 3600_000 });
+    assert.equal(await later.idleStop(1), false);
+    assert.equal(await later.idleStop(0), true);
+    assert.equal(await later.running(), false);
+  } finally { await mk().stopServer().catch(() => undefined); }
+});
+
+test('the seed runs in the version folder with the database url and APP_ENV=preview, and is stopped after the limit', async () => {
+  const dir = repoWith({});
+  const logFile = join(dir, 'seed.log');
+  await runSeed('echo "$DATABASE_URL $APP_ENV" > seen.txt', { DATABASE_URL: 'postgres://127.0.0.1:1/op_x', APP_ENV: 'preview' }, dir, logFile);
+  assert.equal(readFileSync(join(dir, 'seen.txt'), 'utf8').trim(), 'postgres://127.0.0.1:1/op_x preview');
+  await assert.rejects(runSeed('echo nope >&2; exit 3', {}, dir, logFile), /exited with code 3/);
 });

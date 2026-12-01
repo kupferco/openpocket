@@ -11,6 +11,8 @@
 //
 // A question is answered when its "Answer:" line holds text other than a placeholder.
 
+import { scrubInstanceAddresses } from './docscrub.js';
+
 export type TaskType = 'change' | 'planning' | 'diagnosis';
 export const TASK_TYPES: TaskType[] = ['change', 'planning', 'diagnosis'];
 
@@ -38,9 +40,9 @@ const FIELD = /^\s*(?:[-*]\s+)?(?:\*\*)?(Assumed(?: default)?|Default|Answer|Con
 export const planFolderFor = (id: number, branch: string): string => `docs/plans/${id}-${branch.replace(/^feat\//, '').replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '') || 'plan'}`;
 export const planPathFor = (id: number, branch: string): string => `${planFolderFor(id, branch)}/plan.md`;
 
-// The header every plan starts with: task number, title, date and the task's link.
+// The header every plan starts with: task number, title, date and the task's link. The link is relative (`/?task=n`): a document never holds an instance address (docscrub.ts).
 export function planHeader(task: { id: number; title: string }, link: string | null, date: string): string {
-  return [`# Plan: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${link}`] : []), ''].join('\n');
+  return [`# Plan: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
 }
 
 interface Located { q: PlanQuestion; start: number; end: number; answerLine: number | null }
@@ -123,6 +125,7 @@ export function planningRules(path: string, header = ''): string {
     'raise it as an open question for the owner, naming the other plan.',
     `Write the plan as one markdown document at \`${path}\` and commit it. Its folder is the plan's own: put any images or attachments next to it, in that folder. It has no preview; when merged it is kept on main for history.`,
     ...(header ? ['Start the document with exactly this header (task number, title, date, link), then the plan:', '', header] : []),
+    'Never write the address of an OpenPocket instance (a host name or a full link) in the document; refer to tasks as `OP-12` or `/?task=OP-12`.',
     'End the document with a section exactly like this, one block per question that only the owner can decide:',
     '',
     '## Open questions',

@@ -8,6 +8,7 @@ import { previewBranchName } from './neonspike.js';
 import type { NeonBranchLite } from './neonpreview.js';
 import type { AtlasRunner, SchemaPlan } from './atlasplan.js';
 import { planSchema, applyIfUnchanged } from './atlasplan.js';
+import { needsOwnDatabase, type PreviewDatabaseSource } from './taskrules.js';
 
 export const SHARED_BRANCH = 'preview-shared';
 
@@ -19,7 +20,7 @@ export interface SharedPorts {
 }
 
 // Does this task need its own copy? Kind database (chosen, guessed or detected) or change type database.
-export const needsOwnDatabase = (t: { kind?: string | null; changeType?: string | null }): boolean => t.kind === 'database' || t.changeType === 'database';
+export { needsOwnDatabase };
 
 // The branch a version's database lives on: its own for a database task, the shared one for everything else.
 export const databaseBranchFor = (t: { number: number; prNumber?: number | null; kind?: string | null; changeType?: string | null }): string =>
@@ -98,9 +99,9 @@ export async function ensureTaskBranch(p: SharedPorts, pr: number): Promise<{ ki
   return { kind, branch: name, uri: await p.connectionUri(b.id) };
 }
 
-// OP #666: the preview database is made BEFORE a version's server starts. A version whose database url does not exist yet is
-// held back (the job making it is queued; the next heartbeat starts the version) when this project can have one made. A project
-// that cannot (no Neon seed, no PREVIEW_DATABASE_URL) needs none from us and starts as before.
-export function holdForDatabase<T extends { taskId: number }>(start: T[], withUrl: ReadonlySet<number>, canBeMade: boolean): T[] {
-  return canBeMade ? start.filter((t) => withUrl.has(t.taskId)) : start;
+// OP #666, OP #679: the preview database is made BEFORE a version's server starts. A version whose database url does not exist yet
+// is held back (the job making it is queued; the next heartbeat starts the version) when its source is Neon or the server. A
+// `local` source is made by the machine itself, right before the server starts, and `none` needs nothing: neither is held.
+export function holdForDatabase<T extends { taskId: number }>(start: T[], withUrl: ReadonlySet<number>, source: PreviewDatabaseSource): T[] {
+  return source === 'neon' || source === 'server' ? start.filter((t) => withUrl.has(t.taskId)) : start;
 }

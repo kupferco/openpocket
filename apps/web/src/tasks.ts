@@ -1,16 +1,23 @@
 import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
+import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
+// OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
+export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
 // The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
 // Active / Backlog / Archive switch and always shown as a list. 'all' is not a view: it is the unfiltered state a link to a task uses.
-export type View = 'waiting' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived';
+export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived';
 export type Scope = 'active' | 'backlog' | 'archive';
+
+// The one definition of the "In feature" chip: the board stage, the Tasks table chip and the feature screen's task state (OP #634) all read it.
+export const IN_FEATURE_LABEL = 'In feature';
 
 export const BOARD_STAGES: { key: View; label: string; hint: string }[] = [
   { key: 'waiting', label: 'Needs action', hint: 'Waiting for you' },
+  { key: 'infeature', label: IN_FEATURE_LABEL, hint: 'Approved into its feature, the feature goes out later' },
   { key: 'coding', label: 'Coding', hint: 'The agent is writing the change' },
   { key: 'checking', label: 'Checking', hint: 'Checks and tests are running' },
   { key: 'previewing', label: 'Previewing', hint: 'The preview is being built' },
@@ -59,6 +66,8 @@ const isDeploying = (t: Task): boolean => (t.status.key === 'queued_prod' || t.s
 export function viewOf(t: Task, now = Date.now()): View | null {
   if (archived(t, now)) return null;
   const k = t.status.key;
+  // Approved into a feature: the feature carries it from here. Needs action comes back only when the feature owes the owner something (its go-live approval).
+  if (t.inFeature && !t.inFeature.owes && !t.runActive && k !== 'closed' && k !== 'done' && k !== 'live' && k !== 'paused') return 'infeature';
   switch (k) {
     case 'closed': case 'done': return null;
     case 'awaiting': return 'awaiting';
@@ -104,7 +113,7 @@ export function sinceShort(iso: string, now = Date.now()): string {
 // The stage bucket only: "Needs action", "Coding", "Checking", ... (no detail).
 export function stageName(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
-  return archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed';
+  return featureStage(t.feature, archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed');
 }
 
 // The status detail, without the stage word: what the owner must do, or what runs and for how long
@@ -113,6 +122,7 @@ export function statusDetail(t: Task, now = Date.now()): string {
   const st = t.status;
   const v = viewOf(t, now);
   const dur = sinceShort(t.updatedAt, now);
+  if ((v === 'staging' || v === 'deploying' || v === 'live') && t.feature) return featureStage(t.feature, viewLabel(v)); // the feature owns these stages
   if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${viewLabel(v)} · ${dur}`;
   if (v === 'waiting') {
     if (st.waiting) return /merge conflict/i.test(st.waiting) ? 'Fix merge conflict' : st.waiting.replace(/^send back to fix:\s*/i, '').replace(/^./, (c) => c.toUpperCase());
@@ -901,4 +911,14 @@ export function testCostLine(r: Pick<Round, 'testSeconds' | 'testsSelected' | 't
   if (r.testsSelected != null) parts.push(r.testsTotal != null ? `${r.testsSelected} of ${r.testsTotal} selected` : `${r.testsSelected} selected`);
   if (r.testSeconds != null) parts.push(`${r.testSeconds} s`);
   return parts.length ? `Tests: ${parts.join(', ')}` : '';
+}
+
+// OP #673: what the task window's feature strip and settings read.
+export const featureStrip = (t: Task) => featureStripRows(t.feature);
+export const hasTaskSettings = (t: Task): boolean => !!previewSwitch(t) || !!t.feature;
+export const showsMachineAgent = (t: Task): boolean => !!t.feature;
+
+// OP #672: the stage chip of a task inside a feature (Needs action ... Awaiting, Paused, In feature). Live, To staging and Going live are the feature's.
+export function featureStageKey(t: Task, rtState: string | null, now = Date.now()): FeatureStageKey {
+  return featureStageOf(rtState, viewOf(t, now));
 }

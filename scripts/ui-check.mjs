@@ -9,12 +9,18 @@
 // postgres://viber@localhost:54329/viber_ui; the database must exist).
 // Needs the browser once: npx playwright install chromium
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium, devices } from '@playwright/test';
 
 const PORT = process.env.UI_CHECK_PORT ?? '8099';
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'ui-check';
+// The board columns come from the central rules (BOARD_STAGES in apps/web/src/tasks.ts), not a copy here.
+const tasksSrc = readFileSync(new URL('../apps/web/src/tasks.ts', import.meta.url), 'utf8');
+const inFeatureLabel = /IN_FEATURE_LABEL = '([^']+)'/.exec(tasksSrc)?.[1];
+const boardLabels = [...(/BOARD_STAGES[^=]*=\s*\[([\s\S]*?)\n\];/.exec(tasksSrc)?.[1] ?? '').matchAll(/label: (?:'([^']+)'|(IN_FEATURE_LABEL))/g)]
+  .map((m) => m[1] ?? inFeatureLabel);
+if (!boardLabels.length || boardLabels.some((l) => !l)) throw new Error('ui:check could not read BOARD_STAGES from apps/web/src/tasks.ts');
 const shots = new URL('../docs/screenshots/', import.meta.url).pathname;
 mkdirSync(shots, { recursive: true });
 
@@ -243,9 +249,9 @@ async function run() {
     if (await page.getByRole('button', { name: 'History', exact: true }).count()) fail(`${tag}: no History tab on the main screen`);
     if (desktop) {
       const cols = page.locator('.bd-col');
-      if (await cols.count() !== 8) fail(`${tag}: the board needs exactly 8 columns`);
+      if (await cols.count() !== boardLabels.length) fail(`${tag}: the board needs exactly ${boardLabels.length} columns`);
       const names = await cols.locator('h4').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent));
-      if (names.join() !== 'Needs action,Coding,Checking,Previewing,To staging,Going live,Awaiting,Paused') fail(`${tag}: board columns are ${names}`);
+      if (names.join() !== boardLabels.join()) fail(`${tag}: board columns are ${names}`);
       // No sideways scrolling anywhere: the layouts squeeze, then flip to the phone layout. For every width
       // from 360 to 1600 in 40 px steps, in List and Board, nothing overflows and every link is fully visible.
       for (const mode of ['List', 'Board']) {

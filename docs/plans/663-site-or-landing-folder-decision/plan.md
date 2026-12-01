@@ -3,7 +3,7 @@
 - Task: #663
 - Title: Site or landing folder decision
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=663
+- Link: (the task page on the owner's OpenPocket instance; address left out)
 
 ## Summary
 
