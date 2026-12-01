@@ -144,7 +144,7 @@ Answer: Throwaway: dropped on eviction or task end, recreated on schema/seed cha
 Context: those previews have no machine, so no local database exists.
 Assumed: Leave the project's own workflow alone and show "No preview database here, use the machine preview" on the card; never fail the task.
 Type: business
-Answer: _open_
+Answer: Leave the project's own workflow alone and show "No preview database here, use the machine preview" on the card; never fail the task.
 
 ### Q7. Does this overlap or contradict plan #475 (preview host) or plan #590?
 Context: #475 decided the shared preview copy is Neon `preview-shared`; this plan only adds a local source in front when Neon is not connected and keeps Neon where it is.
