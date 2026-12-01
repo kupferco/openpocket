@@ -3,7 +3,7 @@
 - Task: #674
 - Title: Plan the UI rewiring for feature mode
 - Date: 2026-11-30
-- Link: https://viber-f7sxvx63aq-nw.a.run.app/?task=674
+- Link: (instance link removed)
 
 ## What this is
 

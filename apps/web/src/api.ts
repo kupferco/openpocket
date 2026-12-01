@@ -119,6 +119,8 @@ export interface Task {
   previewChoice?: boolean | null;
   // OP #557 (fast mode): the task's own choice, the mode that applies and its chip ("cheap checks", "no checks"), and the offline-machine prompt.
   checksChoice?: 'full' | 'cheap' | 'none' | null;
+  // OP #672: the feature this task is part of (null: none, or only its own solo feature), with the machine and agent the feature sets.
+  feature?: { id: number; number: number; title: string; stageLabel: string; state: string; taskState: string | null; machine: string; agent: string } | null;
   checksMode?: 'full' | 'cheap' | 'none';
   checksChip?: string | null;
   hostOffline?: { prompt: string; options: { id: 'github' | 'wait'; label: string }[]; choice: 'github' | 'wait' | null } | null;
@@ -413,7 +415,7 @@ export interface PolicyState { key: string; label: string; help: string; choice:
 export interface WeekCount { week: string; created: number; live: number }
 export interface HistoryItem { at: string; kind: 'transition' | 'comment' | 'audit'; text: string; actor: string; taskRef: string | null }
 
-export type { FeatureView, FeatureDetail, FeatureTaskView } from '../../api/src/featureapi';
+export type { FeatureView, FeatureDetail, FeatureTaskView, RunsWith } from '../../api/src/featureapi';
 export interface TaskFeature { feature: { id: number; number: number; title: string; state: string | null } | null; solo: boolean; live: boolean; locked: string | null }
 export type FeatureRules = { useStaging?: boolean; requireQa?: boolean; checksMode?: 'full' | 'cheap' | 'none' };
 type Txt = { text: string };
@@ -431,6 +433,7 @@ export const api = {
   featureComment: (id: number, text: string) => post(`/features/${id}/comments`, { text }),
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
   featureTaskAction: (taskId: number, action: 'approve' | 'reject' | 'take-out' | 'put-back' | 'leave', reason?: string) => post(`/tasks/${taskId}/feature/${action}`, { reason }),
+  setRunsWith: (id: number, patch: { machine?: string; agent?: string }) => call<import('../../api/src/featureapi').RunsWith>(`/features/${id}/runs-with`, { method: 'PUT', body: JSON.stringify(patch) }),
   setFeatureRules: (projectId: number, rules: FeatureRules) => call<{ rules: { useStaging: boolean; requireQa: boolean; checksMode: string } }>(`/projects/${projectId}/feature-rules`, { method: 'PUT', body: JSON.stringify(rules) }),
   orgPolicies: () => call<PolicyState[]>('/orgs/current/policies'),
   setOrgPolicy: (key: string, choice: string) => call(`/orgs/current/policies/${key}`, { method: 'PUT', body: JSON.stringify({ choice }) }),
