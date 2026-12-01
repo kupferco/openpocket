@@ -25,8 +25,10 @@ export function envProblems(mode: Mode, env: Env): string[] {
   const out: string[] = [];
   if (mode === 'single') {
     for (const k of HOSTED_ONLY) if (set(env, k)) out.push(`${k} is for hosted OpenPocket (OPENPOCKET_MODE=multi). Remove it: a single instance signs in with ADMIN_PASSWORD.`);
-    if (!set(env, 'GITHUB_TOKEN')) out.push('GITHUB_TOKEN is missing. Single mode uses a GitHub fine-grained token (the setup page links to creating it).');
-    if (!engineConfigured(env)) out.push('No coding engine: set CLAUDE_OAUTH_TOKEN (from `claude setup-token`), ANTHROPIC_API_KEY, or DEFAULT_ENGINE=copilot.');
+    // A preview has no GitHub and runs nothing: it needs neither the token nor an engine (OPENPOCKET_ENV=preview).
+    const preview = env.OPENPOCKET_ENV === 'preview';
+    if (!preview && !set(env, 'GITHUB_TOKEN')) out.push('GITHUB_TOKEN is missing. Single mode uses a GitHub fine-grained token (the setup page links to creating it).');
+    if (!preview && !engineConfigured(env)) out.push('No coding engine: set CLAUDE_OAUTH_TOKEN (from `claude setup-token`), ANTHROPIC_API_KEY, or DEFAULT_ENGINE=copilot.');
     for (const k of ['ADMIN_PASSWORD', 'MCP_SECRET']) if (!set(env, k)) out.push(`${k} is missing.`);
   } else {
     for (const k of SINGLE_ONLY) if (set(env, k)) out.push(`${k} is for a single-user instance (OPENPOCKET_MODE=single). Hosted OpenPocket takes API keys per user and notifies per user.`);
