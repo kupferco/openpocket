@@ -94,6 +94,7 @@ import { keyError, tailLog, taskDetailsFull } from './details.js';
 import { DONE_BRIEF, RERUN_BRIEF, stuckAfterDone, buildManual, buildAgentManual, detectMissingSecrets, parseAgentManual, ownerCommands, parseMarker, type ManualReport } from './manual.js';
 import { diagnosisRules, diagnosisHeader, diagnosisFolderFor, parseFindings, diagnosisBrief, fixTaskBrief, type Findings, type SuggestedFix } from './diagnosis.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
+import { taskHref } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
@@ -175,7 +176,7 @@ async function freeBranch(project: Project, title: string): Promise<string> {
 // What the coding run gets. The repo's CLAUDE.md carries the house rules.
 export function brief(task: Task, project: Project, comments: TaskComment[] = []): string {
   const base = task.baseBranch ? [`Base: ${task.baseBranch} (${task.sketchId ? 'the kept sketch drafts this task makes real' : "another task's work this one builds on"}; you start from it, not from ${project.defaultBranch})`] : [];
-  return [`OpenPocket-Task: ${task.id}`, `Project: ${project.name}`, `Branch: ${task.branch}`, ...base, ``, `# ${task.title}`, ``, task.plan, ...(task.kind === 'design' ? [designRules()] : []), ...(task.taskType === 'planning' ? [planningRules(task.planPath ?? '', planHeader(task, `/?task=${task.id}`, new Date().toISOString().slice(0, 10)))] : []), ...(task.taskType === 'diagnosis' ? [diagnosisRules(diagnosisFolderFor(task.id, task.branch), diagnosisHeader(task, `/?task=${task.id}`, new Date().toISOString().slice(0, 10)))] : []), ...(project.previewKind === 'cad' && task.taskType === 'change' ? [cadRules()] : []), ...(wantsScreenshotRules(project, task.taskType) ? [``, screenshotBriefRules()] : []), ...(comments.length && task.kind !== 'design' ? [``, commentsBrief(comments)] : [])].join(
+  return [`OpenPocket-Task: ${task.id}`, `Project: ${project.name}`, `Branch: ${task.branch}`, ...base, ``, `# ${task.title}`, ``, task.plan, ...(task.kind === 'design' ? [designRules()] : []), ...(task.taskType === 'planning' ? [planningRules(task.planPath ?? '', planHeader(task, taskHref(task), new Date().toISOString().slice(0, 10)))] : []), ...(task.taskType === 'diagnosis' ? [diagnosisRules(diagnosisFolderFor(task.id, task.branch), diagnosisHeader(task, taskHref(task), new Date().toISOString().slice(0, 10)))] : []), ...(project.previewKind === 'cad' && task.taskType === 'change' ? [cadRules()] : []), ...(wantsScreenshotRules(project, task.taskType) ? [``, screenshotBriefRules()] : []), ...(comments.length && task.kind !== 'design' ? [``, commentsBrief(comments)] : [])].join(
     '\n',
   );
 }

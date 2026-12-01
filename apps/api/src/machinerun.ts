@@ -2,6 +2,7 @@
 // gets the same here: the job row says where it runs, since when and in which phase, and holds the run log the agent
 // streams (`POST /runner/jobs/:id/log`). The log stays after the run (30 days) and feeds "Find out what failed".
 // The pure parts (steps of the progress bar, the failure read from a log, the log window) are tested in machinerun.test.ts.
+import { idParam } from './taskref.js';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { coderText } from './coder.js';
@@ -56,7 +57,8 @@ interface Row {
   phase: string | null; outcome: string | null; log_bytes: string; log_at: Date | null;
 }
 
-export const runLogPath = (taskId: number, jobId: number): string => `/run-log?task=${taskId}&job=${jobId}`;
+// The link names the task by its ref (OP-644) once it is known; the job id is the machine's own and stays.
+export const runLogPath = (taskId: number, jobId: number): string => `/run-log?task=${idParam(taskId)}&job=${jobId}`;
 export const runLogUrl = (taskId: number, jobId: number): string => `${(config.publicUrl || '').replace(/\/$/, '')}${runLogPath(taskId, jobId)}`;
 
 // queued + a lease = running; the stored statuses otherwise.

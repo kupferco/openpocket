@@ -1,3 +1,4 @@
+import { idParam } from './taskref.js';
 // Screenshots of a task's changed screens. The PNGs live in a Cloud Storage bucket with an expiry
 // (never in git); the run uploads them to /hooks/screenshots and OpenPocket keeps the list on the
 // task. Names are `<page>-<state>-<viewport>-<theme>.png` (state is optional), a `-before` suffix
@@ -36,7 +37,7 @@ export function shotLinks(taskId: number, names: string[] | null | undefined, ba
     .map((s) => ({
       ...s,
       url: `${base}/api/tasks/${taskId}/shot?name=${encodeURIComponent(s.name)}${v}`,
-      viewerUrl: `${base}/shots?task=${taskId}&name=${encodeURIComponent(s.name)}${v}`,
+      viewerUrl: `${base}/shots?task=${idParam(taskId)}&name=${encodeURIComponent(s.name)}${v}`,
     }));
 }
 

@@ -159,7 +159,7 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
   // Preview only when it is clickable: an app preview that is up for a visual task (never the PR's files, that is Review).
   const real = !!t.previewUrl && stage !== 'live';
   // A machine run always has our live log, even before the run URL is known.
-  const run = currentRunUrl(t, now) ?? (stage === 'coding' && t.runsOn && t.runsOn !== 'GitHub' ? `/run-log?task=${t.id}` : null);
+  const run = currentRunUrl(t, now) ?? (stage === 'coding' && t.runsOn && t.runsOn !== 'GitHub' ? `/run-log?task=${encodeURIComponent(t.ref || String(t.id))}` : null);
   const risk = stage === 'waiting' && t.status.key === 'ready' && typeof t.riskScore === 'number' && t.riskScore >= RISK_MIN
     ? `Risk ${t.riskScore.toFixed(2)} ${t.riskScore >= 0.7 ? 'high' : 'medium'}` : null;
   return cardChips({
@@ -915,6 +915,9 @@ export function testCostLine(r: Pick<Round, 'testSeconds' | 'testsSelected' | 't
   if (r.testSeconds != null) parts.push(`${r.testSeconds} s`);
   return parts.length ? `Tests: ${parts.join(', ')}` : '';
 }
+
+// OP #686: the one place addresses are written from; every link to a task or feature goes through these (rules: taskrules.ts).
+export { taskHref, featureHref, taskParam, featureParam, featureRef, canonicalSearch, needsRedirect, parseFeatureRef } from '../../api/src/taskrules';
 
 // OP #673: what the task window's feature strip and settings read.
 export const featureStrip = (t: Task) => featureStripRows(t.feature);
