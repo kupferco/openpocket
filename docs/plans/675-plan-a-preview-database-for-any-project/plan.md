@@ -120,7 +120,7 @@ Answer: Yes, local first; Neon without Vercel is a later, smaller task.
 Context: Homebrew is already on your Mac; a bundled Postgres adds a download of about 50 MB but no manual step for people who come after you.
 Assumed: Use an installed Postgres (Homebrew) now and show the exact install command when it is missing; a bundled one later if people ask.
 Type: technical
-Answer: _open_
+Answer: Use an installed Postgres (Homebrew) now and show the exact install command when it is missing; a bundled one later if people ask.
 
 ### Q3. Is a database declared in `.openpocket/project.json` (schema file, seed command) the right contract?
 Context: it is the one file onboarding already writes and every project has; a project with no declaration gets a database only if `db/schema.sql` exists.
