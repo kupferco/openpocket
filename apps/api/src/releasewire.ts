@@ -6,6 +6,10 @@ import { githubOps, releaseLive, type EngineDeps } from './releaseengine.js';
 import { releaseByDeploySha, updateRelease, getRelease } from './repos/releases.js';
 import { getProject, type Project } from './repos/projects.js';
 import { updateTask } from './repos/tasks.js';
+import * as github from './github.js';
+import { featureSyncPlan } from './featuresync.js';
+
+const repoOf = (p: Project): github.Repo => ({ owner: p.repoOwner, name: p.repoName });
 
 export async function realDeps(): Promise<EngineDeps> {
   // Loaded when used: service.ts imports this file's siblings, not the other way round.
@@ -32,6 +36,16 @@ export async function realDeps(): Promise<EngineDeps> {
     },
     // The task's own branch goes through the same session as a prod-batch conflict: mechanical, then the AI resolver, then the owner.
     sendBackConflict: async (task, feature, why) => {
+      // OP #693 C: first a plain git merge of the feature branch into the task branch, no AI, one push. Only a real conflict starts a session.
+      const project = await getProject(task.projectId);
+      if (project) {
+        const head = await github.headSha(repoOf(project), task.branch).catch(() => null);
+        const r = await github.mergeBranch(repoOf(project), task.branch, feature.branch, `OpenPocket #${task.id}: merge ${feature.branch} into ${task.branch}`).catch(() => ({ result: 'error' as const }));
+        if (featureSyncPlan(r.result) === 'plain') {
+          if (r.result === 'merged') await svc.recordBranchUpdated(task.id, head);
+          return 'updated';
+        }
+      }
       await svc.continueTask(task.id, `Feature #${feature.number} (${feature.title}): ${why}. Merge the latest feature branch (${feature.branch}) into this branch, resolve the conflicts keeping both sides, run the checks and commit.`, [], 'auto');
     },
     taskLive: async (task, _feature, _sha) => {
