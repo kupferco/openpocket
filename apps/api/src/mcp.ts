@@ -7,7 +7,7 @@ import type { Request, Response } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { taskIdArg } from './mcptaskarg.js';
+import { taskIdArg, featureIdArg } from './mcptaskarg.js';
 import { config } from './config.js';
 import { possessive } from './owner.js';
 import { rawLines, summarize } from './progress.js';
@@ -538,7 +538,7 @@ function build(sc: Scope): McpServer {
         plan: z.string().describe('The full agreed brief for the coding session'),
         depends_on: depsSchema.optional(),
         backlog: z.boolean().optional().describe('true = put it in the backlog instead of starting it'),
-        feature_id: z.number().int().optional().describe('Put the task in this feature (see list_features). Without it the task goes to prod on its own.'),
+        feature_id: featureIdArg().optional().describe('Put the task in this feature, by its ref like OP-F31 (see list_features). Without it the task goes to prod on its own.'),
         type: z.enum(['change', 'planning']).optional().describe('Old name for kind: planning. Prefer kind.'),
         symptom: z.string().optional().describe('Only for kind diagnosis: what the owner saw, in their words'),
         since: z.string().optional().describe('Only for kind diagnosis: when it started, e.g. "since yesterday\'s deploy"'),
@@ -552,7 +552,7 @@ function build(sc: Scope): McpServer {
         return text(`I don't know a project called "${project}". Known projects: ${names || 'none yet'}.`);
       }
       try {
-        const task = await sc.svc.startTask(p, title, plan, depends_on, backlog === true, type ?? 'change', kind, undefined, undefined, feature_id ?? null, { symptom, since });
+        const task = await sc.svc.startTask(p, title, plan, depends_on, backlog === true, type ?? 'change', kind, undefined, undefined, feature_id === undefined ? null : await sc.features.resolve(feature_id), { symptom, since });
         if (task.state === 'backlog') {
           return text(`Added task ${task.ref} to the backlog on ${p.name}. It has not started${task.dependsOn.length ? `; when started it will wait for ${depsText(task.dependsOn)}` : ''}. Say "start task ${task.id}" to start it.`);
         }
@@ -1277,6 +1277,8 @@ function build(sc: Scope): McpServer {
   const featureTool = (name: string, title: string, description: string, inputSchema: Record<string, z.ZodTypeAny>, run: (a: any) => Promise<string>) =>
     server.registerTool(name, { title, description, inputSchema }, async (a: any) => {
       try {
+        // OP #686: a feature is named by its ref (OP-F31); the internal id is found here, once, for every feature tool.
+        if (a && a.feature_id !== undefined && a.feature_id !== null) a = { ...a, feature_id: await sc.features.resolve(a.feature_id) };
         return text(await run(a));
       } catch (err) {
         return text(`Couldn't do that: ${(err as Error).message}`);
@@ -1294,7 +1296,7 @@ function build(sc: Scope): McpServer {
       if (project && !p) return `I don't know a project called "${project}".`;
       const list = await sc.features.list(p?.id);
       if (!list.length) return 'There are no features yet.';
-      return `${list.length} feature${list.length === 1 ? '' : 's'}.\n` + list.map((f) => `#${f.id} ${f.projectName}: ${f.title}, ${f.stageLabel}, ${f.tasksIn} of ${f.tasksTotal} tasks in`).join('\n');
+      return `${list.length} feature${list.length === 1 ? '' : 's'}.\n` + list.map((f) => `${f.ref} ${f.projectName}: ${f.title}, ${f.stageLabel}, ${f.tasksIn} of ${f.tasksTotal} tasks in`).join('\n');
     },
   );
   featureTool(
@@ -1306,14 +1308,14 @@ function build(sc: Scope): McpServer {
       const p = await sc.projects.find(project);
       if (!p) return `I don't know a project called "${project}".`;
       const f = await sc.features.create(p.id, title, task_ids ?? []);
-      return `Created feature #${f.id} "${f.title}" on ${p.name} with ${task_ids?.length ?? 0} task${task_ids?.length === 1 ? '' : 's'}.`;
+      return `Created feature ${f.ref} "${f.title}" on ${p.name} with ${task_ids?.length ?? 0} task${task_ids?.length === 1 ? '' : 's'}.`;
     },
   );
   featureTool(
     'add_task_to_feature',
     'Add a task to a feature',
     'Puts an active task in a feature of the same project. A live task cannot join. Nothing may be running on the task.',
-    { feature_id: z.number().int(), task_id: taskIdArg() },
+    { feature_id: featureIdArg(), task_id: taskIdArg() },
     ({ feature_id, task_id }) => sc.features.addTask(feature_id, task_id),
   );
   featureTool(
@@ -1341,21 +1343,21 @@ function build(sc: Scope): McpServer {
     'move_feature',
     'Move a feature Back or Next',
     'Next sends the feature on: with staging off the feature PR merges into the main branch and goes to prod as one deploy. Only one feature of a project goes out at a time; others queue. Held while tasks still wait for a decision. Back is only possible before it goes out. Prod is live for everyone: confirm with the person before calling Next.',
-    { feature_id: z.number().int(), direction: z.enum(['next', 'back']), reason: reasonField },
+    { feature_id: featureIdArg(), direction: z.enum(['next', 'back']), reason: reasonField },
     ({ feature_id, direction, reason }) => sc.features.move(feature_id, direction, reason),
   );
   featureTool(
     'revert_feature',
     'Revert a feature',
     'After a feature went out: adds one commit that undoes it and deploys the previous state. The feature reopens as Building with its tasks and History intact. Confirm with the person first.',
-    { feature_id: z.number().int(), reason: reasonField },
+    { feature_id: featureIdArg(), reason: reasonField },
     ({ feature_id, reason }) => sc.features.revert(feature_id, reason),
   );
   featureTool(
     'comment_on_feature',
     'Comment on a feature',
     'Adds a comment to the feature History. Everyone on the project may comment. It never starts a run; the team is told through their own notification settings.',
-    { feature_id: z.number().int(), text: z.string() },
+    { feature_id: featureIdArg(), text: z.string() },
     ({ feature_id, text: t }) => sc.features.comment(feature_id, t),
   );
   featureTool(

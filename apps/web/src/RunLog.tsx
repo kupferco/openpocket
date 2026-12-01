@@ -1,8 +1,9 @@
-import { idRef } from '../../api/src/taskref';
+import { idRef, rememberRef } from '../../api/src/taskref';
 import { useEffect, useRef, useState } from 'react';
 import { phaseLabel } from './tasks';
 import { Btn } from './ui/ui';
 import { api, type MachineLog, type MachineRun } from './api';
+import { redirectToRefs, resolveTaskParam } from './links';
 
 // The live log of a run on one of the owner's machines (OP #528): what a GitHub Actions run page is for a GitHub run.
 // /run-log?task=521&job=77 (job left out: the task's newest machine run). Polls every 2 s while the run goes; the
@@ -23,7 +24,9 @@ export function runLine(r: MachineRun): string {
 
 export function RunLogPage() {
   const q = new URLSearchParams(location.search);
-  const taskId = Number(q.get('task'));
+  // ?task= is a ref (OP-644) or an old internal id; the address is rewritten to the ref (links.ts).
+  const [taskId, setTaskId] = useState(0);
+  useEffect(() => { void resolveTaskParam(q.get('task')).then((r) => { if (r) { if (r.ref) rememberRef(r.id, r.ref); setTaskId(r.id); if (r.ref) redirectToRefs({ task: { ref: r.ref } }); } else setTaskId(-1); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [job, setJob] = useState<number | undefined>(q.get('job') ? Number(q.get('job')) : undefined);
   const [info, setInfo] = useState<MachineLog | null>(null);
   const [text, setText] = useState('');
@@ -34,9 +37,10 @@ export function RunLogPage() {
   const upTo = useRef<number | undefined>(undefined);
   const box = useRef<HTMLPreElement>(null);
 
-  useEffect(() => { void api.machineRuns(taskId).then(setRuns, () => undefined); }, [taskId, info?.run.status]);
+  useEffect(() => { if (taskId <= 0) return; void api.machineRuns(taskId).then(setRuns, () => undefined); }, [taskId, info?.run.status]);
 
   useEffect(() => {
+    if (taskId <= 0) return;
     let stop = false;
     upTo.current = undefined;
     setText('');
@@ -67,12 +71,13 @@ export function RunLogPage() {
     void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => setErr('Could not copy the log.'));
   };
 
-  if (!Number.isInteger(taskId) || taskId <= 0) return <p className="muted">No task chosen.</p>;
+  if (taskId === 0) return <p className="muted">Loading…</p>;
+  if (!Number.isInteger(taskId) || taskId < 0) return <p className="muted">No task chosen.</p>;
   const r = info?.run ?? null;
   const localCmd = r ? `node ~/.openpocket/agent.mjs logs ${r.jobId}${live(r) ? ' --follow' : ''}` : '';
   return (
     <div className="runlog">
-      <p><a href={`/?task=${taskId}`}>← Back to the task</a></p>
+      <p><a href={`/?task=${encodeURIComponent(idRef(taskId))}`}>← Back to the task</a></p>
       <h1>{info ? `${idRef(taskId)} ${info.title}` : `Task ${idRef(taskId)}`}</h1>
       {err && <p className="error" role="alert">{err}</p>}
       {info && <p className="runlog-model" data-run-model>Model: {info.model || 'unknown'}</p>}
@@ -121,7 +126,7 @@ export function MachineRunLine({ taskId, rev, running }: { taskId: number; rev: 
     <p className="small machine-run" data-machine-run={run.status}>
       {live(run) && <span className="pill mstatus-busy">{STATUS[run.status]}</span>}{live(run) ? ' ' : ''}
       <span className="muted">{runLine(run)}</span>{' · '}
-      <a href={`/run-log?task=${taskId}&job=${run.jobId}`}>{live(run) ? 'Live log' : 'Run log'}</a>
+      <a href={`/run-log?task=${encodeURIComponent(idRef(taskId))}&job=${run.jobId}`}>{live(run) ? 'Live log' : 'Run log'}</a>
     </p>
   );
 }

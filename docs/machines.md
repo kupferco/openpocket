@@ -124,4 +124,5 @@ Every project gets a working preview database on a preview machine with no speci
 - `"database": false` says none. A project with no declaration and no `db/schema.sql` gets none.
 - `DATABASE_URL` is always set when a database is declared, never half-set: it is ready, or the version does not start and says what is missing. A project that declares none gets no `DATABASE_URL`.
 - The seed runs after the schema in the version's folder (after the dependencies are installed) with `DATABASE_URL` and `APP_ENV=preview`. It must be safe on an empty database, use fake data only and finish in 60 seconds. Its output is in the version's log. A project that makes its own tables on start declares no schema; the seed or the app fills the data.
+- `"health"` (optional, default `/`): the path the agent asks before it calls a version warm (agent 1.9.1). Any answer below 500 is healthy. A version whose app does not answer stays starting, then fails with the log tail, instead of showing Ready over a blank page.
 - GitHub and Cloud previews have no machine: their workflow is left alone and the card says "No preview database here, use the machine preview.". It never fails the task.

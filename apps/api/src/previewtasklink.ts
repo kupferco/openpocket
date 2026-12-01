@@ -39,7 +39,7 @@ export function hostPreview(i: HostPreviewInput): HostPreview {
 
 // The link "Try the preview" opens: the fixed address with the version and the route preselected. No token: a browser without a
 // cookie is sent through /api/projects/:id/preview-open, which signs it in.
-export function hostLink(i: { label: string; domain: string; taskNumber: number; path?: string | null }): string {
+export function hostLink(i: { label: string; domain: string; taskNumber: number | string; path?: string | null }): string {
   return switcherUrl({ label: i.label, domain: i.domain, taskNumber: i.taskNumber, path: safePath(i.path ?? null) });
 }
 
