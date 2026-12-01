@@ -554,7 +554,7 @@ export function boardGroup(s: TaskStatus): BoardGroup {
 // --- Card chips (task 540): the one place that decides what a board card or list row shows besides its title. ---
 // A card shows only where it runs, the ticket type and link chips. No stage chip (the column says it), no status
 // sentence, and risk only when the owner has to decide. Rule: no link, no chip. The type chip is not a link.
-export type BoardStage = 'waiting' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live';
+export type BoardStage = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live';
 
 export interface CardChip {
   key: 'where' | 'type' | 'flag' | 'preview' | 'review' | 'risk';

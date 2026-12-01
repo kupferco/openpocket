@@ -54,3 +54,27 @@ test('facts: visual and blocking steps', () => {
   assert.equal(taskFacts({ ...base, statusKey: 'manual' }).blocked, true);
   assert.equal(taskFacts(base).blocked, false);
 });
+
+test('feature strip, stage word and checks choices (OP #673)', async () => {
+  const r = await import('./taskrules.js');
+  const f = { id: 3, number: 7, title: 'Checkout', stageLabel: 'Building', taskState: 'in_feature' as const, tasksIn: 2, tasksTotal: 5, machine: 'Always GitHub', agent: 'Sonnet' };
+  assert.deepEqual(r.featureStripRows(f), { partOf: { label: '#7 Checkout', status: 'Building · 2 of 5 in' }, runsWith: { machine: 'Always GitHub', agent: 'Sonnet' } });
+  assert.equal(r.featureStripRows(null), null);
+  assert.equal(r.featureStage(f, 'Live'), 'In feature');
+  assert.equal(r.featureStage({ taskState: 'waiting' }, 'Going live'), 'In feature');
+  assert.equal(r.featureStage({ taskState: 'waiting' }, 'Needs action'), 'Needs action');
+  assert.equal(r.featureStage(null, 'Live'), 'Live');
+  assert.deepEqual(r.CHECKS_CHOICES.map((c) => c.id), ['full', 'cheap', 'none']);
+});
+
+import { featureTaskActions, featureTaskWaitsForOwner } from './taskrules.js';
+test('a task in a feature offers Approve and Reject only when it is ready for review', () => {
+  const at = (statusKey: string, state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out' = 'waiting', featureOpen = true) => featureTaskActions({ featureOpen, state, statusKey });
+  assert.deepEqual(at('ready'), ['approve', 'reject']);
+  for (const k of ['working', 'fixing', 'nopreview', 'awaiting', 'manual', 'paused']) assert.deepEqual(at(k), [], k);
+  assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'working' }), false);
+  assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'ready' }), true);
+  assert.deepEqual(at('working', 'in_feature'), ['take_out']);
+  assert.deepEqual(at('working', 'rejected'), ['put_back']);
+  assert.deepEqual(at('ready', 'waiting', false), []);
+});
