@@ -118,6 +118,8 @@ export interface Task {
   previewGuess?: boolean | null;
   previewChoice?: boolean | null;
   // OP #557 (fast mode): the task's own choice, the mode that applies and its chip ("cheap checks", "no checks"), and the offline-machine prompt.
+  // OP #673: the real feature this task is part of (not a solo one), read by the task window's strip and stage word.
+  feature?: import('../../api/src/taskrules').TaskFeatureInfo | null;
   checksChoice?: 'full' | 'cheap' | 'none' | null;
   checksMode?: 'full' | 'cheap' | 'none';
   checksChip?: string | null;

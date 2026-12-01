@@ -1,7 +1,7 @@
 import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
 
 // The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
@@ -104,7 +104,7 @@ export function sinceShort(iso: string, now = Date.now()): string {
 // The stage bucket only: "Needs action", "Coding", "Checking", ... (no detail).
 export function stageName(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
-  return archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed';
+  return featureStage(t.feature, archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed');
 }
 
 // The status detail, without the stage word: what the owner must do, or what runs and for how long
@@ -113,6 +113,7 @@ export function statusDetail(t: Task, now = Date.now()): string {
   const st = t.status;
   const v = viewOf(t, now);
   const dur = sinceShort(t.updatedAt, now);
+  if ((v === 'staging' || v === 'deploying' || v === 'live') && t.feature) return featureStage(t.feature, viewLabel(v)); // the feature owns these stages
   if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${viewLabel(v)} · ${dur}`;
   if (v === 'waiting') {
     if (st.waiting) return /merge conflict/i.test(st.waiting) ? 'Fix merge conflict' : st.waiting.replace(/^send back to fix:\s*/i, '').replace(/^./, (c) => c.toUpperCase());
@@ -902,3 +903,8 @@ export function testCostLine(r: Pick<Round, 'testSeconds' | 'testsSelected' | 't
   if (r.testSeconds != null) parts.push(`${r.testSeconds} s`);
   return parts.length ? `Tests: ${parts.join(', ')}` : '';
 }
+
+// OP #673: what the task window's feature strip and settings read.
+export const featureStrip = (t: Task) => featureStripRows(t.feature);
+export const hasTaskSettings = (t: Task): boolean => !!previewSwitch(t) || !!t.feature;
+export const showsMachineAgent = (t: Task): boolean => !!t.feature;

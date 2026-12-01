@@ -54,3 +54,15 @@ test('facts: visual and blocking steps', () => {
   assert.equal(taskFacts({ ...base, statusKey: 'manual' }).blocked, true);
   assert.equal(taskFacts(base).blocked, false);
 });
+
+test('feature strip, stage word and checks choices (OP #673)', async () => {
+  const r = await import('./taskrules.js');
+  const f = { id: 3, number: 7, title: 'Checkout', stageLabel: 'Building', taskState: 'in_feature' as const, tasksIn: 2, tasksTotal: 5, machine: 'Always GitHub', agent: 'Sonnet' };
+  assert.deepEqual(r.featureStripRows(f), { partOf: { label: '#7 Checkout', status: 'Building · 2 of 5 in' }, runsWith: { machine: 'Always GitHub', agent: 'Sonnet' } });
+  assert.equal(r.featureStripRows(null), null);
+  assert.equal(r.featureStage(f, 'Live'), 'In feature');
+  assert.equal(r.featureStage({ taskState: 'waiting' }, 'Going live'), 'In feature');
+  assert.equal(r.featureStage({ taskState: 'waiting' }, 'Needs action'), 'Needs action');
+  assert.equal(r.featureStage(null, 'Live'), 'Live');
+  assert.deepEqual(r.CHECKS_CHOICES.map((c) => c.id), ['full', 'cheap', 'none']);
+});

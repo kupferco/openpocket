@@ -4,19 +4,22 @@ import { fastView, startFailureView } from './fastmodewire.js';
 import { openRunMachines } from './machinerun.js';
 import { taskSketch } from './sketchboard.js';
 import type { Task } from './repos/tasks.js';
+import { featureInfoFor } from './taskfeaturewire.js';
+import type { TaskFeatureInfo } from './taskrules.js';
 
 type Fast = Awaited<ReturnType<typeof fastView>> extends Map<number, infer V> ? V : never;
-export type TaskExtras = Partial<Fast> & { startFailure: Awaited<ReturnType<typeof startFailureView>> extends Map<number, infer V> ? V | null : never; runsOn: string | null; sketch: Awaited<ReturnType<typeof taskSketch>> | null };
+export type TaskExtras = Partial<Fast> & { startFailure: Awaited<ReturnType<typeof startFailureView>> extends Map<number, infer V> ? V | null : never; runsOn: string | null; sketch: Awaited<ReturnType<typeof taskSketch>> | null; feature: TaskFeatureInfo | null };
 
 export async function taskExtras(tasks: Pick<Task, 'id' | 'sketchId'>[], full: Task[] = tasks as Task[]): Promise<Map<number, TaskExtras>> {
   const onMachine = await openRunMachines(tasks.map((t) => t.id)).catch(() => new Map<number, string>());
   const fast = await fastView(full).catch(() => new Map<number, Fast>());
   const failed = await startFailureView(full).catch(() => new Map());
   const cache = new Map<string, Awaited<ReturnType<typeof taskSketch>>>();
+  const feats = await featureInfoFor(tasks.map((t) => t.id)).catch(() => new Map<number, TaskFeatureInfo>());
   const out = new Map<number, TaskExtras>();
   for (const t of tasks) {
     if (t.sketchId && !cache.has(t.sketchId)) cache.set(t.sketchId, await taskSketch(t.sketchId));
-    out.set(t.id, { ...(fast.get(t.id) ?? {}), startFailure: failed.get(t.id) ?? null, runsOn: onMachine.get(t.id) ?? null, sketch: t.sketchId ? cache.get(t.sketchId) ?? null : null });
+    out.set(t.id, { ...(fast.get(t.id) ?? {}), startFailure: failed.get(t.id) ?? null, runsOn: onMachine.get(t.id) ?? null, sketch: t.sketchId ? cache.get(t.sketchId) ?? null : null, feature: feats.get(t.id) ?? null });
   }
   return out;
 }

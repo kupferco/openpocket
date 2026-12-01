@@ -118,3 +118,33 @@ export const groupRank = (g: NeedsGroup): number => GROUP_RANK[g];
 // Heavier kinds first inside a group: database, workflow, planning, preview, review, then no kind yet.
 const KIND_RANK: Record<Kind, number> = { database: 0, workflow: 1, planning: 2, diagnosis: 2, design: 3, preview: 3, review: 4 };
 export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);
+
+// ---- The task window's feature strip and per-task checks (OP #673) -----------------------------------------------
+// A task in a real (not solo) feature: the window shows "Part of feature" with its status and "Runs with" (machine and
+// agent, set by the feature, not the task). The window only reads these helpers.
+export type TaskFeatureState = 'waiting' | 'in_feature' | 'rejected' | 'taken_out';
+export interface TaskFeatureInfo {
+  id: number; number: number; title: string;
+  stageLabel: string;            // the feature's own stage word ("Building", "On staging", "Live")
+  taskState: TaskFeatureState;   // this task's place in it
+  tasksIn: number; tasksTotal: number;
+  machine: string; agent: string;
+}
+export const IN_FEATURE_STAGE = 'In feature';
+/** Stage words a task in a feature never shows: the feature owns staging and going live. */
+export const FEATURE_OWNED_STAGES = ['Live', 'To staging', 'Going live'] as const;
+export const isMergedIntoFeature = (f: Pick<TaskFeatureInfo, 'taskState'> | null | undefined): boolean => f?.taskState === 'in_feature';
+/** The stage word for a task that is part of a feature, or null when it has none: "In feature" once merged into it, and never a stage the feature owns. */
+export function featureStage(f: Pick<TaskFeatureInfo, 'taskState'> | null | undefined, stage: string): string {
+  if (isMergedIntoFeature(f)) return IN_FEATURE_STAGE;
+  return f && (FEATURE_OWNED_STAGES as readonly string[]).includes(stage) ? IN_FEATURE_STAGE : stage;
+}
+export const featureStripRows = (f: TaskFeatureInfo | null | undefined): { partOf: { label: string; status: string }; runsWith: { machine: string; agent: string } } | null =>
+  f ? { partOf: { label: `#${f.number} ${f.title}`, status: `${f.stageLabel} · ${f.tasksIn} of ${f.tasksTotal} in` }, runsWith: { machine: f.machine, agent: f.agent } } : null;
+
+export type ChecksChoiceId = 'full' | 'cheap' | 'none';
+export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }[] = [
+  { id: 'full', label: 'Full', hint: 'Typecheck, tests and build every round.' },
+  { id: 'cheap', label: 'Cheap', hint: 'Only what changed between rounds; the full run still happens before the feature goes out.' },
+  { id: 'none', label: 'None', hint: 'No checks between rounds; the full run before staging or prod still happens.' },
+];

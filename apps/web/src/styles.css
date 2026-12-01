@@ -787,3 +787,9 @@ html, body { overflow-x: hidden; }
 
 .taskfiles { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; overflow-wrap: anywhere; }
 .file-measures p { margin: 2px 0; }
+
+/* OP #673: the "Part of feature" strip in the task window. Nothing scrolls sideways. */
+.tm-fstrip { display: grid; gap: 4px; padding: 8px 12px; margin: 0 0 8px; border: 1px solid var(--line, #d0d7de); border-radius: 10px; font-size: 13px; }
+.tm-fstrip-r { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; min-width: 0; }
+.tm-fstrip-r > * { min-width: 0; overflow-wrap: anywhere; }
+.tm-fstrip-k { font-weight: 600; min-width: 7.5em; }
