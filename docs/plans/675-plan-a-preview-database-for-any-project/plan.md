@@ -132,7 +132,7 @@ Answer: Yes. Defaults: `db/schema.sql` when present, no seed, `"database": false
 Context: #666 changes the same files (`previewslots.ts`, `sharedpreview*.ts`, the agent) and adds the hold-until-database rule this plan replaces.
 Assumed: Yes, merge #666 first and build on it.
 Type: business
-Answer: _open_
+Answer: Yes, merge #666 first and build on it.
 
 ### Q5. Is a throwaway database that is dropped when a version is evicted fine, or should data be kept between restarts?
 Context: keeping it is a bit kinder to someone clicking through a preview, but a stale database hides schema mistakes.
