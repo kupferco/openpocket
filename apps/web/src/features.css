@@ -74,3 +74,6 @@
   .tm .ft-tcell { border-top: 0; padding: 3px 0; }
   .tm .ft-head h1 { font-size: 24px; }
 }
+
+/* OP #682: a task opened over a feature page shows only its window; the list underneath stays hidden. */
+.ft-under > .tasks-col > :not(.tm-layer) { display: none; }

@@ -20,7 +20,7 @@ import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll 
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -2279,7 +2279,8 @@ function ChipEl({ c, running }: { c: CardChip; running?: boolean }) {
     : <span className={cls} onClick={running && c.key === 'where' ? (e) => e.stopPropagation() : undefined}>{dot}{c.label}</span>;
 }
 
-function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, resetFilters, newTask, user }: {
+function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, resetFilters, newTask, user, overlay, onOverlayClose }: {
+  overlay: number | null; onOverlayClose: () => void;
   tourModal?: boolean; user: string | null; focus: number | null; openHistory: (id: number) => void; openAdminHistory: () => void;
   filters: TaskFilters; resetFilters: () => void; newTask: number;
 }) {
@@ -2421,6 +2422,13 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       if (id) { setExpanded(id); tourOpened.current = true; }
     } else if (tourOpened.current) { tourOpened.current = false; setExpanded(null); }
   }, [tourModal, tasks === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A task opened over a feature page (OP #682): no filter reset, closing hands back to the feature page.
+  const overlayWas = useRef<number | null>(null);
+  useEffect(() => {
+    if (overlay !== null) setExpanded(overlay);
+    else if (overlayWas.current !== null) setExpanded(null);
+    overlayWas.current = overlay;
+  }, [overlay]);
   // A link to a task opens it here: filters cleared, task opened, scrolled to.
   useEffect(() => {
     if (focus === null) return;
@@ -2607,7 +2615,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         </div>
       </div>
 
-      {openTask && <ErrorBoundary key={openTask.id} what="Couldn't show this task"><TaskModal task={openTask} onClose={() => setExpanded(null)}>{expand(openTask)}</TaskModal></ErrorBoundary>}
+      {openTask && <ErrorBoundary key={openTask.id} what="Couldn't show this task"><TaskModal task={openTask} onClose={() => { setExpanded(null); if (overlay !== null) onOverlayClose(); }}>{expand(openTask)}</TaskModal></ErrorBoundary>}
       {actionError && <Toast tone="error" onClose={() => setActionError(null)}>{actionError}</Toast>}
       {info && !actionError && <Toast onClose={() => setInfo(null)}>{info}</Toast>}
       {held > 0 && !actionError && (
@@ -2762,15 +2770,19 @@ function AppInner() {
   // Tasks / Features tab bar on the board (OP #558). A feature opened from the list replaces the list until "‹ Features".
   const [boardTab, setBoardTab] = useState<'Tasks' | 'Features'>('Tasks');
   const [featureId, setFeatureId] = useState<number | null>(null);
+  const [overlay, setOverlay] = useState<number | null>(null);
   const [newFeature, setNewFeature] = useState(0);
   const [featureNote, setFeatureNote] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const go = (t: Tab) => { setFocus(null); setHistoryTask(null); setTab(t); };
   // The task window is one window: a feature page opens it on the Tasks tab, and its feature link comes back here.
   const featureNav = useMemo(() => ({
-    openTask: (id: number) => { setBoardTab('Tasks'); setFocus(null); setTimeout(() => setFocus(id), 0); },
-    openFeature: (id: number) => { setFocus(null); setBoardTab('Features'); setFeatureId(id); setFeatureNote(null); },
-  }), []);
+    openTask: (id: number) => {
+      if (taskOpenPlace(boardTab === 'Features') === 'over') { setOverlay(id); return; }
+      setBoardTab('Tasks'); setFocus(null); setTimeout(() => setFocus(id), 0);
+    },
+    openFeature: (id: number) => { setOverlay(null); setFocus(null); setBoardTab('Features'); setFeatureId(id); setFeatureNote(null); },
+  }), [boardTab]);
   const onFeatures = tab === 'tasks' && boardTab === 'Features';
   const [theme, setTheme] = useTheme();
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -2844,7 +2856,7 @@ function AppInner() {
         {onFeatures && (featureId
           ? <FeatureScreen id={featureId} onBack={() => setFeatureId(null)} onMessage={setFeatureNote} />
           : <FeaturesList project={project} projects={projects} onOpen={setFeatureId} newFeature={newFeature} onMessage={setFeatureNote} />)}
-        {tab === 'tasks' && <div hidden={boardTab !== 'Tasks'}><Tasks key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
+        {tab === 'tasks' && <div hidden={boardTab !== 'Tasks' && overlay === null} className={boardTab !== 'Tasks' ? 'ft-under' : undefined}><Tasks overlay={overlay} onOverlayClose={() => setOverlay(null)} key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}
       </main>
