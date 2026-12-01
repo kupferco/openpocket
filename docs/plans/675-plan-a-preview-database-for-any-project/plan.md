@@ -138,7 +138,7 @@ Answer: Yes, merge #666 first and build on it.
 Context: keeping it is a bit kinder to someone clicking through a preview, but a stale database hides schema mistakes.
 Assumed: Throwaway: dropped on eviction or task end, recreated on schema/seed change, kept across plain restarts of the agent.
 Type: business
-Answer: _open_
+Answer: Throwaway: dropped on eviction or task end, recreated on schema/seed change, kept across plain restarts of the agent.
 
 ### Q6. What should a GitHub or Cloud preview of a project with no Neon and no server url do?
 Context: those previews have no machine, so no local database exists.
