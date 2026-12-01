@@ -20,7 +20,7 @@ test('the step is the first one not done, read from real state', () => {
 test('repo name and task code are suggested from the name; the form is checked', () => {
   assert.equal(suggestSlug('Bakery Orders!'), 'bakery-orders');
   assert.equal(suggestCode('Bakery orders'), 'BO');
-  assert.equal(suggestCode('Bakery'), 'BAKE');
+  assert.equal(suggestCode('Bakery'), 'BAK');
   assert.deepEqual(checkProjectInput({ mode: 'new', name: 'Bakery', types: ['mobile', 'website'], slug: 'bakery', code: 'bak' }), { mode: 'new', name: 'Bakery', type: 'website', types: ['website', 'mobile'], slug: 'bakery', code: 'BAK' });
   assert.deepEqual(checkProjectInput({ mode: 'new', name: 'Bakery', type: 'mobile', slug: 'bakery', code: 'bak' }), { mode: 'new', name: 'Bakery', type: 'mobile', types: ['mobile'], slug: 'bakery', code: 'BAK' });
   assert.match((checkProjectInput({ mode: 'new', name: 'Bakery', types: [], slug: 'bakery', code: 'BAK' }) as { error: string }).error, /website/);

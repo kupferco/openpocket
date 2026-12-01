@@ -164,3 +164,26 @@ test('failed runs of the task workflow, or of an invalid workflow file, are not 
   assert.deepEqual(failedIds(runs), []);
   assert.deepEqual(sumRuns([{ id: 6, name: 'CI', status: 'completed', conclusion: 'failure', created_at: t }]).failed, ['CI']);
 });
+
+// OP #691: a cancelled duplicate run on the same commit never marks the task Failed.
+test('a newer cancelled run does not outrank a passed sibling of the same workflow', () => {
+  const r = summarizeRuns([
+    run({ id: 1, created_at: '2026-01-01T00:00:00Z' }),
+    run({ id: 2, conclusion: 'cancelled', created_at: '2026-01-01T00:00:05Z' }),
+  ]);
+  assert.deepEqual(r.failed, []);
+  assert.equal(r.deploy, 'success');
+});
+
+test('a real failing run is still failed, also next to a cancelled one', () => {
+  const r = summarizeRuns([
+    run({ id: 1, conclusion: 'failure', created_at: '2026-01-01T00:00:00Z' }),
+    run({ id: 2, conclusion: 'cancelled', created_at: '2026-01-01T00:00:05Z' }),
+  ]);
+  assert.deepEqual(r.failed, ['Deploy']);
+});
+
+test('only cancelled runs still count as cancelled; a running run is pending', () => {
+  assert.equal(summarizeRuns([run({ conclusion: 'cancelled' })]).deploy, 'cancelled');
+  assert.deepEqual(summarizeRuns([run({ id: 1 }), run({ id: 2, status: 'in_progress', conclusion: null, created_at: '2026-01-01T00:00:09Z' })]).pending, ['Deploy']);
+});
