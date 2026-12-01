@@ -41,8 +41,8 @@ export const planFolderFor = (id: number, branch: string): string => `docs/plans
 export const planPathFor = (id: number, branch: string): string => `${planFolderFor(id, branch)}/plan.md`;
 
 // The header every plan starts with: task number, title, date and the task's link. The link is relative (`/?task=n`): a document never holds an instance address (docscrub.ts).
-export function planHeader(task: { id: number; title: string }, link: string | null, date: string): string {
-  return [`# Plan: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
+export function planHeader(task: { id: number; ref?: string | null; title: string }, link: string | null, date: string): string {
+  return [`# Plan: ${task.title}`, '', `- Task: ${task.ref || `#${task.id}`}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
 }
 
 interface Located { q: PlanQuestion; start: number; end: number; answerLine: number | null }

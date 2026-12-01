@@ -1,3 +1,4 @@
+import { idParam } from './taskref.js';
 // 3D models and PNG renders in a pull request. GitHub can't show a GLB, so
 // OpenPocket hosts a viewer (web /viewer) and serves the bytes itself from the
 // task branch with its own GitHub access. Nothing public, no token in a URL.
@@ -33,7 +34,7 @@ export function mediaLinks(taskId: number, m: MediaFiles | null | undefined, bas
   const file = (p: string) => `${base}/api/tasks/${taskId}/file?path=${q(p)}${v}`;
   const mk = (p: string, viewer: boolean): MediaLink => ({
     path: p, name: nameOf(p), fileUrl: file(p),
-    url: viewer ? `${base}/viewer?task=${taskId}&path=${q(p)}${v}` : file(p),
+    url: viewer ? `${base}/viewer?task=${idParam(taskId)}&path=${q(p)}${v}` : file(p),
   });
   return { models: (m?.models ?? []).map((p) => mk(p, true)), images: (m?.images ?? []).map((p) => mk(p, false)) };
 }

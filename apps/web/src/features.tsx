@@ -199,7 +199,7 @@ function AddTaskSheet({ f, onClose, onDone }: { f: FeatureDetail; onClose: () =>
   };
   return (
     <div className="tm tm-layer">
-      <Modal title="Add task" eyebrow={`Feature #${f.number}`} onClose={onClose}>
+      <Modal title="Add task" eyebrow={`Feature ${f.ref}`} onClose={onClose}>
         <TaskChecklist items={items} picked={picked} setPicked={setPicked} />
         {err && <p className="ft-err" role="alert">{err}</p>}
         <div className="ft-actions"><Btn primary disabled={busy || !picked.length} onClick={() => void go()}>Add {picked.length || ''} task{picked.length === 1 ? '' : 's'}</Btn><Btn onClick={onClose}>Cancel</Btn></div>
@@ -280,7 +280,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">#{f.number} · {f.projectName}</span><h1 className="tm-large">{f.title}</h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large">{f.title}</h1></div>
         <div className="ft-chips"><Chip>{f.stageLabel}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -375,7 +375,7 @@ export function FeaturePicker({ projectId, value, onChange }: { projectId: numbe
       <label>Feature
         <select value={value} onChange={(e) => { const v = Number(e.target.value); if (v === NEW_FEATURE) setMake(true); else onChange(v); }}>
           <option value={0}>None (goes to prod on its own)</option>
-          {items.map((f) => <option key={f.id} value={f.id}>#{f.number} {f.title}</option>)}
+          {items.map((f) => <option key={f.id} value={f.id}>{f.ref} {f.title}</option>)}
           <option value={NEW_FEATURE}>+ New feature…</option>
         </select>
       </label>
@@ -409,8 +409,8 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
       <label>Feature
         <select value={inFeature?.id ?? 0} disabled={tf.live || inFeature?.state === 'in_feature'} onChange={(e) => void change(Number(e.target.value))}>
           <option value={0}>None (goes to prod on its own)</option>
-          {inFeature && !items.some((i) => i.id === inFeature.id) && <option value={inFeature.id}>#{inFeature.number} {inFeature.title}</option>}
-          {items.map((f) => <option key={f.id} value={f.id}>#{f.number} {f.title}</option>)}
+          {inFeature && !items.some((i) => i.id === inFeature.id) && <option value={inFeature.id}>{inFeature.ref} {inFeature.title}</option>}
+          {items.map((f) => <option key={f.id} value={f.id}>{f.ref} {f.title}</option>)}
         </select>
       </label>
       <p className="ft-note">

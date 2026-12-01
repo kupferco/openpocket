@@ -332,7 +332,7 @@ function proxyAgent(over = {}) {
   slots.routes = { domain: 'p.example.com', opener: 'https://op.example.run.app', projects: [{ projectId: 5, label: 'vib', repo: 'o/vib', versions: [{ taskId: 1, number: 11, title: 'A' }, { taskId: 2, number: 12, title: 'B' }] }] };
   slots.slots.set(1, { state: 'warm', port: 1, projectId: 5, number: 11 });
   const a = { key, cfg: { machineId: 2, url: 'https://op.example.run.app' }, slots, opens: [], ...over };
-  for (const m of ['previewTarget', 'previewUser', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
+  for (const m of ['previewTarget', 'previewUser', 'findVersion', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
   return a;
 }
 function call(a, { host, url = '/', method = 'GET', cookie } = {}) {
@@ -654,4 +654,18 @@ test('healthPath reads project.json, defaults to /, refuses other hosts', () => 
   writeFileSync(join(d, '.openpocket', 'project.json'), JSON.stringify({ health: '//evil.example' }));
   assert.equal(healthPath(d), '/');
   rmSync(d, { recursive: true });
+});
+
+test('OP #686 the switcher finds a version by its ref (any case), its number or the older internal id', () => {
+  const a = proxyAgent();
+  const project = { versions: [{ taskId: 682, number: 644, ref: 'OP-644', legacy: 682, title: 'A' }, { taskId: 9, number: 100000031, ref: 'OP-F31', title: 'F', feature: true }] };
+  const find = (raw) => a.findVersion(project, raw)?.taskId;
+  assert.equal(find('OP-644'), 682);
+  assert.equal(find('op-644'), 682);
+  assert.equal(find('644'), 682);
+  assert.equal(find('682'), 682); // an old link with the internal id keeps working
+  assert.equal(find(644), 682);
+  assert.equal(find('OP-F31'), 9);
+  assert.equal(find('OP-999'), undefined);
+  assert.equal(find(''), undefined);
 });
