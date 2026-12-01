@@ -180,6 +180,7 @@ interface RawRun {
   status: string;
   conclusion: string | null;
   head_branch: string;
+  head_sha?: string;
   event: string;
   run_started_at: string;
   updated_at: string;
@@ -196,6 +197,12 @@ export async function taskDetails(repo: DetailsRepo, task: DetailsTask, opts: De
 }
 
 // The first failed step, its key error line and run, for the failure summary.
+// A cancelled run (a duplicate GitHub cancelled, a newer run of the same workflow) is noise when a sibling run of the
+// same workflow on the same commit completed without being cancelled: it is not read as the task's failure.
+export function supersededCancel(r: Pick<RawRun, 'id' | 'name' | 'head_sha' | 'status' | 'conclusion'>, all: Pick<RawRun, 'id' | 'name' | 'head_sha' | 'status' | 'conclusion'>[]): boolean {
+  return r.conclusion === 'cancelled' && all.some((o) => o.id !== r.id && (o.head_sha ?? '') === (r.head_sha ?? '') && o.name === r.name && o.status === 'completed' && o.conclusion !== 'cancelled');
+}
+
 export interface FailedStep { step: string; error: string; runUrl: string; cancelled: boolean; commands?: string[]; conclusion?: string | null; seconds?: number | null }
 
 export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts: DetailsOptions = {}): Promise<{ text: string; failed: FailedStep | null }> {
@@ -239,6 +246,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
     ...(branchRuns?.workflow_runs ?? []),
   ]
     .filter((r) => !seen.has(r.id) && seen.add(r.id))
+    .filter((r, _i, all) => !supersededCancel(r, all))
     .sort((a, b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at))
     .slice(0, MAX_RUNS);
 
