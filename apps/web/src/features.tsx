@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type TaskFeature } from './api';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
+import { IN_FEATURE_LABEL } from './tasks';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -39,7 +40,7 @@ export function ReasonSheet({ title, intro, confirm, danger, onConfirm, onClose 
   );
 }
 
-const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting for you', in_feature: 'In feature', rejected: 'Rejected', taken_out: 'Taken out' };
+const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting for you', in_feature: IN_FEATURE_LABEL, rejected: 'Rejected', taken_out: 'Taken out' };
 
 function TaskRow({ t, onAct }: { t: FeatureTaskView; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
   const grey = t.state === 'rejected' || t.state === 'taken_out';

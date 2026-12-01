@@ -94,6 +94,8 @@ export interface Task {
   goesLiveWith?: number | null;
   scheduleInstruction?: string | null;
   overlap?: string | null;
+  /** Approved into a (non-solo) feature: which one, and whether the feature itself owes the owner something (go-live approval). */
+  inFeature?: { id: number; number: number; title: string; owes: boolean } | null;
   overlapWith?: number[];
   conflictWith?: string | null;
   runUrl: string | null;
