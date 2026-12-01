@@ -10,6 +10,8 @@
 //   ## Suggested fixes    numbered, each `1. Title (size: small, risk: low, kind: preview): what`
 //   ## Ruled out
 
+import { scrubInstanceAddresses } from './docscrub.js';
+
 export type Confidence = 'confirmed' | 'likely' | 'guess';
 export const CONFIDENCES: Confidence[] = ['confirmed', 'likely', 'guess'];
 
@@ -54,6 +56,7 @@ export function diagnosisRules(folder: string, header = ''): string {
     DIAGNOSIS_MARKER,
     'This is a DIAGNOSIS task. Find out what is wrong and report it. Change nothing.',
     '- Read only. Never edit app code, config, workflows or data. Never deploy, merge, close or re-run anything. Do not fix the problem: list fixes as suggestions only.',
+    '- Never write the address of an OpenPocket instance (a host name or a full link) in the findings; refer to tasks as `OP-12` or `/?task=OP-12`.',
     `- The only files you may write are in \`${folder}/\` (the findings, plus log excerpts or images beside them). Anything else fails the run and nothing is pushed.`,
     '- Read code, `git log`, GitHub runs (`gh run list`, `gh run view --log`) and logs. For logs use `scripts/diag-logs.sh` (GitHub runs, Google Cloud / Cloud Run, Vercel); it is read-only and needs no key file. Do not read live data; there is no database access.',
     '- If a log source is not set up, say so under "Could not confirm" instead of guessing. Say what you could not confirm and the one check that would settle it.',
@@ -80,7 +83,7 @@ export function diagnosisRules(folder: string, header = ''): string {
 
 // The header every findings document starts with: task number, title, date and the task's link (same shape as a plan's).
 export function diagnosisHeader(task: { id: number; title: string }, link: string | null, date: string): string {
-  return [`# Diagnosis: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${link}`] : []), ''].join('\n');
+  return [`# Diagnosis: ${task.title}`, '', `- Task: #${task.id}`, `- Title: ${task.title}`, `- Date: ${date}`, ...(link ? [`- Link: ${scrubInstanceAddresses(link)}`] : []), ''].join('\n');
 }
 
 export interface SuggestedFix { n: number; title: string; size: string | null; risk: string | null; kind: string | null; text: string }
