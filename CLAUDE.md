@@ -319,6 +319,7 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   `cutover-check.mjs` reads variables, environments, branch protection, secrets, the workload-identity binding, token access and the webhook (pure checks are tested); App and connector are manual lines.
   `openpocket.yml` tells every session that commit messages state the change and never quote the brief. The landing page lives in `site/` (copied from the old public repo); `LICENSE` is exempt from the term guard.
   The pre-commit config ships as an example file and is copied to `.pre-commit-config.yaml` by the export.
+- **Plan and findings documents never contain instance addresses** (OP #677, `docscrub.ts`). Headers carry the relative `/?task=n`; the workflow step `Scrub instance addresses` rewrites any task link or Cloud Run instance host in changed `docs/plans` and `docs/diagnoses` markdown before the push. `scrub.test.ts` is unchanged.
 - **Archive is automatic and manual.** 7 days after Live or Closed (never Paused),
   or by hand, for any task with nothing running or queued (failed ones too;
   merged-but-not-live warns first, and is recorded). Archived tasks keep their
