@@ -55,6 +55,11 @@ env:
 permissions:
   contents: read
 
+# OP #691: a newer event on the same pull request cancels the older run of this workflow; other events never cancel.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Docs-only gate (OpenPocket #425, apps/api/src/previewrule.ts changesOnlyDocs): a pull request whose
   # files are all markdown/plan text (a plan's answer commits) runs no checks. The skipped `check` job still

@@ -221,3 +221,9 @@ test('makeFailure drops colour codes and echoed shell lines, leaving a plain fai
   assert.doesNotMatch(failureLine(f), /elif|\[36|\u001b/);
   assert.match(failureLine(f), /Failed at 'Run npm run ui:check'/);
 });
+
+import { DUPLICATE_CANCELLED, explainFailure } from './failure.js';
+test('a cancelled duplicate with a passed sibling says so and is not a re-run', () => {
+  assert.deepEqual(explainFailure({ cancelled: true, siblingPassed: true }), { reason: DUPLICATE_CANCELLED, rerun: false });
+  assert.equal(explainFailure({ cancelled: true, step: 'Checks' })?.rerun, true);
+});

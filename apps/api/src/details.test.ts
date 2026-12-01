@@ -143,3 +143,13 @@ test('#527: only noise left means no error, and a lone "failed (N)" summary stil
   assert.equal(explainFailure({ step: 'Run npm run ui:check', error: 'ui:check failed (2)' })!.reason, "ui:check found 2 problems at 'Run npm run ui:check'");
   assert.equal(classify({ step: 'Run npm run ui:check', error: 'locator.waitFor: Timeout 15000ms exceeded … waiting for locator(\'.x\')' }), 'code');
 });
+
+import { supersededCancel } from './details.js';
+test('a cancelled run next to a finished sibling on the same commit is superseded', () => {
+  const a = { id: 1, name: 'Deploy', head_sha: 'abc', status: 'completed', conclusion: 'cancelled' };
+  const b = { id: 2, name: 'Deploy', head_sha: 'abc', status: 'completed', conclusion: 'success' };
+  assert.equal(supersededCancel(a, [a, b]), true);
+  assert.equal(supersededCancel(a, [a]), false);
+  assert.equal(supersededCancel(a, [a, { ...b, head_sha: 'def' }]), false);
+  assert.equal(supersededCancel({ ...a, conclusion: 'failure' }, [a, b]), false);
+});
