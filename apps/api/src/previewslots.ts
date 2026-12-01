@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { formatRef } from './taskref.js';
 import { PREVIEW_TOKEN_MS, projectLabel, signPreviewToken, switcherUrl } from './previewaddress.js';
 import { needsOwnDatabase } from './sharedpreview.js';
-import { previewDbUrl, queuePreviewDatabase, databaseCanBeMade } from './sharedpreviewwire.js';
+import { previewDbUrl, queuePreviewDatabase, databaseSourceFor } from './sharedpreviewwire.js';
 import { holdForDatabase } from './sharedpreview.js';
 import { getSettings } from './repos/settings.js';
 import { decrypt, encrypt, sign } from './crypto.js';
@@ -184,9 +184,11 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
       });
     }
     if (m.preview_key) {
-      const withUrl = await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb);
-      // The preview database is made BEFORE the server starts, for a project that can have one. One without a database starts as before.
-      plan.start = holdForDatabase(plan.start, withUrl, await databaseCanBeMade(pid));
+      // OP #679: one rule says where the database comes from. Neon and server urls are made first (the version waits for them);
+      // a local one is made by the machine right before the version starts, and none needs nothing.
+      const source = await databaseSourceFor(pid);
+      const withUrl = source === 'neon' || source === 'server' ? await collectDb(out, pid, tasks, plan, mine, m.preview_key, haveDb) : new Set<number>();
+      plan.start = holdForDatabase(plan.start, withUrl, source);
     }
     out.retry = [...(out.retry ?? []), ...mine.filter((s) => s.state === 'failed' && s.retryRequestedAt !== null && now - s.retryRequestedAt < RETRY_WINDOW_MS && plan.start.some((t) => t.taskId === s.taskId)).map((s) => s.taskId)];
     for (const t of plan.start) out.start.push({ projectId: pid, repo, branch: t.branch, taskId: t.taskId, number: t.number, sha: t.headSha });
