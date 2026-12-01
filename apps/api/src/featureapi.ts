@@ -7,8 +7,10 @@ import { can, type Action, type Role } from './permissions.js';
 import { principalFor, roleOnProject } from './orgs.js';
 import { getProject, listProjects, type Project } from './repos/projects.js';
 import { getTask, listTasks, type Task } from './repos/tasks.js';
-import { getRelease, getReleaseTask, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getRelease, getReleaseTask, updateRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
+import { loadMachines } from './machines.js';
+import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
 import { featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
@@ -23,7 +25,7 @@ export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
 };
 
 export interface FeatureTaskView {
-  taskId: number; ref: string; title: string; state: ReleaseTaskState; kind: string | null; mergeSha: string | null;
+  taskId: number; ref: string; title: string; state: ReleaseTaskState; kind: string | null; mergeSha: string | null; updatedAt: string; runActive: boolean;
   /** What can be done with it right now, so the screen shows only buttons that work. */
   actions: FeatureTaskAction[];
   /** The task's own status label, shown instead of "Waiting for you" while it is not ready for review. */
@@ -34,6 +36,14 @@ export interface FeatureTaskView {
 export interface FeatureView {
   id: number; number: number; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string; solo: boolean;
   tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
+  /** The feature's one machine and one agent (keys), for the list and the task window strip. */
+  runsMachine: string; runsAgent: string;
+}
+export interface RunsWith {
+  machine: string; agent: string; machineLabel: string; agentLabel: string;
+  machines: { key: string; label: string; sub: string; available: boolean }[];
+  agents: { id: string; label: string; connected: boolean }[];
+  locked: string | null;
 }
 export interface FeatureDetail extends FeatureView {
   rules: { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode };
@@ -43,6 +53,7 @@ export interface FeatureDetail extends FeatureView {
   next: { label: string; held: string | null } | null;
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
   queueNote: string | null;
+  runsWith: RunsWith;
 }
 
 export class FeatureError extends Error {}
@@ -88,7 +99,20 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return {
       id: r.id, number: r.number, projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       solo: r.solo, tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+      runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
+  };
+
+  const runsWithOf = async (r: Release, tasks: { runActive: boolean }[]): Promise<RunsWith> => {
+    const mine = (await loadMachines(r.projectId).catch(() => [])).filter((m) => m.kind === 'local_agent');
+    const machines = [
+      ...mine.map((m) => ({ key: `machine:${m.id}`, label: m.name, sub: 'Local machine', available: true })),
+      { key: 'github', label: 'GitHub', sub: 'Built on GitHub Actions', available: true },
+      { key: 'cloud', label: 'Cloud', sub: 'OpenPocket cloud agent, not connected yet', available: false },
+    ];
+    const machine = r.runsMachine ?? DEFAULT_MACHINE;
+    const agent = agentOf(r.runsAgent);
+    return { machine, agent: agent.id, machineLabel: machines.find((m) => m.key === machine)?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
   const detail = async (id: number): Promise<FeatureDetail> => {
@@ -102,7 +126,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       if (!t) continue;
       const open = r.state === 'open';
       tasks.push({
-        taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha,
+        taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha, updatedAt: t.updatedAt, runActive: Boolean(t.runActive || t.state === 'working' || t.state === 'queued'),
         actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key }),
         statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key }),
       });
@@ -126,6 +150,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
+      runsWith: await runsWithOf(r, tasks),
       branch: r.branch, prNumber: r.prNumber,
       queueNote: (queued && busy ? `Feature #${busy.number} is going out first. This one starts when it is live.` : null) ?? ((r.state === 'open' || r.state === 'going_out') ? featureWaitingLine(r.prodState) : null),
     };
@@ -232,6 +257,18 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
         return bad((err as Error).message);
       }
       return 'Comment added. The team hears about it by their own notification settings.';
+    },
+    /** One machine and one agent for the whole feature. Locked while any of its tasks is running; changing the agent never moves the machine. */
+    setRunsWith: async (featureId: number, patch: { machine?: unknown; agent?: unknown }) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.manage', 'change where a feature runs');
+      const why = checkRunsWith(patch);
+      if (why) bad(why);
+      const detailed = await detail(r.id);
+      if (detailed.runsWith.locked) bad(detailed.runsWith.locked);
+      if (typeof patch.machine === 'string' && patch.machine.startsWith('machine:') && !detailed.runsWith.machines.some((m) => m.key === patch.machine)) bad('That machine is not on this project.');
+      await updateRelease(r.id, { ...(patch.machine !== undefined ? { runsMachine: patch.machine as string } : {}), ...(patch.agent !== undefined ? { runsAgent: patch.agent as string } : {}) });
+      return (await detail(r.id)).runsWith;
     },
     /** The project rules: staging and QA (turning staging off turns QA off) and the checks mode. */
     setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; train?: boolean }) => {

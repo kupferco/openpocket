@@ -2,7 +2,7 @@ import { ProjectsPage } from './adminprojects';
 import { PlanningPage, SetupPage } from './adminsetup';
 import { AdminShell, ProfileMenu, ProfilePage, type AdminSection } from './team';
 import { Btn, Chip, Drawer, Empty, Group, Icon, IconBtn, MenuItem, Modal, Page, Pop, Row, Tabs, Toggle, TopBar, Toast, useMaxWidth, useMobile } from './ui/ui';
-import { FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
+import { FeatureFilter, FeatureNav, FeaturePicker, FeatureScreen, FeaturesList, TaskFeatureSelector } from './features';
 import { Fragment, createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ProjectApprovalsSection, AcceptInvite } from './teamproject';
 import { api, AUTOPILOT_CATEGORIES, type Milestone, type SpawnReply, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type ProjectSettings, type Activity, type Kind, type LivePreview, type PlanView, type DiagnosisView, type Project, type Round, type RunProgress, type SchemaApproval, type NotificationSettings, type NotifyChannels, type Setup, type DoctorCheck, type SketchCard, type Task, type UsageLimits, type TaskEvent, type TaskComment, type TaskRequestInfo, type TaskFileView } from './api';
@@ -2248,6 +2248,8 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   filters: TaskFilters; resetFilters: () => void; newTask: number;
 }) {
   const { project, kind, projects } = filters;
+  // OP #672: the Feature filter above the table. Nothing ticked = every feature, and tasks in none.
+  const [featureIds, setFeatureIds] = useState<number[]>([]);
   const kinds: Kind[] = kind && kind !== 'untracked' ? [kind] : [];
   const un = useUntracked();
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -2400,7 +2402,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   if (!tasks) return <p className="muted">Loading…</p>;
   const t0 = Date.now();
   const onlyUntracked = kind === 'untracked';
-  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && matchesKind(t, kinds) && matchesSearch(t, search));
+  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && matchesKind(t, kinds) && matchesSearch(t, search) && (featureIds.length === 0 || (!!t.feature && featureIds.includes(t.feature.id))));
   // Untracked pull requests (OP #582) sit in Needs action of the Active scope, with the same Project, Type and search filters.
   const untrackedShown = scope === 'active' && (kind === '' || onlyUntracked) ? un.rows.filter((r) => (!project || r.projectId === project) && matchesUntrackedSearch(r, search)) : [];
   const untrackedHere = untrackedShown.length > 0 && (stageFilter === 'all' || stageFilter === 'waiting');
@@ -2556,6 +2558,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           </div>
         </div>
         <div className="tm-filters">
+          <FeatureFilter project={project} value={featureIds} onChange={setFeatureIds} />
           <label className="tm-search"><Icon n="search" size={14} /><input type="search" placeholder="Search tasks" aria-label="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
           {failed && !refreshing
             ? <span className="tm-upd bad-note" role="status">Couldn't update <button type="button" className="linkbtn" onClick={() => void load(true)}>Retry</button></span>
@@ -2727,6 +2730,11 @@ function AppInner() {
   const [featureNote, setFeatureNote] = useState<string | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const go = (t: Tab) => { setFocus(null); setHistoryTask(null); setTab(t); };
+  // The task window is one window: a feature page opens it on the Tasks tab, and its feature link comes back here.
+  const featureNav = useMemo(() => ({
+    openTask: (id: number) => { setBoardTab('Tasks'); setFocus(null); setTimeout(() => setFocus(id), 0); },
+    openFeature: (id: number) => { setFocus(null); setBoardTab('Features'); setFeatureId(id); setFeatureNote(null); },
+  }), []);
   const onFeatures = tab === 'tasks' && boardTab === 'Features';
   const [theme, setTheme] = useTheme();
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -2793,6 +2801,7 @@ function AppInner() {
         action={tab === 'tasks' ? <button type="button" className="bd-new" data-tour="create" aria-label={onFeatures ? 'New feature' : 'New task'} onClick={() => (onFeatures ? setNewFeature((n) => n + 1) : setNewTask((n) => n + 1))}><Icon n="plus" size={16} /><span className="bd-new-t">{onFeatures ? 'New feature' : 'New task'}</span></button> : undefined}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
+      <FeatureNav.Provider value={featureNav}>
       <main className={`tm-wrap tm-main${tab === 'admin' ? ' wide' : ''}${tab === 'tasks' ? ' bwide' : ''}`}>
         {tab === 'tasks' && <div className="ft-tabs"><Tabs tabs={['Tasks', 'Features']} tab={boardTab} onTab={(t) => { setBoardTab(t as 'Tasks' | 'Features'); setFeatureId(null); setFeatureNote(null); }} /></div>}
         {onFeatures && featureNote && <p className="ft-note" role="status">{featureNote}</p>}
@@ -2803,6 +2812,7 @@ function AppInner() {
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}
       </main>
+      </FeatureNav.Provider>
       {tour > 0 && <BoardTour key={tour} onView={tourView} onDone={endTour} />}
     </div>
   );
