@@ -536,7 +536,7 @@ export function scope(userId: number, orgId?: number) {
         return service.backfillPullTitles(p);
       },
       // Preview host (OP #552): the signed link to the fixed address, the open log and the shared preview data.
-      previewOpen: async (p: Project, i: { task?: number | null; path?: string | null }) => { await project(p.id); return previewOpenLink(p.id, userId, i); },
+      previewOpen: async (p: Project, i: { task?: number | string | null; path?: string | null }) => { await project(p.id); return previewOpenLink(p.id, userId, i); },
       previewOpens: async (p: Project) => { await project(p.id); return recentOpens(p.id); },
       previewData: async (p: Project) => { await project(p.id); return previewDataStatus(p.id); },
       resetPreviewData: async (p: Project, requested: boolean) => { await project(p.id); return resetPreviewData(p.id, requested); },

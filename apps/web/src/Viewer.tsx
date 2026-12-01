@@ -1,12 +1,17 @@
 import { createElement, useEffect, useState } from 'react';
 import { api } from './api';
+import { redirectToRefs, resolveTaskParam } from './links';
+import { rememberRef } from '../../api/src/taskref';
 
 // The 3D viewer page (/viewer?task=<id>&path=<file>). It loads the model through OpenPocket's
 // own file endpoint (session cookie, OpenPocket reads the private repo), so no token is in the URL.
 // <model-viewer> does touch orbit, pinch zoom and two-finger pan, and keeps the file's colours.
 export function Viewer() {
   const q = new URLSearchParams(location.search);
-  const task = Number(q.get('task'));
+  // ?task= is a ref (OP-644) or an old internal id (links.ts); the viewer reads the file through the internal id.
+  const [task, setTask] = useState(0);
+  const [taskRef, setTaskRef] = useState('');
+  useEffect(() => { void resolveTaskParam(q.get('task')).then((r) => { if (!r) return; if (r.ref) { rememberRef(r.id, r.ref); setTaskRef(r.ref); redirectToRefs({ task: { ref: r.ref } }); } setTask(r.id); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [path, setPath] = useState(q.get('path') ?? '');
   const [models, setModels] = useState<{ path: string; name: string }[]>([]);
   const [ready, setReady] = useState(false);
@@ -30,16 +35,17 @@ export function Viewer() {
     return () => { off = true; };
   }, []);
 
+  if (!sketchMode && task === 0 && q.get('task')) return <p className="muted">Loading…</p>;
   if (!sketchMode && (!Number.isInteger(task) || task < 1 || !path)) return <p role="alert">This viewer link is incomplete.</p>;
   return (
     <div className="viewer">
       <div className="row viewer-head">
-        {sketchMode ? <a href={`/sketch/${sketch}/${rev}`}>← Sketch</a> : <a href={`/?task=${task}`}>← Task #{task}</a>}
+        {sketchMode ? <a href={`/sketch/${sketch}/${rev}`}>← Sketch</a> : <a href={`/?task=${encodeURIComponent(taskRef || String(task))}`}>← Task {taskRef || `#${task}`}</a>}
         <strong className="viewer-name">{(sketchMode ? name : path).split('/').pop()}</strong>
       </div>
       {!sketchMode && models.length > 1 && (
         <label className="viewer-pick">Model{' '}
-          <select value={path} onChange={(e) => { setError(null); setPath(e.target.value); history.replaceState(null, '', `/viewer?task=${task}&path=${encodeURIComponent(e.target.value)}&v=${encodeURIComponent(rev)}`); }}>
+          <select value={path} onChange={(e) => { setError(null); setPath(e.target.value); history.replaceState(null, '', `/viewer?task=${encodeURIComponent(taskRef || String(task))}&path=${encodeURIComponent(e.target.value)}&v=${encodeURIComponent(rev)}`); }}>
             {models.map((m) => <option key={m.path} value={m.path}>{m.name}</option>)}
           </select>
         </label>

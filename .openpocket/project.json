@@ -1,0 +1,4 @@
+{
+  "database": { "schema": null, "seed": null },
+  "health": "/api/me"
+}

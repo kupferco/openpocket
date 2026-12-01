@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, aheadOf } from '../openpocket-agent.mjs';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, aheadOf, healthPath, appHealthy } from '../openpocket-agent.mjs';
 import { previewDatabaseReason } from '../../api/src/status.ts';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
@@ -332,7 +332,7 @@ function proxyAgent(over = {}) {
   slots.routes = { domain: 'p.example.com', opener: 'https://op.example.run.app', projects: [{ projectId: 5, label: 'vib', repo: 'o/vib', versions: [{ taskId: 1, number: 11, title: 'A' }, { taskId: 2, number: 12, title: 'B' }] }] };
   slots.slots.set(1, { state: 'warm', port: 1, projectId: 5, number: 11 });
   const a = { key, cfg: { machineId: 2, url: 'https://op.example.run.app' }, slots, opens: [], ...over };
-  for (const m of ['previewTarget', 'previewUser', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
+  for (const m of ['previewTarget', 'previewUser', 'findVersion', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
   return a;
 }
 function call(a, { host, url = '/', method = 'GET', cookie } = {}) {
@@ -638,4 +638,41 @@ test('OP #693 B: a commit made but never pushed (machine lost mid-run) still cou
   assert.equal(aheadOf('abc1234', 'abc1234', 'abc1234'), false);
   assert.equal(aheadOf('abc1234', '', 'abc1234'), false); // branch not on GitHub, nothing changed
   assert.equal(aheadOf('def5678', '', 'abc1234'), true);
+});
+
+test('warm means the app answers: a dead API behind the dev server is not healthy', async () => {
+  const { createServer } = await import('node:http');
+  const web = createServer((req, res) => { res.statusCode = req.url === '/api/me' ? 500 : 200; res.end('x'); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const port = web.address().port;
+  try {
+    assert.equal(await appHealthy(port, '/'), true);
+    assert.equal(await appHealthy(port, '/api/me'), false);
+  } finally { web.close(); }
+  assert.equal(await appHealthy(1, '/'), false);
+});
+
+test('healthPath reads project.json, defaults to /, refuses other hosts', () => {
+  const d = mkdtempSync(join(tmpdir(), 'op-health-'));
+  assert.equal(healthPath(d), '/');
+  mkdirSync(join(d, '.openpocket'));
+  writeFileSync(join(d, '.openpocket', 'project.json'), JSON.stringify({ health: '/api/me' }));
+  assert.equal(healthPath(d), '/api/me');
+  writeFileSync(join(d, '.openpocket', 'project.json'), JSON.stringify({ health: '//evil.example' }));
+  assert.equal(healthPath(d), '/');
+  rmSync(d, { recursive: true });
+});
+
+test('OP #686 the switcher finds a version by its ref (any case), its number or the older internal id', () => {
+  const a = proxyAgent();
+  const project = { versions: [{ taskId: 682, number: 644, ref: 'OP-644', legacy: 682, title: 'A' }, { taskId: 9, number: 100000031, ref: 'OP-F31', title: 'F', feature: true }] };
+  const find = (raw) => a.findVersion(project, raw)?.taskId;
+  assert.equal(find('OP-644'), 682);
+  assert.equal(find('op-644'), 682);
+  assert.equal(find('644'), 682);
+  assert.equal(find('682'), 682); // an old link with the internal id keeps working
+  assert.equal(find(644), 682);
+  assert.equal(find('OP-F31'), 9);
+  assert.equal(find('OP-999'), undefined);
+  assert.equal(find(''), undefined);
 });
