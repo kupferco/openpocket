@@ -219,7 +219,12 @@ export function pickLatestRuns<T extends RawCheckRun>(raw: T[]): T[] {
 // counts: an older run that was cancelled or failed, followed by a newer one
 // that passed, is not a problem any more.
 export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
-  const runs = pickLatestRuns(raw);
+  const latest = pickLatestRuns(raw);
+  // OP #693 A: one push starts the same workflow for the push and the pull request, and they cancel each other whatever the order
+  // they were created in. A cancelled run is dropped whenever another run of the same workflow on this commit was not cancelled
+  // (passed, failed or still going); only a cancelled run with nothing beside it counts.
+  const dupe = (r: RawCheckRun) => r.conclusion === 'cancelled' && latest.some((o) => o !== r && o.name === r.name && o.conclusion !== 'cancelled');
+  const runs = latest.filter((r) => !dupe(r));
   const ok = new Set(['success', 'neutral', 'skipped']);
   const done = (r: RawCheckRun) => r.status === 'completed';
   // The Deploy workflow's run is the preview deploy (its check job is part of it).

@@ -187,3 +187,28 @@ test('only cancelled runs still count as cancelled; a running run is pending', (
   assert.equal(summarizeRuns([run({ conclusion: 'cancelled' })]).deploy, 'cancelled');
   assert.deepEqual(summarizeRuns([run({ id: 1 }), run({ id: 2, status: 'in_progress', conclusion: null, created_at: '2026-01-01T00:00:09Z' })]).pending, ['Deploy']);
 });
+
+// OP #693 A: duplicate cancelled runs on one commit, any workflow, any event, any creation order.
+test('a cancelled push run created after its passing pull_request twin is no failure, also for a workflow not called Deploy', () => {
+  const r = summarizeRuns([
+    run({ id: 1, name: 'Nightly', event: 'pull_request', conclusion: 'success', created_at: '2026-01-01T00:00:00Z' }),
+    run({ id: 2, name: 'Nightly', event: 'push', conclusion: 'cancelled', created_at: '2026-01-01T00:00:09Z' }),
+    run({ id: 3, name: 'Deploy', event: 'push', conclusion: 'success', created_at: '2026-01-01T00:00:00Z' }),
+    run({ id: 4, name: 'Deploy', event: 'pull_request', conclusion: 'cancelled', created_at: '2026-01-01T00:00:09Z' }),
+  ]);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.deploy, 'success');
+  assert.equal(r.total, 2);
+});
+
+test('a cancelled duplicate beside a run that is still going is not a failure, and a lone cancelled run still is', () => {
+  const going = summarizeRuns([
+    run({ id: 1, event: 'push', conclusion: 'cancelled', created_at: '2026-01-01T00:00:09Z' }),
+    run({ id: 2, event: 'pull_request', status: 'in_progress', conclusion: null, created_at: '2026-01-01T00:00:00Z' }),
+  ]);
+  assert.deepEqual(going.failed, []);
+  assert.equal(going.deploy, 'running');
+  const lone = summarizeRuns([run({ id: 5, name: 'Other', conclusion: 'cancelled' })]);
+  assert.deepEqual(lone.failed, ['Other']);
+});
