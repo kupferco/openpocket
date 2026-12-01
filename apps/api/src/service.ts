@@ -5187,8 +5187,11 @@ async function handleLostJob(j: LostJob): Promise<boolean> {
   const stopping = task.state === 'stopped';
   const tried = [...new Set([...(await triedMachines(task.id)), j.runnerId])];
   let next: string | null = null;
+  let retryExclude = tried;
   if (!stopping && retryable(j)) {
-    const placed = await placeRun(project.id, task.id, tried);
+    let placed = await placeRun(project.id, task.id, tried);
+    // OP #693 B: nowhere new to go (one Mac, locked or asleep): the same machine gets the run again, it takes it when it is back.
+    if (placed.kind === 'none') { placed = await placeRun(project.id, task.id, []); if (placed.kind !== 'none') retryExclude = []; }
     if (placed.kind !== 'none') next = placed.machine ? placeName(placed.machine) : 'the next machine';
   }
   let plan = lostPlan({ why: j.why, machineName: j.machineName, pushed: j.pushed, attempt: j.attempt, stopping, next });
@@ -5204,11 +5207,11 @@ async function handleLostJob(j: LostJob): Promise<boolean> {
 
   if (plan.action === 'move') {
     try {
-      await dispatchClaudeActions(project, task, String(j.payload.brief ?? ''), (j.payload.requestIds as number[] | undefined) ?? [], j.op, tried);
-      // dispatchClaudeActions made a new job (attempt 1): mark it as the second try.
-      await pool.query(`UPDATE runner_jobs SET attempt = 2 WHERE id = (SELECT max(id) FROM runner_jobs WHERE task_id = $1 AND status IN ('queued','leased'))`, [task.id]);
+      await dispatchClaudeActions(project, task, String(j.payload.brief ?? ''), (j.payload.requestIds as number[] | undefined) ?? [], j.op, retryExclude);
+      // dispatchClaudeActions made a new job (attempt 1): count the tries.
+      await pool.query(`UPDATE runner_jobs SET attempt = ${Math.min(j.attempt + 1, 9)} WHERE id = (SELECT max(id) FROM runner_jobs WHERE task_id = $1 AND status IN ('queued','leased'))`, [task.id]);
       await updateTask(task.id, { runActive: true, lastNote: plan.note });
-      await addRound({ taskId: task.id, kind: 'machine', origin: 'auto', brief: plan.note, outcome: 'done', detail: 'Nothing had been pushed, so the run started again from the beginning.', runUrl });
+      await addRound({ taskId: task.id, kind: 'machine', origin: 'auto', brief: plan.note, outcome: 'done', detail: j.pushed ? 'Work already pushed stays on the branch; the run started again from it by itself.' : 'Nothing had been pushed, so the run started again from the beginning.', runUrl });
       return true;
     } catch (err) {
       plan = { action: 'stuck', what: `${happened} during the run, and the run could not start elsewhere (${(err as Error).message.slice(0, 160)})`, button: 'Run again' };

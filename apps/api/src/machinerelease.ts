@@ -73,16 +73,17 @@ export type LostPlan =
   | { action: 'move'; note: string }
   | { action: 'stuck'; what: string; button: 'Run again' };
 
-export const retryable = (j: { pushed: boolean; attempt: number }): boolean => !j.pushed && j.attempt < 2;
+// OP #693 B: a lost run starts again by itself, up to 3 tries. Work already pushed is no reason to wait for the owner:
+// the run is a follow-up on the same branch, which carries those commits.
+export const MAX_ATTEMPTS = 3;
+export const retryable = (j: { pushed: boolean; attempt: number }): boolean => j.attempt < MAX_ATTEMPTS;
 
 export function lostPlan(i: LostInput): LostPlan {
   const happened = machineHappened(i.machineName, i.why);
   if (i.stopping) return { action: 'pause', note: `${happened}, so the stop is done. Work so far is kept on the branch.` };
   if (retryable(i) && i.next) return { action: 'move', note: `${happened}, run moved to ${i.next}` };
   const during = i.why === 'restart' ? `${i.machineName} restarted during the run` : `${happened} during the run`;
-  // Work was already pushed: running it again on its own could repeat it, so the owner decides.
-  if (i.pushed) return { action: 'stuck', what: during, button: 'Run again' };
-  if (i.attempt >= 2) return { action: 'stuck', what: `${during}, and it had already moved once`, button: 'Run again' };
+  if (i.attempt >= MAX_ATTEMPTS) return { action: 'stuck', what: `${during}, and it had already started again ${MAX_ATTEMPTS - 1} times`, button: 'Run again' };
   return { action: 'stuck', what: `${during}, and no other machine could take the run`, button: 'Run again' };
 }
 
