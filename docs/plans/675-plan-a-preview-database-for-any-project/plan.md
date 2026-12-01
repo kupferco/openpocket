@@ -114,7 +114,7 @@ Each task leaves the app working: until task 1 is on, nothing changes for anyone
 Context: the local database costs nothing and needs no account; Neon without Vercel needs an account and key for every new user.
 Assumed: Yes, local first; Neon without Vercel is a later, smaller task.
 Type: business
-Answer: _open_
+Answer: Yes, local first; Neon without Vercel is a later, smaller task.
 
 ### Q2. Is "install Postgres once with Homebrew" acceptable, or should the agent bring its own Postgres?
 Context: Homebrew is already on your Mac; a bundled Postgres adds a download of about 50 MB but no manual step for people who come after you.
