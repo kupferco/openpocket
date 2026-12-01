@@ -196,18 +196,30 @@ export function isNonCheckRun(r: { name: string; path?: string }): boolean {
   return task(r.path) || task(r.name) || /^\.github\/workflows\/.+\.ya?ml/.test(r.name);
 }
 
+// The run that speaks for one workflow and event on one commit: the newest one still going, else the newest
+// complete one that was not cancelled. A cancelled run (a duplicate GitHub cancelled, a newer push, concurrency)
+// says nothing about the code while a sibling run of the same workflow on the same commit finished; only when every
+// run of the workflow was cancelled does the newest cancelled one stand.
+export function pickLatestRuns<T extends RawCheckRun>(raw: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const r of raw.filter((x) => !isNonCheckRun(x))) {
+    const key = `${r.name}|${r.event ?? ''}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const newest = (xs: T[]) => xs.reduce((a, b) => (runLatestStart(b) > runLatestStart(a) ? b : a));
+  return [...groups.values()].map((xs) => {
+    const live = xs.filter((r) => r.status !== 'completed');
+    if (live.length) return newest(live);
+    const real = xs.filter((r) => r.conclusion !== 'cancelled');
+    return newest(real.length ? real : xs);
+  });
+}
+
 // Pure, so it can be tested. Only the newest run of each workflow and event
 // counts: an older run that was cancelled or failed, followed by a newer one
 // that passed, is not a problem any more.
 export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
-  const all = raw.filter((r) => !isNonCheckRun(r));
-  const latest = new Map<string, RawCheckRun>();
-  for (const r of all) {
-    const key = `${r.name}|${r.event ?? ''}`;
-    const have = latest.get(key);
-    if (!have || runLatestStart(r) > runLatestStart(have)) latest.set(key, r);
-  }
-  const runs = [...latest.values()];
+  const runs = pickLatestRuns(raw);
   const ok = new Set(['success', 'neutral', 'skipped']);
   const done = (r: RawCheckRun) => r.status === 'completed';
   // The Deploy workflow's run is the preview deploy (its check job is part of it).
@@ -240,15 +252,8 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
 // Pure: ids of the newest run of each workflow and event that finished badly
 // (failed, timed out or cancelled), the ones worth re-running.
 export function failedRunIds(raw: RawCheckRun[]): number[] {
-  const all = raw.filter((r) => !isNonCheckRun(r));
-  const latest = new Map<string, RawCheckRun>();
-  for (const r of all) {
-    const key = `${r.name}|${r.event ?? ''}`;
-    const have = latest.get(key);
-    if (!have || runLatestStart(r) > runLatestStart(have)) latest.set(key, r);
-  }
   const ok = new Set(['success', 'neutral', 'skipped']);
-  return [...latest.values()].filter((r) => r.status === 'completed' && !ok.has(r.conclusion ?? '') && typeof r.id === 'number').map((r) => r.id as number);
+  return pickLatestRuns(raw).filter((r) => r.status === 'completed' && !ok.has(r.conclusion ?? '') && typeof r.id === 'number').map((r) => r.id as number);
 }
 
 export async function failedRuns(repo: Repo, sha: string): Promise<number[] | null> {
@@ -729,12 +734,16 @@ export type RerunPlan =
 // workflow counts. Anything still running refuses; otherwise the newest failed or
 // cancelled run is the one; none of those means the checks pass (or there are none).
 export function planRerun(all: CheckRun[]): RerunPlan {
-  const latest = new Map<string, CheckRun>();
-  for (const r of all) {
-    const have = latest.get(r.name);
-    if (!have || Date.parse(r.createdAt) > Date.parse(have.createdAt)) latest.set(r.name, r);
-  }
-  const runs = [...latest.values()];
+  const groups = new Map<string, CheckRun[]>();
+  for (const r of all) groups.set(r.name, [...(groups.get(r.name) ?? []), r]);
+  const newest = (xs: CheckRun[]) => xs.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
+  // Same rule as summarizeRuns: a cancelled duplicate never outranks a finished sibling of its workflow.
+  const runs = [...groups.values()].map((xs) => {
+    const live = xs.filter((r) => r.status !== 'completed');
+    if (live.length) return newest(live);
+    const real = xs.filter((r) => r.conclusion !== 'cancelled');
+    return newest(real.length ? real : xs);
+  });
   if (!runs.length) return { action: 'refuse', reason: 'none' };
   const running = runs.find((r) => r.status !== 'completed');
   if (running) return { action: 'refuse', reason: 'running', run: running };
