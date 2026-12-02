@@ -42,9 +42,9 @@
 .tm .bd-table td:last-child, .tm .bd-table th:last-child { min-width: 170px; }
 .tm .bd-table td:last-child .bd-chip { display: inline-block; white-space: nowrap; }
 .tm .bd-table td .ttitle { text-align: left; overflow-wrap: break-word; word-break: normal; padding: 0; height: auto; }
-/* Squeeze: lower-priority columns go first. */
-@media (max-width: 1100px) { .tm .bd-table .c-type, .tm .bd-table .c-feat { display: none; } }
-@media (max-width: 960px) { .tm .bd-table .c-proj { display: none; } }
+/* Squeeze: TaskTable drops columns by COLUMN_RULES (tasktablerules.ts), no per-column media queries. */
+.tm .bd-tablebox { width: 100%; min-width: 0; }
+.tm .bd-table .tm-feat-chip { margin-top: 2px; font-size: 12px; color: var(--muted); }
 .tm .bd-table th, .tm .bd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
 .tm .bd-table th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .tm .bd-table td .bd-chip { margin-right: 3px; }

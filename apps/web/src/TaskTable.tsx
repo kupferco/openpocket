@@ -1,10 +1,10 @@
 // The one task table (OP #684): the main Tasks list and a feature page's tasks both render it. Rows, columns and filter chips are
 // parameters from the caller (tasktable.ts has the defaults); the cells read the same chip engine, status words and times in both places.
-import type { ReactNode, MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
 import type { CardChip } from '../../api/src/status';
 import type { Task } from './api';
 import { chipsOf, hasLiveRun, stageName, statusDetail, updatedLine } from './tasks';
-import { COLUMN_HEAD, featureCellOf, type ColumnKey, type TableChip } from './tasktablerules';
+import { COLUMN_HEAD, COLUMN_RULES, featureCellOf, fitColumns, type ColumnKey, type TableChip } from './tasktablerules';
 
 /** One chip of a card or list row, from the chip engine (chipsOf). A link opens in a new tab; the agent log is OpenPocket's own page. */
 export function ChipEl({ c, running }: { c: CardChip; running?: boolean }) {
@@ -35,7 +35,7 @@ export interface TableRow {
   grey?: boolean; flash?: boolean; busy?: boolean; first?: boolean;
 }
 
-export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, titleOf, onOpenFeature }: {
+export function TaskTable({ columns: wanted, rows, onOpen, now = Date.now(), before, titleOf, onOpenFeature }: {
   columns: ColumnKey[]; rows: TableRow[]; onOpen: (e: MouseEvent, t: Task) => void; now?: number;
   /** Rows the caller renders itself, before the task rows (untracked pull requests). */
   before?: ReactNode;
@@ -43,21 +43,41 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
   /** Makes the Feature column's name tappable. */
   onOpenFeature?: (featureId: number) => void;
 }) {
+  // The squeeze engine: measure the room, drop the lowest-priority columns until the rest fit (tasktablerules.ts COLUMN_RULES).
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const { shown: columns, dropped } = fitColumns(wanted, width);
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, now).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, now)} />);
   const title = titleOf ?? ((t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>);
+  const featureEl = (t: Task): ReactNode => {
+    const f = featureCellOf(t);
+    if (!f) return null;
+    return onOpenFeature
+      ? <button type="button" className="tm-feat link" onClick={(e) => { e.stopPropagation(); onOpenFeature(f.id); }}>{f.label}</button>
+      : f.label;
+  };
+  // A dropped column that is a chip (Feature) moves under the title, so it never disappears.
+  const droppedFeature = (t: Task): ReactNode => {
+    if (!dropped.some((k) => COLUMN_RULES[k].chip && k === 'feature')) return null;
+    const f = featureEl(t);
+    return f ? <div className="tm-feat-chip">{f}</div> : null;
+  };
   const body = (r: TableRow, k: ColumnKey): ReactNode => {
     const t = r.task;
     switch (k) {
       case 'select': return r.select;
-      case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
+      case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{droppedFeature(t)}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
       case 'project': return t.projectName;
-      case 'feature': {
-        const f = featureCellOf(t);
-        if (!f) return null;
-        return onOpenFeature
-          ? <button type="button" className="tm-feat link" onClick={(e) => { e.stopPropagation(); onOpenFeature(f.id); }}>{f.label}</button>
-          : f.label;
-      }
+      case 'feature': return featureEl(t);
       case 'stage': return r.stage ?? stageName(t, now);
       case 'status': return r.status ?? <span>{statusDetail(t, now)}</span>;
       case 'updated': return updatedLine(t);
@@ -68,6 +88,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
   };
   const cls = (k: ColumnKey): string | undefined => (k === 'updated' ? 'muted' : COLUMN_HEAD[k].cls);
   return (
+    <div ref={box} className="bd-tablebox">
     <table className="bd-table">
       <thead><tr>{columns.map((k) => <th key={k} className={COLUMN_HEAD[k].cls} {...(k === 'select' ? { 'aria-label': 'Select' } : {})}>{COLUMN_HEAD[k].label}</th>)}</tr></thead>
       <tbody>
@@ -79,5 +100,6 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

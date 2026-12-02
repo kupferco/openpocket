@@ -44,3 +44,27 @@ test('columns per chip: a chip with its own list uses it, the rest use the base 
   assert.deepEqual(columnsForChip([...base], { coding: [...per.coding] }, 'checking'), ['task', 'status']);
   assert.deepEqual(columnsForChip([...base], undefined, 'coding'), ['task', 'status']);
 });
+
+import { COLUMN_HEAD, COLUMN_RULES, fitColumns, type ColumnKey } from './tasktablerules.ts';
+
+test('every column has a unique priority and a min width', () => {
+  const keys = Object.keys(COLUMN_HEAD) as ColumnKey[];
+  assert.deepEqual(Object.keys(COLUMN_RULES).sort(), [...keys].sort());
+  const prios = keys.map((k) => COLUMN_RULES[k].priority);
+  assert.equal(new Set(prios).size, prios.length);
+  for (const k of keys) assert.ok(COLUMN_RULES[k].min > 0, k);
+});
+
+test('narrow widths drop the lowest priority first; Task, Status and Feature (as a chip) stay', () => {
+  const all = listColumns({ selecting: false, showStage: false });
+  assert.deepEqual(fitColumns(all, null).dropped, []);
+  const wide = fitColumns(all, 2000);
+  assert.deepEqual(wide.dropped, []);
+  const mid = fitColumns(all, 880);
+  assert.equal(mid.dropped[0], 'type');
+  for (const k of ['task', 'status', 'links']) assert.ok(mid.shown.includes(k as ColumnKey), k);
+  assert.ok(mid.shown.reduce((n, k) => n + COLUMN_RULES[k].min, 0) <= 880);
+  const tiny = fitColumns(all, 100);
+  assert.ok(tiny.shown.includes('task'));
+  assert.ok(COLUMN_RULES.feature.chip);
+});

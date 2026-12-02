@@ -11,6 +11,31 @@ export const COLUMN_HEAD: Record<ColumnKey, { label: string; cls?: string }> = {
   updated: { label: 'Updated' }, where: { label: 'Where' }, type: { label: 'Type', cls: 'c-type' }, links: { label: 'Links' },
 };
 
+/**
+ * The squeeze engine's one rule set. `priority`: the higher it is, the longer the column stays (unique per column; `Infinity`-like 1000 = never dropped).
+ * `min`: the width in px the column needs, cell padding included. `chip`: a dropped column shows as a chip under the title instead of vanishing.
+ */
+export const COLUMN_RULES: Record<ColumnKey, { priority: number; min: number; chip?: boolean }> = {
+  select: { priority: 1000, min: 40 }, task: { priority: 900, min: 230 }, status: { priority: 800, min: 220 }, links: { priority: 700, min: 190 },
+  where: { priority: 600, min: 110 }, feature: { priority: 500, min: 170, chip: true }, updated: { priority: 400, min: 100 },
+  project: { priority: 300, min: 110 }, stage: { priority: 200, min: 110 }, type: { priority: 100, min: 90 },
+};
+
+/** Which columns fit in `width` px: the lowest-priority ones are dropped one at a time until the rest fit. No width yet = all of them. */
+export function fitColumns(columns: ColumnKey[], width: number | null | undefined): { shown: ColumnKey[]; dropped: ColumnKey[] } {
+  if (!width || width <= 0) return { shown: columns, dropped: [] };
+  const shown = [...columns];
+  const dropped: ColumnKey[] = [];
+  const total = () => shown.reduce((n, k) => n + COLUMN_RULES[k].min, 0);
+  while (total() > width && shown.length > 1) {
+    const lowest = shown.reduce((a, b) => (COLUMN_RULES[b].priority < COLUMN_RULES[a].priority ? b : a));
+    if (COLUMN_RULES[lowest].priority >= 1000) break;
+    shown.splice(shown.indexOf(lowest), 1);
+    dropped.push(lowest);
+  }
+  return { shown, dropped };
+}
+
 /** The main Tasks list: the stage chips (every board column, then Live). */
 export const LIST_CHIPS: TableChip[] = STAGE_CHIPS.map(({ key, label }) => ({ key, label }));
 
