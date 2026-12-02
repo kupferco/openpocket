@@ -24,7 +24,7 @@ import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll 
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -889,7 +889,13 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
     deploy_staging: () => ask(`Put ${ref} on staging?`, () => api.deployTask(task.id, { target: 'staging' })),
     fix: () => setSheet(true),
     continue: () => setSheet(true),
-    close: () => ask(`Close ${ref} without merging? The pull request is closed and nothing is deployed.`, () => api.closeTask(task.id)),
+    close: () => {
+      if (!mergesOnClose(task)) return ask(`Close ${ref} without merging? The pull request is closed and nothing is deployed.`, () => api.closeTask(task.id));
+      const open = isPlanning(task) ? planOpenQuestions(task) : 0;
+      ask(open > 0
+        ? `${open} plan question${open === 1 ? ' is' : 's are'} still open. Merging records the assumed defaults as the answers. Merge ${ref} anyway and close it?`
+        : `Merge the ${isPlanning(task) ? 'plan' : 'findings'} of ${ref} into main and close the task? Nothing is deployed.`, () => api.closeTask(task.id, open > 0));
+    },
     stop: () => ask(`Pause ${ref}? Work so far is kept on the branch.`, () => api.stopTask(task.id)),
     archive: () => {
       const q = mergedNotLive(task) ? "This task's changes are merged but not live in production yet. Archive anyway?" : `Archive ${ref}? It moves to Archived; Unarchive brings it back.`;

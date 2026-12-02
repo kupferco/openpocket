@@ -1109,7 +1109,7 @@ admin.post('/tasks/chain', async (req, res) => {
     fail(res, err);
   }
 });
-admin.post('/tasks/:id/close', act(async (id, _body, sc) => ({ text: await sc.svc.closeTask(id) })));
+admin.post('/tasks/:id/close', act(async (id, body, sc) => ({ text: await sc.svc.closeTask(id, body?.confirmOpen === true) })));
 
 admin.post('/tasks/:id/fix', act(async (id, body, sc) => {
   const task = await sc.tasks.get(id);
