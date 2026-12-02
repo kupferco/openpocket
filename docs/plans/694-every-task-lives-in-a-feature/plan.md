@@ -122,7 +122,7 @@ Answer: Yes. All features are listed; the strip is one quiet line when the featu
 Context: ordering features by overlap is possible later; warning matches plan #614 Q2 and OP-655.
 Assumed: Yes, warn only, with the order decided by who approves first.
 Type: business
-Answer: _open_
+Answer: Yes. Overlap only warns. Features go into main first come, first served, and the owner can send a feature to go live first.
 
 ### Q6. Is an auto-created feature closed or deleted when its only task moves away or is closed?
 Context: otherwise the Features list fills with empty names. OP-646's rules for deleting an empty feature were not on main when this was written.
