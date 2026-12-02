@@ -61,7 +61,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #497: org policies, roles, weekly counts, org history, project code and archive. All through the caller's org principal.
   'GET /orgs/current/policies': ['orgAdmin.policies'], 'PUT /orgs/current/policies/:key': ['orgAdmin.setPolicy'],
   'PUT /orgs/current/members/:userId/role': ['orgAdmin.setRole'], 'DELETE /orgs/current/members/:userId': ['orgAdmin.removeMember'],
-  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['tasks.resolve'],
+  'GET /orgs/current/weekly': ['orgAdmin.weekly'], 'GET /orgs/current/webhook-health': ['orgAdmin.webhookHealth'], 'GET /orgs/current/history': ['orgAdmin.history'], 'GET /refs/:ref': ['tasks.resolve'], 'GET /feature-refs/:ref': ['features.resolve', 'features.get'],
   'PUT /projects/:id/code': ['orgAdmin.renameProjectCode'], 'PUT /projects/:id/archived': ['orgAdmin.setProjectArchived'],
   'GET /profile': ['orgs.profile'], 'PUT /profile': ['orgs.setProfileName'],
   'POST /login': PUBLIC, 'POST /logout': PUBLIC, 'GET /login-options': PUBLIC, 'GET /me': PUBLIC,
@@ -94,6 +94,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #558: features. Every one goes through scope.features, which checks the role on the project and hides other projects.
   'GET /features': ['features.list'], 'POST /features': ['features.create'], 'GET /features/candidates': ['features.candidates'], 'GET /features/:id': ['features.get'],
   'POST /features/:id/tasks': ['features.addTask'], 'POST /features/:id/move': ['features.move'], 'PUT /features/:id/runs-with': ['features.setRunsWith'], 'POST /features/:id/revert': ['features.revert'], 'POST /features/:id/comments': ['features.comment'],
+  'DELETE /features/:id': ['features.remove'], 'POST /features/:id/stop-checks': ['features.stopChecks'], 'POST /features/:id/stop-deploy': ['features.stopDeploy'], 'POST /features/:id/retry-deploy': ['features.retryDeploy'], 'POST /features/:id/go-first': ['features.goFirst'],
   'GET /tasks/:id/feature': ['features.ofTask'], 'POST /tasks/:id/feature/approve': ['features.approve'], 'POST /tasks/:id/feature/reject': ['features.reject'],
   'POST /tasks/:id/feature/take-out': ['features.takeOut'], 'POST /tasks/:id/feature/put-back': ['features.putBack'], 'POST /tasks/:id/feature/leave': ['features.leave'], 'POST /tasks/:id/feature/move': ['features.moveTask'],
   'PUT /projects/:id/feature-rules': ['features.setRules'],

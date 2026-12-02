@@ -39,7 +39,7 @@ test('still running while a run is genuinely in progress', () => {
 test('failure path: a finished failing run is failed, and failed wins over running', () => {
   assert.equal(value([run({ conclusion: 'failure' })]), 'failed');
   assert.deepEqual(summarizeRuns([run({ conclusion: 'failure' })]).failed, ['Control UI hosting']);
-  assert.equal(value([run({ conclusion: 'timed_out' }), run({ id: 2, name: 'Deploy', status: 'in_progress', conclusion: null, run_started_at: '2026-11-23T12:55:00Z', created_at: '2026-11-23T12:55:00Z' })]), 'failed');
+  assert.equal(value([run({ conclusion: 'timed_out' }), run({ id: 2, name: 'Deploy', path: '.github/workflows/deploy.yml', status: 'in_progress', conclusion: null, run_started_at: '2026-11-23T12:55:00Z', created_at: '2026-11-23T12:55:00Z' })]), 'failed');
   assert.equal(value([run({ conclusion: 'cancelled' })]), 'failed');
 });
 

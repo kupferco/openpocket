@@ -114,6 +114,11 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   (`OpenPocket #n:`), commit subjects, run names, PR bodies and trailers, branch names, plan and diagnosis folders, preview folders and addresses (`t<id>--`), brief lines. The task code is
   a project setting (project modal "Task code", Create project, first-run "Task code", `add_project` `code`): 2 to 8 letters or digits, unique per org (`codeClashMessage`), changed with
   `renameProjectCode`, which keeps NO alias. `codeswitch.ts` renamed OpenPocket's own `VIB` to `OP` once at start (activity entry "Task code changed from VIB to OP").
+- **One customer-facing id per kind of thing** (OP #686; `taskrules.ts` `taskHref` / `featureRef` / `parseFeatureRef` / `canonicalSearch`, `taskref.ts` `idParam`, `web/src/links.ts`, re-exported from `web/src/tasks.ts`).
+  A task is `OP-644`, a feature is `OP-F31` (project code, `F`, the feature number shown in the app; feature numbers are per project). `?task=`, `?feature=`, the preview switcher link (`?task=OP-644`),
+  the preview address (`t<project number>--label`, the internal id stays as the agent's `legacy` match), run-log and viewer/shot links, plan and diagnosis headers, MCP `feature_id` (ref, resolved once in `featureTool`) and
+  `list_features` all carry it. `tasks.id` and `releases.id` stay in the database, workflow inputs and branches. An old link with an internal id (`?task=682`, `?feature=56`) is resolved
+  (`GET /refs/:ref`, `GET /feature-refs/:ref`, which also accept internal ids) and the address is rewritten to the ref with `history.replaceState` (`openFromAddress`). Agent 1.9.1 finds a version by ref, number or legacy id.
 - **Workspaces, org selection and profile** (OP #496, part 2 of plan #482; `orgapi.ts`, `scope(userId, orgId)`, `web/src/team.tsx`, end of `schema.sql`). `workspaces`
   sit between an org and its projects: every org gets one default workspace named like it (trigger on `orgs`), `projects.workspace_id` is filled by trigger, existing
   projects were backfilled. No moving projects between workspaces or orgs yet (button disabled, "Coming later", `docs/roadmap.md`). The current org is the

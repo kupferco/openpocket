@@ -22,11 +22,11 @@ export const WORKTREE_KEEP_MS = 7 * 24 * 3600_000;
 // What the host needs to know about a task of a served project.
 export interface VersionTask {
   taskId: number;
-  // The real OpenPocket task number (tasks.id), the one on the board: label, ?task= and the version's address.
+  // The customer-facing per-project number (tasks.project_number, OP-644 -> 644): the version's address `t644--label` (OP #686).
   number: number;
-  // The old per-project counter (tasks.project_number) that dropdowns used to show; old ?task= links still resolve through it.
+  // The internal tasks.id when it differs from the number: old addresses and `?task=<id>` links still find the version.
   legacyNumber?: number;
-  // The per-project ref people see and say (OP-625): the dropdown label and page title. The number above stays in URLs and folders (OP #665).
+  // The ref people see and say (OP-644): what `?task=` carries, the dropdown label and page title.
   ref?: string;
   title: string;
   branch: string;
@@ -166,7 +166,7 @@ export function planHost(i: { tasks: VersionTask[]; slots: Slot[]; projectWarm: 
 // task and path in the query, never `v` (the cache-buster in deeplink.ts).
 export const versionName = (taskNumber: number): string => `t${taskNumber}`;
 
-export function previewLink(i: { host: string; taskNumber?: number | null; path?: string | null }): string {
+export function previewLink(i: { host: string; taskNumber?: number | string | null; path?: string | null }): string {
   const u = new URL(`https://${i.host.replace(/^https?:\/\//, '').replace(/\/+$/, '')}/`);
   if (i.taskNumber) u.searchParams.set('task', String(i.taskNumber));
   // Same-site paths only, as in deeplink.ts.

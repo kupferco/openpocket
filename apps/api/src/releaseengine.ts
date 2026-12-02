@@ -60,7 +60,7 @@ export interface EngineDeps {
   /** One event per stage (ready for QA, QA approved, sent back, ...) to the same dispatch; it decides who hears about it. */
   raiseStage(e: FeatureStageEvent): Promise<void>;
   /** A merged task goes back to the conflict resolver (mechanical, then AI) on its own branch; the owner is asked after that. */
-  sendBackConflict(task: Task, feature: Release, why: string): Promise<void>;
+  sendBackConflict(task: Task, feature: Release, why: string): Promise<void | 'updated'>;
   /** Tasks of a feature that went live: the same one deploy marks each member task live. */
   taskLive?(task: Task, feature: Release, sha: string): Promise<void>;
 }
@@ -234,7 +234,9 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
   if (!merged.ok) {
     if (merged.conflict) {
       await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', taskId, actorUserId: actor.userId, body: merged.message });
-      await deps.sendBackConflict(t, r, 'it conflicts with what is already in the feature');
+      // OP #693 C: a clean update from the feature branch needs no AI; only a real conflict goes to the resolver.
+      const how = await deps.sendBackConflict(t, r, 'it conflicts with what is already in the feature');
+      if (how === 'updated') return fail('The task branch was brought up to date with the feature without any conflict. Its checks run again on the new commit; approve it again when they pass.', true);
       return fail('This task conflicts with the feature. It was sent to the conflict resolver; approve it again when that is done.', true);
     }
     return fail(`GitHub would not merge it: ${merged.message}`);

@@ -13,7 +13,8 @@ import { getSettings } from './repos/settings.js';
 import { decrypt, encrypt, sign } from './crypto.js';
 import { checkPreviewSecretName, sealTo, type Sealed } from './previewsecrets.js';
 import { tunnelOf } from './livepreview.js';
-import { featureSlotId, featureVersions, isFeatureSlotId, releaseIdOfSlot, type FeatureForHost } from './featureversions.js';
+import { featureRef } from './taskrules.js';
+import { featureSlotId, featureVersions, featureNumberOf, isFeatureSlotId, releaseIdOfSlot, type FeatureForHost } from './featureversions.js';
 
 export interface HostProject { id: number; repo: string; code: string | null }
 
@@ -49,7 +50,7 @@ async function taskVersions(projectId: number): Promise<VersionTask[]> {
   return rows.map((t) => {
     const ended = t.archived || t.prod_state === 'live' || t.state === 'merged' || t.state === 'closed';
     const stage = ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'stopped'].includes(t.state) ? 'ready' : ['queued', 'working', 'awaiting_push', 'prod_queued'].includes(t.state) ? 'in_progress' : 'other';
-    return { taskId: Number(t.id), number: Number(t.id), ref: formatRef(t.code, t.project_number ?? t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.project_number) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
+    return { taskId: Number(t.id), number: Number(t.project_number ?? t.id), ref: formatRef(t.code, t.project_number ?? t.id), legacyNumber: t.project_number !== null && Number(t.project_number) !== Number(t.id) ? Number(t.id) : undefined, title: t.title, branch: t.branch, headSha: t.head_sha, needsPreview: t.needs_preview === true, stage, ended, hasBranch: t.pr_number !== null || t.head_sha !== null, planning: t.task_type === 'planning' };
   });
 }
 
@@ -180,7 +181,7 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
       const code = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [pid])).rows[0]?.code ?? null;
       (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, projects: [] }).projects.push({
         projectId: pid, repo, label: projectLabel(code, pid, codes),
-        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^Whole feature #\d+ /, '').replace(/^[A-Za-z][A-Za-z0-9]{1,7}-\d+ /, '').replace(/^#\d+ /, ''), ...(tasks.find((t) => t.taskId === v.taskId)?.ref && v.kind !== 'feature' ? { ref: tasks.find((t) => t.taskId === v.taskId)!.ref } : {}), ...(v.kind === 'feature' ? { feature: true } : {}) })),
+        versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^Whole feature #\d+ /, '').replace(/^[A-Za-z][A-Za-z0-9]{1,7}-\d+ /, '').replace(/^#\d+ /, ''), ...(tasks.find((t) => t.taskId === v.taskId)?.ref && v.kind !== 'feature' ? { ref: tasks.find((t) => t.taskId === v.taskId)!.ref } : {}), ...(v.kind === 'feature' ? { feature: true, ref: featureRef(code, featureNumberOf(v.number!) ?? v.number!) } : {}) })),
       });
     }
     if (m.preview_key) {
@@ -299,7 +300,7 @@ async function collectDb(out: PreviewAssignment, projectId: number, tasks: Versi
 
 // The signed link that opens the project's fixed address for one signed-in user (plan #475 "Sign-in"). Null: the project has no
 // preview host, no preview domain, or the host's tunnel is not up. The agent swaps the token for an 8-hour cookie.
-export async function previewOpenLink(projectId: number, userId: number, i: { task?: number | null; path?: string | null } = {}, now = Date.now()): Promise<{ url: string } | { error: string }> {
+export async function previewOpenLink(projectId: number, userId: number, i: { task?: number | string | null; path?: string | null } = {}, now = Date.now()): Promise<{ url: string } | { error: string }> {
   if (!config.cloudflare.domain) return { error: 'Fixed preview addresses need the preview domain (TUNNEL_DOMAIN and the Cloudflare settings).' };
   const host = await hostFor(projectId);
   if (!host) return { error: 'No machine serves previews of this project.' };

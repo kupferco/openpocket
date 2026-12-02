@@ -418,7 +418,7 @@ export interface WeekCount { week: string; created: number; live: number }
 export interface HistoryItem { at: string; kind: 'transition' | 'comment' | 'audit'; text: string; actor: string; taskRef: string | null }
 
 export type { FeatureView, FeatureDetail, FeatureTaskView, RunsWith } from '../../api/src/featureapi';
-export interface TaskFeature { feature: { id: number; number: number; title: string; state: string | null } | null; solo: boolean; live: boolean; locked: string | null }
+export interface TaskFeature { feature: { id: number; number: number; ref: string; title: string; state: string | null } | null; solo: boolean; live: boolean; locked: string | null }
 export type FeatureRules = { useStaging?: boolean; requireQa?: boolean; checksMode?: 'full' | 'cheap' | 'none' };
 type Txt = { text: string };
 const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(path, { method: 'POST', body: JSON.stringify(body) });
@@ -431,6 +431,11 @@ export const api = {
   createFeature: (projectId: number, title: string, taskIds: number[] = []) => call<Txt & { id: number }>('/features', { method: 'POST', body: JSON.stringify({ projectId, title, taskIds }) }),
   featureAddTask: (id: number, taskId: number) => post(`/features/${id}/tasks`, { taskId }),
   featureMove: (id: number, direction: 'next' | 'back', reason?: string) => post(`/features/${id}/move`, { direction, reason }),
+  featureDelete: (id: number) => call<Txt>(`/features/${id}`, { method: 'DELETE' }),
+  featureStopChecks: (id: number) => post(`/features/${id}/stop-checks`),
+  featureStopDeploy: (id: number) => post(`/features/${id}/stop-deploy`),
+  featureRetryDeploy: (id: number) => post(`/features/${id}/retry-deploy`),
+  featureGoFirst: (id: number, reason?: string) => post(`/features/${id}/go-first`, { reason }),
   featureRevert: (id: number, reason?: string) => post(`/features/${id}/revert`, { reason }),
   featureComment: (id: number, text: string) => post(`/features/${id}/comments`, { text }),
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
@@ -524,7 +529,8 @@ export const api = {
   saveNotifyChannels: (p: { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean }) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify(p) }),
   notifyTest: () => call('/notify-test', { method: 'POST' }),
   tasks: async () => { const list = await call<Task[]>('/tasks'); for (const t of list) rememberRef(t.id, t.ref); return list; },
-  resolveRef: (ref: string) => call<{ taskId: number }>(`/refs/${encodeURIComponent(ref)}`),
+  resolveRef: (ref: string) => call<{ taskId: number; ref: string | null }>(`/refs/${encodeURIComponent(ref)}`),
+  resolveFeatureRef: (ref: string) => call<{ featureId: number; ref: string }>(`/feature-refs/${encodeURIComponent(ref)}`),
   // Pull requests opened outside OpenPocket (OP #582).
   untracked: () => call<UntrackedPr[]>('/untracked'),
   trackUntracked: (id: number, note?: string) => call<{ text: string; id: number }>(`/untracked/${id}/track`, { method: 'POST', body: JSON.stringify({ note }) }),

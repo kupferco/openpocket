@@ -36,6 +36,8 @@ export function cleanPath(raw: unknown): { path: string } | { ignored: string } 
   const parts = p.split('/').filter((s) => s !== '' && s !== '.');
   if (!parts.length || parts.includes('..')) return null;
   p = parts.join('/') + (dir ? '/' : '');
+  // OP #693 D: a whole folder ("apps/") says nothing about intent and made every task overlap every other. Only files count.
+  if (dir) return { ignored: p };
   if (IGNORED.some((re) => re.test(p))) return { ignored: p };
   return { path: p };
 }
@@ -63,12 +65,11 @@ export function relativeTo(root: string, file: string): string | null {
   return file.startsWith(r + '/') ? file.slice(r.length + 1) : null;
 }
 
-// Two paths touch the same place when equal, or when one is a directory ("dir/") holding the other.
+// Two paths touch the same place only when they are the same file. A folder entry (old rows, "dir/") never overlaps
+// anything: it is a guess, not a file (OP #693 D).
 export function pathsOverlap(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (a.endsWith('/') && b.startsWith(a)) return true;
-  if (b.endsWith('/') && a.startsWith(b)) return true;
-  return false;
+  if (a.endsWith('/') || b.endsWith('/')) return false;
+  return a === b;
 }
 
 // The never-mechanical list (schema, migrations, auth, secrets, deploy config) stays fixed in code for now: the same
@@ -99,10 +100,12 @@ export interface FileRow { path: string; source: FileSource; releasedAt?: string
 
 // What a task is working on: the files it declared and edited. Without any of those (nothing reported), the
 // pull request's changed files, exactly as before. `from` says which, for the card ("from the PR (not reported)").
+// OP #693 D: when the PR's diff is known its files are added to what was reported, so the list follows the PR as it
+// changes; folder entries from older rows are dropped.
 export function effectiveFiles(rows: FileRow[], prFiles: string[] | null | undefined): { paths: string[]; from: 'reported' | 'pr' | 'none' } {
-  const live = rows.filter((r) => !r.releasedAt && r.source !== 'pr');
-  if (live.length) return { paths: [...new Set(live.map((r) => r.path))], from: 'reported' };
+  const live = rows.filter((r) => !r.releasedAt && r.source !== 'pr' && !r.path.endsWith('/'));
   const pr = cleanPaths(prFiles ?? []).paths;
+  if (live.length) return { paths: [...new Set([...live.map((r) => r.path), ...pr])], from: 'reported' };
   return pr.length ? { paths: pr, from: 'pr' } : { paths: [], from: 'none' };
 }
 
