@@ -134,7 +134,7 @@ Answer: No, not automatically. An empty feature stays until the owner acts. The 
 Context: without it a person can still merge a task PR by hand; with the new base it only lands in the feature branch (harmless), but a mistaken PR straight to `main` would still be possible. The ruleset needs repo admin.
 Assumed: Yes, offered at onboarding and re-sync as a checklist line; the owner taps it once per repo, never forced.
 Type: business
-Answer: _open_
+Answer: Yes, as a project setting: a toggle in the project's configuration, so the owner or admin decides whether to enforce it. The owner will enforce it on his own projects.
 
 ### Q8. Does a one-task feature get a separate "whole feature" preview?
 Context: the task preview already shows the same code. A feature preview version costs a warm slot on the preview host.
