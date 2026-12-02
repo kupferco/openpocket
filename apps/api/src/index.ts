@@ -50,6 +50,7 @@ import { sweepContracts } from './contractwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
 import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns } from './service.js';
 import { sweepSketches } from './sketch.js';
+import { reconcileFeatures } from './reconcilefeatures.js';
 import { syncAllUntracked } from './untrackedwire.js';
 import { SWEEP_EVERY_MS, runSteps, sweepOnce } from './sweep.js';
 import { syncActionsRuns } from './actionsusage.js';
@@ -211,6 +212,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['manual done', sweepManualDone],
     ['archive', archiveClosedTasks],
     ['prod lock', healProdLocks],
+    ['features follow GitHub', throttled(60_000, reconcileFeatures)],
     ['prod train jobs', ensureTrainJobs],
     ['prod train invariant', checkProdInvariant],
     ['sketches', sweepSketches],
@@ -220,6 +222,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
 await startPurge();
 if (!config.isPreview) {
   await ensureTrainJobs().catch((err: unknown) => console.error('prod train jobs check failed', err));
+  await reconcileFeatures().catch((err: unknown) => console.error('feature reconcile at start failed', err));
   // One-off cleanup of existing closed tasks, then kept up by the sweep job.
   await archiveClosedTasks().catch((err) => console.error('closed-task cleanup failed', err));
   await startSweep();
