@@ -94,8 +94,9 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   // OP #558: features. Every one goes through scope.features, which checks the role on the project and hides other projects.
   'GET /features': ['features.list'], 'POST /features': ['features.create'], 'GET /features/candidates': ['features.candidates'], 'GET /features/:id': ['features.get'],
   'POST /features/:id/tasks': ['features.addTask'], 'POST /features/:id/move': ['features.move'], 'PUT /features/:id/runs-with': ['features.setRunsWith'], 'POST /features/:id/revert': ['features.revert'], 'POST /features/:id/comments': ['features.comment'],
+  'DELETE /features/:id': ['features.remove'], 'POST /features/:id/stop-checks': ['features.stopChecks'], 'POST /features/:id/stop-deploy': ['features.stopDeploy'], 'POST /features/:id/retry-deploy': ['features.retryDeploy'], 'POST /features/:id/go-first': ['features.goFirst'],
   'GET /tasks/:id/feature': ['features.ofTask'], 'POST /tasks/:id/feature/approve': ['features.approve'], 'POST /tasks/:id/feature/reject': ['features.reject'],
-  'POST /tasks/:id/feature/take-out': ['features.takeOut'], 'POST /tasks/:id/feature/put-back': ['features.putBack'], 'POST /tasks/:id/feature/leave': ['features.leave'],
+  'POST /tasks/:id/feature/take-out': ['features.takeOut'], 'POST /tasks/:id/feature/put-back': ['features.putBack'], 'POST /tasks/:id/feature/leave': ['features.leave'], 'POST /tasks/:id/feature/move': ['features.moveTask'],
   'PUT /projects/:id/feature-rules': ['features.setRules'],
   'POST /tasks': ['projects.get', 'svc.startTask'],
   'GET /tasks/:id': ['tasks.get', 'requests.get', 'activity.list'],
@@ -421,6 +422,7 @@ test('every scope function the matrix names is probed against another user', { s
       'features.create': () => refused(B.features.create(1, 'x')),
       'features.addTask': () => refused(B.features.addTask(999999, 1)),
       'features.leave': () => refused(B.features.leave(1)),
+      'features.moveTask': () => refused(B.features.moveTask(1, { newTitle: 'x' })),
       'features.approve': () => refused(B.features.approve(1)),
       'features.reject': () => refused(B.features.reject(1)),
       'features.putBack': () => refused(B.features.putBack(1)),

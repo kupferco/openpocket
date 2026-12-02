@@ -43,11 +43,13 @@
 .tm .bd-table td:last-child .bd-chip { display: inline-block; white-space: nowrap; }
 .tm .bd-table td .ttitle { text-align: left; overflow-wrap: break-word; word-break: normal; padding: 0; height: auto; }
 /* Squeeze: lower-priority columns go first. */
-@media (max-width: 1100px) { .tm .bd-table .c-type { display: none; } }
+@media (max-width: 1100px) { .tm .bd-table .c-type, .tm .bd-table .c-feat { display: none; } }
 @media (max-width: 960px) { .tm .bd-table .c-proj { display: none; } }
 .tm .bd-table th, .tm .bd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
 .tm .bd-table th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .tm .bd-table td .bd-chip { margin-right: 3px; }
+.tm .bd-table td .bd-chip.link { white-space: normal; overflow-wrap: anywhere; }
+.tm .bd-table td .tm-feat { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .tm .bd-table tr.click { cursor: pointer; }
 .tm .bd-stagename { font-weight: 600; }
 .tm .bd-stagename::after { content: ' · '; font-weight: 400; }

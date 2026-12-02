@@ -925,3 +925,8 @@ export const showsMachineAgent = (t: Task): boolean => !!t.feature;
 export function featureStageKey(t: Task, rtState: string | null, now = Date.now()): FeatureStageKey {
   return featureStageOf(rtState, viewOf(t, now));
 }
+
+// OP #682: where a task opens when it is clicked. From a feature page the shared task window opens over that page
+// (closing returns to it with its tab and filters); from anywhere else it opens on the Tasks list, as before.
+export type TaskOpenPlace = 'over' | 'list';
+export const taskOpenPlace = (onFeaturePage: boolean): TaskOpenPlace => (onFeaturePage ? 'over' : 'list');

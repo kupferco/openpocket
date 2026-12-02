@@ -143,6 +143,27 @@ export function featureStage(f: Pick<TaskFeatureInfo, 'taskState'> | null | unde
 export const featureStripRows = (f: TaskFeatureInfo | null | undefined): { partOf: { label: string; status: string }; runsWith: { machine: string; agent: string } } | null =>
   f ? { partOf: { label: `${f.ref ?? `#${f.number}`} ${f.title}`, status: `${f.stageLabel} · ${f.tasksIn} of ${f.tasksTotal} in` }, runsWith: { machine: f.machine, agent: f.agent } } : null;
 
+// ---- Move a task to another feature (OP #680) -------------------------------------------------------------------------
+// The picker in the task window lists the other open features of the project (still Building) plus "New feature". The note and the
+// warning come from here: a task already merged into its feature has that merge reverted first. The window only reads these.
+export interface MoveCandidate { id: number; number: number; title: string; state: string; stage: string; solo: boolean; projectId: number; tasksIn: number; tasksTotal: number }
+export interface MoveOption { id: number; label: string; status: string }
+export function moveTargets(current: Pick<TaskFeatureInfo, 'id'> | null | undefined, projectId: number, all: MoveCandidate[]): MoveOption[] {
+  return all
+    .filter((f) => !f.solo && f.projectId === projectId && f.state === 'open' && f.stage === 'building' && f.id !== current?.id)
+    .map((f) => ({ id: f.id, label: `#${f.number} ${f.title}`, status: `Building · ${f.tasksIn} of ${f.tasksTotal} tasks done` }));
+}
+export interface MoveNote { kind: 'nothing_undone' | 'revert_first'; tone: 'note' | 'warning'; text: string }
+export function moveNote(ref: string, current: Pick<TaskFeatureInfo, 'taskState' | 'title'> | null | undefined, target: string): MoveNote {
+  const from = current?.title ?? 'its feature';
+  if (isMergedIntoFeature(current)) {
+    return { kind: 'revert_first', tone: 'warning', text: `${ref} is already merged into ${from}. Moving it takes it out of there first (its merge is reverted and that feature's checks run again). It then joins ${target}, waiting for your approval.` };
+  }
+  return { kind: 'nothing_undone', tone: 'note', text: `${ref} is not merged into ${from} yet, so nothing is undone. It joins ${target}, waiting for your approval.` };
+}
+/** Tapping the feature name opens the picker only while the task's own feature is open and building. */
+export const canMoveToAnotherFeature = (f: Pick<TaskFeatureInfo, 'stageLabel'> | null | undefined): boolean => Boolean(f) && f!.stageLabel === 'Building';
+
 export type ChecksChoiceId = 'full' | 'cheap' | 'none';
 export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }[] = [
   { id: 'full', label: 'Full', hint: 'Typecheck, tests and build every round.' },

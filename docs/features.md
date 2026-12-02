@@ -52,3 +52,7 @@ later run that carries the commit, never marked failed. A feature that never got
 Staging and QA stages (Next refuses with staging on), the QA role, the offline-host prompt, fast-mode checks on the
 machine and the "Preview whole feature" address (the chip is shown, without a link, until the preview host serves
 the feature branch). Back has nothing to go back to until staging exists.
+
+## Feature page, merged (OP #684)
+
+The Tasks card is the shared task table (`apps/web/src/TaskTable.tsx`), the same component as the main Tasks list. The caller passes its chips, columns and rows (`tasktablerules.ts`: `LIST_CHIPS` / `listColumns` for the list, `FEATURE_COLUMNS` and the feature stage chips for this page). After approval one GitHub status box sits in the Live step (checking with Stop checks, waiting its turn, deploying with Stop deploy, failed with Retry deploy). Checks sit inside Project rules. The Release queue lists features going out in order; Go first moves this one to the front and warns about shared files. Delete feature is its own card, enabled only for an empty open feature. All wording and gates come from `apps/api/src/featurepage.ts`.

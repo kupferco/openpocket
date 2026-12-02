@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTION_LABEL, actionsFor, matchesView, taskKind, kindText, matchesKind, linkLabel, scheduleLine, chainText, viewLabel, phaseLabel, kindLabel } from './tasks.ts';
+import { ACTION_LABEL, actionsFor, matchesView, taskKind, kindText, matchesKind, linkLabel, scheduleLine, chainText, viewLabel, phaseLabel, kindLabel, taskOpenPlace } from './tasks.ts';
 import type { Task } from './api.ts';
 
 const task = (key: string, over: Partial<Task> = {}): Task => ({

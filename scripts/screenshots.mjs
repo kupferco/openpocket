@@ -173,6 +173,8 @@ const STATES = {
     'reason-sheet': async (p) => { await STATES.features.feature(p); await p.getByRole('button', { name: 'Approve into feature' }).first().click(); await p.getByRole('dialog').waitFor(); },
     // OP #672: the feature's own task table, Runs with, the Feature filter and a task row opening the existing task window.
     'task-table': async (p) => { await STATES.features.feature(p); await p.getByRole('group', { name: 'Stage' }).waitFor(); await p.addStyleTag({ content: FREEZE }); },
+    'release-queue': async (p) => { await STATES.features.feature(p); await p.getByRole('region', { name: 'Release queue' }).scrollIntoViewIfNeeded(); },
+    'delete-feature': async (p) => { await STATES.features.feature(p); await p.getByRole('region', { name: 'Delete feature' }).scrollIntoViewIfNeeded(); },
     'runs-with': async (p) => { await STATES.features.feature(p); await p.getByRole('region', { name: 'Runs with' }).scrollIntoViewIfNeeded(); },
     'feature-filter': async (p) => { await p.getByRole('button', { name: /^Feature:/ }).click(); await p.getByRole('listbox', { name: 'Feature' }).waitFor(); },
     'task-in-feature': async (p) => { await STATES.features.feature(p); await p.locator('.ft-trow').first().click(); await p.locator('.tm-td').first().waitFor(); await p.addStyleTag({ content: FREEZE }); },

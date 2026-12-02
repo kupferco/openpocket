@@ -53,6 +53,12 @@ export async function createRelease(projectId: number, title: string, opts: { so
   }
 }
 
+/** Removes an empty feature. Its events go with it (cascade). The caller checks that no task is left (featurepage.ts deleteGate). */
+export async function deleteRelease(id: number, q: Q = pool): Promise<boolean> {
+  const { rowCount } = await q.query('DELETE FROM releases WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM release_tasks WHERE release_id = $1)', [id]);
+  return (rowCount ?? 0) > 0;
+}
+
 type Patch = Partial<{ title: string; state: ReleaseState; stage: string; prNumber: number | null; headSha: string | null; stagingState: string | null; prodState: string | null; targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: Date | null; goOutRequestedAt: Date | null; stagingRequestedAt: Date | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: Date | null; runsMachine: string | null; runsAgent: string | null }>;
 const COLUMNS: Record<keyof Patch, string> = { title: 'title', state: 'state', stage: 'stage', prNumber: 'pr_number', headSha: 'head_sha', stagingState: 'staging_state', prodState: 'prod_state', targetBranch: 'target_branch', mergeSha: 'merge_sha', deploySha: 'deploy_sha', goingOutAt: 'going_out_at', goOutRequestedAt: 'go_out_requested_at', stagingRequestedAt: 'staging_requested_at', stagingMergeSha: 'staging_merge_sha', qaByUserId: 'qa_by_user_id', qaAt: 'qa_at', runsMachine: 'runs_machine', runsAgent: 'runs_agent' };
 
