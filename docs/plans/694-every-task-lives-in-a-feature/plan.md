@@ -152,7 +152,7 @@ Answer: No Urgent mark. Instead the feature rules box gets a toggle for staging 
 Context: today it is two taps (approve, then deploy). One tap with one confirmation makes a one-task feature feel like a task.
 Assumed: Yes. With staging or QA on, it reads "Approve into feature" and the feature page continues.
 Type: business
-Answer: _open_
+Answer: Accepted as assumed (button wording not discussed). Added by the owner: when the last task in a feature is done, the app asks "go live with this feature, yes or no?". Yes starts the going-out; no leaves the feature open until the owner decides. Features never close by themselves.
 
 ### Q11. Does this overlap another open plan?
 Context: it contradicts #674's solo defaults (Q4) and completes #554 and #645 (solo through the feature engine); it uses #614/OP-655 unchanged. I did not find another open planning task on the same subject.
