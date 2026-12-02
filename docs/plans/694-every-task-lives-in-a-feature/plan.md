@@ -104,7 +104,7 @@ Answer: Yes. A task's PR targets its feature branch, with the task branch cut fr
 Context: they deploy nothing; a feature would add a branch and a PR for a document. The rule "every task" would have one stated exception.
 Assumed: No. Only tasks that can change the app get a feature; diagnosis and planning PRs keep merging their documents into `main`.
 Type: business
-Answer: No feature for diagnosis and planning tasks (docs only), their PRs keep merging into main. Owner's overriding concern is GitHub Actions time: checks must not be duplicated across stages. Run the full checks once per stage, split by stage (e.g. light checks on the task PR into the feature, the full run on the feature PR into main), never the same checks twice. The plan's build tasks must design this split.
+Answer: Yes. Diagnosis and planning tasks also live inside a feature. No exceptions: every task lives in a feature. Separate owner concern kept: do not run the same GitHub Actions checks twice across stages; split checks by stage.
 
 ### Q3. When a plan is turned into several change tasks, do they share one feature named after the plan?
 Context: today each becomes its own task; with the rule each needs a feature, and one plan usually ships together.
