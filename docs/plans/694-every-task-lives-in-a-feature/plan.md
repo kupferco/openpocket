@@ -110,7 +110,7 @@ Answer: Yes. Diagnosis and planning tasks also live inside a feature. No excepti
 Context: today each becomes its own task; with the rule each needs a feature, and one plan usually ships together.
 Assumed: Yes, one feature named after the plan, unless the owner picks otherwise on the sheet.
 Type: business
-Answer: _open_
+Answer: Yes. Tasks created from a plan live in the same feature the plan task belongs to (the plan itself is in a feature, per Q2), not a new one per task.
 
 ### Q4. May this plan replace the "solo feature shows no strip, hidden from the list" defaults of plan #674 (feature view and task window, builds OP-672/OP-673)?
 Context: #674 says a feature of one is hidden in the Features list. The new rule says everything is in the list.
