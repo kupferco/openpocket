@@ -2,6 +2,7 @@
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { emptyFeatures } from '../../api/src/featurepage';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { TableChips, TaskTable, type TableRow } from './TaskTable';
@@ -428,6 +429,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const [items, setItems] = useState<FeatureView[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [onlyEmpty, setOnlyEmpty] = useState(false);
   const load = useCallback(() => { void api.features(project || undefined).then((l) => { setItems(l); setErr(null); }, (e: Error) => setErr(e.message)); }, [project]);
   useEffect(load, [load]);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
@@ -436,8 +438,15 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
       <h1 className="tm-large">Features</h1>
       {err && <p className="ft-err" role="alert">{err}</p>}
       {items && items.length === 0 && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Start one and put tasks in it." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
+      {items && items.length > 0 && (
+        <div className="ft-row">
+          <Btn onClick={() => setOnlyEmpty(!onlyEmpty)}>{onlyEmpty ? 'Show all features' : `Empty features (${emptyFeatures(items).length})`}</Btn>
+          {onlyEmpty && <span className="ft-sub">Features with no tasks. Delete removes the feature; nothing else changes.</span>}
+        </div>
+      )}
+      {items && onlyEmpty && emptyFeatures(items).length === 0 && <p className="ft-sub">No empty features.</p>}
       <ul className="ft-list">
-        {(items ?? []).map((f) => (
+        {(onlyEmpty ? emptyFeatures(items ?? []) : items ?? []).map((f) => (
           <li key={f.id}>
             <button type="button" className="ft-li" onClick={() => onOpen(f.id)}>
               <span className="ft-li-n"><b>{f.title}</b><span>{f.projectName}</span></span>
@@ -445,6 +454,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
               <span className="ft-li-c">{f.tasksTotal === 0 ? 'No tasks yet' : `${f.tasksIn} of ${f.tasksTotal} tasks done`}</span>
               <Icon n="chev" size={16} />
             </button>
+            {onlyEmpty && f.deletable && <Btn danger onClick={() => void api.featureDelete(f.id).then((r) => { onMessage(r.text); load(); }, (e: Error) => setErr(e.message))}>Delete</Btn>}
           </li>
         ))}
       </ul>

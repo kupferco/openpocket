@@ -39,6 +39,8 @@ export interface FeatureTaskView {
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string; solo: boolean;
   tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
+  /** True when the feature is empty and open, so Delete works (OP #704). */
+  deletable: boolean;
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
 }
@@ -107,7 +109,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const tasks = await listReleaseTasks(r.id);
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      solo: r.solo, tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+      solo: r.solo, tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, solo: r.solo, taskCount: tasks.length }).allowed,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
   };
@@ -206,7 +208,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     if (p.kind === 'id') return p.id;
     for (const pr of await listProjects(userId, orgId)) {
       if (pr.code.toUpperCase() !== p.code) continue;
-      const hit = (await listReleases(pr.id)).find((r) => r.number === p.number);
+      const hit = (await listReleases(pr.id, { includeSolo: true })).find((r) => r.number === p.number);
       if (hit) return hit.id;
     }
     return bad(`There's no feature ${featureRef(p.code, p.number)}.`);
@@ -214,11 +216,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
 
   return {
     resolve,
-    /** Features of one project, or of all the user's projects. Solo features are hidden. */
+    /** Features of one project, or of all the user's projects. Every feature is listed, solo ones too (a one-task feature shows with a count of 1). */
     list: async (projectId?: number): Promise<FeatureView[]> => {
       const projects = projectId ? [await sc.requireProject(projectId)] : await listProjects(userId, orgId);
       const out: FeatureView[] = [];
-      for (const p of projects) for (const r of await listReleases(p.id)) out.push(await view(r, p.name, p.code));
+      for (const p of projects) for (const r of await listReleases(p.id, { includeSolo: true })) out.push(await view(r, p.name, p.code));
       return out;
     },
     get: detail,
