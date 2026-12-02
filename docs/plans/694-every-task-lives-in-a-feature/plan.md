@@ -146,7 +146,7 @@ Answer: Every feature gets its own preview, even with one task. A toggle in the 
 Context: the hotfix path must be fast without a second path. Skipping QA is a real loss of a control.
 Assumed: Staging yes; QA only after an explicit confirm by an owner/admin, written to History. Whole-branch full checks are never skipped.
 Type: business
-Answer: _open_
+Answer: No Urgent mark. Instead the feature rules box gets a toggle for staging and a toggle for QA, so the owner chooses per feature whether it goes through them. Whole-branch full checks are never skipped.
 
 ### Q10. Should the one-task feature button read "Approve and go live" with staging and QA off?
 Context: today it is two taps (approve, then deploy). One tap with one confirmation makes a one-task feature feel like a task.
