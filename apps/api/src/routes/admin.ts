@@ -1376,6 +1376,7 @@ admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ text: aw
 admin.post('/tasks/:id/feature/reject', act(async (id, body, sc) => ({ text: await sc.features.reject(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/take-out', act(async (id, body, sc) => ({ text: await sc.features.takeOut(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/put-back', act(async (id, _b, sc) => ({ text: await sc.features.putBack(id) })));
+admin.post('/tasks/:id/feature/move', act(async (id, body, sc) => ({ text: await sc.features.moveTask(id, (body ?? {}) as { featureId?: unknown; newTitle?: unknown }) })));
 admin.post('/tasks/:id/feature/leave', act(async (id, _b, sc) => ({ text: await sc.features.leave(id) })));
 admin.put('/projects/:id/feature-rules', act(async (id, body, sc) => ({
   rules: await sc.features.setRules(id, {

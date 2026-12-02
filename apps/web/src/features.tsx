@@ -3,11 +3,12 @@
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
-import { FEATURE_STAGES } from '../../api/src/featureruns';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
-import { featureStageKey } from './tasks';
 import { TableChips, TaskTable, type TableRow } from './TaskTable';
 import { FEATURE_COLUMNS, chipCounts, rowsFor, type TableChip } from './tasktablerules';
+import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
+import { ago, featureStageKey } from './tasks';
+import { moveTargets, moveNote, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import './features.css';
@@ -260,6 +261,47 @@ function GoingOutPanel({ box, onAct }: { box: GoingOutBox; onAct: (a: GoingOutAc
           ? (box.runUrl ? <a key={a} className="tm-btn sm" href={box.runUrl} target="_blank" rel="noreferrer">{GOING_OUT_BUTTON[a]}</a> : null)
           : <Btn key={a} small primary={a === 'retry_deploy'} danger={a === 'stop_checks' || a === 'stop_deploy'} onClick={() => (a === 'open_feature' && box.blockedBy ? nav.openFeature(box.blockedBy.id) : onAct(a))}>{a === 'open_feature' && box.blockedBy ? `Open #${box.blockedBy.number}` : GOING_OUT_BUTTON[a]}</Btn>)}
       </div>
+/** OP #680: "Move to another feature", opened from the feature name in the task window. Words and rules come from taskrules (moveTargets, moveNote). */
+export function MoveFeatureSheet({ task, onClose, onDone }: { task: Pick<Task, 'id' | 'ref' | 'projectId'> & { feature?: TaskFeatureInfo | null }; onClose: () => void; onDone: (m: string) => void }) {
+  const cur = task.feature ?? null;
+  const [items, setItems] = useState<FeatureView[] | null>(null);
+  const [pick, setPick] = useState<number | null>(null);
+  const [title, setTitle] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api.features(task.projectId).then(setItems, () => setItems([])); }, [task.projectId]);
+  const options = moveTargets(cur, task.projectId, (items ?? []).map((f) => ({ id: f.id, number: f.number, title: f.title, state: f.state, stage: f.stage, solo: f.solo, projectId: f.projectId, tasksIn: f.tasksIn, tasksTotal: f.tasksTotal })));
+  const targetLabel = pick === NEW_FEATURE ? 'the new feature' : options.find((o) => o.id === pick)?.label ?? 'the other feature';
+  const note = pick === null ? null : moveNote(task.ref, cur, targetLabel);
+  const go = async () => {
+    if (pick === null) return setErr('Pick a feature first.');
+    if (pick === NEW_FEATURE && !title.trim()) return setErr('Give the new feature a name.');
+    setBusy(true);
+    setErr(null);
+    try { const r = await api.featureMoveTask(task.id, pick === NEW_FEATURE ? { newTitle: title.trim() } : { featureId: pick }); onDone(r.text); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+  return (
+    <div className="tm tm-layer" data-testid="move-feature">
+      <Modal title={`Move ${task.ref} to another feature`} onClose={onClose}>
+        <div className="ft-sheet">
+          {cur && <p className="muted">Now in #{cur.number} {cur.title} · {cur.stageLabel} · {cur.tasksIn} of {cur.tasksTotal} in</p>}
+          {items === null ? <p className="muted">Loading…</p> : (
+            <div className="ft-field" role="radiogroup" aria-label="Feature">
+              {options.map((o) => (
+                <label key={o.id} className="ft-opt"><input type="radio" name="move-to" checked={pick === o.id} onChange={() => setPick(o.id)} /> <b>{o.label}</b> <span className="muted">{o.status}</span></label>
+              ))}
+              <label className="ft-opt"><input type="radio" name="move-to" checked={pick === NEW_FEATURE} onChange={() => setPick(NEW_FEATURE)} /> + New feature…</label>
+            </div>
+          )}
+          {pick === NEW_FEATURE && <label className="ft-field">Name<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What the feature is called" /></label>}
+          {note && <p className={note.tone === 'warning' ? 'ft-err' : 'ft-note'} role={note.tone === 'warning' ? 'alert' : 'status'} data-testid={`move-${note.kind}`}>{note.text}</p>}
+          {err && <p className="ft-err" role="alert">{err}</p>}
+          <div className="ft-actions">
+            <Btn primary disabled={busy || pick === null} onClick={() => void go()}>Move task</Btn><Btn disabled={busy} onClick={onClose}>Cancel</Btn>
+            {cur && <a href={`/?feature=${cur.id}`}>Open feature page ›</a>}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
