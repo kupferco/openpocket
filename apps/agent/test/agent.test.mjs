@@ -698,7 +698,7 @@ test('OP #697: a merge-only run is pushed', async () => {
   f.g(f.dir, 'checkout', '-q', 'feat/x'); f.g(f.dir, 'merge', '--no-ff', '-m', 'merge main', 'main');
   const r = await pushAgent().push(pushJob, { dir: f.dir, startBranchHead: f.start });
   assert.deepEqual(r, { pushed: true, error: '' });
-  assert.equal(f.g(f.remote, 'rev-parse', 'feat/x'), f.g(f.dir, 'rev-parse', 'HEAD'));
+  assert.equal(execFileSync('git', ['--git-dir', f.remote, 'rev-parse', 'feat/x'], { encoding: 'utf8' }).trim(), f.g(f.dir, 'rev-parse', 'HEAD'));
 });
 
 test('OP #697: a run with nothing new does not push and says nothing failed', async () => {
