@@ -261,6 +261,9 @@ function GoingOutPanel({ box, onAct }: { box: GoingOutBox; onAct: (a: GoingOutAc
           ? (box.runUrl ? <a key={a} className="tm-btn sm" href={box.runUrl} target="_blank" rel="noreferrer">{GOING_OUT_BUTTON[a]}</a> : null)
           : <Btn key={a} small primary={a === 'retry_deploy'} danger={a === 'stop_checks' || a === 'stop_deploy'} onClick={() => (a === 'open_feature' && box.blockedBy ? nav.openFeature(box.blockedBy.id) : onAct(a))}>{a === 'open_feature' && box.blockedBy ? `Open #${box.blockedBy.number}` : GOING_OUT_BUTTON[a]}</Btn>)}
       </div>
+    </div>
+  );
+}
 /** OP #680: "Move to another feature", opened from the feature name in the task window. Words and rules come from taskrules (moveTargets, moveNote). */
 export function MoveFeatureSheet({ task, onClose, onDone }: { task: Pick<Task, 'id' | 'ref' | 'projectId'> & { feature?: TaskFeatureInfo | null }; onClose: () => void; onDone: (m: string) => void }) {
   const cur = task.feature ?? null;
