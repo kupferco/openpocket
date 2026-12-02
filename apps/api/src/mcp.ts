@@ -907,20 +907,22 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'close_task',
     {
-      title: 'Close a task without merging',
+      title: 'Close a task (a finished plan or diagnosis is merged)',
       description:
-        'Close a task for good without merging it: its pull request is closed, a running session is stopped first, ' +
+        'For a PLANNING or DIAGNOSIS task that has finished (run done, checks passed): squash-merges its pull request into main (it only adds a document, so nothing deploys) and marks the task done. ' +
+        'If plan questions are still open it refuses and says how many; ask the owner, then call again with confirm_open: true to merge with the assumed defaults. ' +
+        'For every other task: close a task for good without merging it: its pull request is closed, a running session is stopped first, ' +
         'queued follow-ups are dropped, the task\'s preview is deleted (closing the PR does that) and the task is marked Closed. ' +
-        'This NEVER merges and NEVER deploys. The branch is kept, so the pull request can be reopened later. ' +
+        'A code task is NEVER merged and NEVER deployed. The branch is kept, so the pull request can be reopened later. ' +
         'One call, no code. Refuses a task that is already merged or live. Same as "Close" on the ' +
         'Tasks page. Pass task_id, or the project when it has one open task.',
-      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional() },
+      inputSchema: { task_id: taskIdArg().optional(), project: z.string().optional(), confirm_open: z.boolean().optional() },
     },
-    async ({ task_id, project }) => {
+    async ({ task_id, project, confirm_open }) => {
       const found = await resolveTask(sc, task_id, project, (t) => t.state !== 'closed', 'No open tasks');
       if (typeof found === 'string') return text(found);
       try {
-        return text(await sc.svc.closeTask(found.id));
+        return text(await sc.svc.closeTask(found.id, confirm_open === true));
       } catch (err) {
         return text(`Couldn't close it: ${(err as Error).message}`);
       }

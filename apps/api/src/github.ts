@@ -425,6 +425,16 @@ export async function productionNeedsApproval(repo: Repo): Promise<boolean | nul
   return hasRequiredReviewers(body?.protection_rules);
 }
 
+// Squash merge, for a pull request that only adds a document (plan or diagnosis): one tidy commit on main.
+export async function squashMergePull(repo: Repo, number: number, commitTitle: string, commitBody?: string): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
+  const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
+    method: 'PUT',
+    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),
+  });
+  const message = body?.message ?? `GitHub answered ${status}`;
+  return { ok: status === 200, message, sha: body?.sha, conflict: (status === 405 || status === 409) && /conflict|not mergeable/i.test(message) };
+}
+
 // A merge commit, not a squash: the same commits may already be on the
 // staging branch, and keeping them lets main merge back into staging cleanly.
 export async function mergePull(
