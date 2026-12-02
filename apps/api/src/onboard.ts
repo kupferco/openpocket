@@ -627,6 +627,7 @@ ${SYNC_SCRIPT.replace(/^/gm, '          ')}
           fi
           # Compare with the head before the merge, so a run whose only change is the merge of main is pushed.
           if [ "$(git rev-parse HEAD)" = "\${{ steps.branch.outputs.start }}" ]; then
+            echo "Nothing to push: the branch has no commits GitHub lacks."
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

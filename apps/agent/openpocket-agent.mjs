@@ -1509,7 +1509,11 @@ class Agent {
   // Is HEAD ahead of the branch as GitHub has it? Falls back to the run's start head when the branch is not on GitHub yet.
   async unpushedCommits(dir, branch, startHead = null) {
     const head = await this.git(dir, ['rev-parse', 'HEAD']);
+    // OP #697: read GitHub's copy of the branch now; a push to HEAD:refs/heads/... never moves the tracking ref, so it can be stale.
+    await this.git(dir, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]).catch(() => null);
     const remote = await this.git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).catch(() => '');
+    // Commits the remote lacks (a merge commit counts); a branch that is only behind GitHub has nothing to push.
+    if (remote && head !== remote) return Number(await this.git(dir, ['rev-list', '--count', `${remote}..${head}`]).catch(() => '1')) > 0;
     return aheadOf(head, remote, startHead);
   }
 
