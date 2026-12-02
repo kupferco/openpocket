@@ -1363,6 +1363,11 @@ admin.get('/features/:id', async (req, res) => {
 admin.post('/features/:id/tasks', actFeature(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
 admin.post('/features/:id/move', actFeature(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
 admin.put('/features/:id/runs-with', actFeature(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
+admin.delete('/features/:id', actFeature(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
+admin.post('/features/:id/stop-checks', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopChecks(id) })));
+admin.post('/features/:id/stop-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopDeploy(id) })));
+admin.post('/features/:id/retry-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
+admin.post('/features/:id/go-first', actFeature(async (id, body, sc) => ({ text: await sc.features.goFirst(id, reasonOf(body)) })));
 admin.post('/features/:id/revert', actFeature(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
 admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.
@@ -1371,6 +1376,7 @@ admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ text: aw
 admin.post('/tasks/:id/feature/reject', act(async (id, body, sc) => ({ text: await sc.features.reject(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/take-out', act(async (id, body, sc) => ({ text: await sc.features.takeOut(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/put-back', act(async (id, _b, sc) => ({ text: await sc.features.putBack(id) })));
+admin.post('/tasks/:id/feature/move', act(async (id, body, sc) => ({ text: await sc.features.moveTask(id, (body ?? {}) as { featureId?: unknown; newTitle?: unknown }) })));
 admin.post('/tasks/:id/feature/leave', act(async (id, _b, sc) => ({ text: await sc.features.leave(id) })));
 admin.put('/projects/:id/feature-rules', act(async (id, body, sc) => ({
   rules: await sc.features.setRules(id, {

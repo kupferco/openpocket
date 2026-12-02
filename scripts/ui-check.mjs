@@ -422,7 +422,7 @@ async function run() {
     await leaveLive(page);
     await page.getByRole('tab', { name: 'List', exact: true }).click();
     await page.getByRole('group', { name: 'Filter by stage' }).waitFor();
-    if (desktop && await page.locator('.bd-table th').allInnerTexts().then((t) => t.join() !== 'Task,Project,Stage,Status,Updated,Where,Type,Links')) fail(`${tag}: list columns are wrong`);
+    if (desktop && await page.locator('.bd-table th').allInnerTexts().then((t) => t.join() !== 'Task,Project,Feature,Stage,Status,Updated,Where,Type,Links')) fail(`${tag}: list columns are wrong`);
     await noOverflow(page, `${tag} list`);
     await page.screenshot({ path: `${shots}${file}-tasks-list.png` });
     await toBoard(page);

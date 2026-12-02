@@ -74,6 +74,8 @@
         "list",
         "feature",
         "task-table",
+        "release-queue",
+        "delete-feature",
         "runs-with",
         "feature-filter",
         "task-in-feature",
