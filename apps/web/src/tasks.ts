@@ -356,7 +356,10 @@ const alsoLine = (t: Task): string => {
   return a.length ? ` Also updated ${a.join(' and ')}.` : '';
 };
 // The stuck button says what it does: "Run again" for a run lost with its machine (OP #532), otherwise Retry.
-export const actionLabel = (a: ActionKey, t: Task): string => (isDiagnosis(t) && a === 'deploy_prod' ? 'Approve findings' : a === 'retry_stuck' && t.stuck?.button === 'Run again' ? 'Run again' : a === 'deploy_prod' && approveWhileRunning(t) ? `Approve: ${approveWhileRunning(t)!.toLowerCase()}` : ACTION_LABEL[a]);
+// OP #660: Close on a finished plan or diagnosis merges its document PR into main (service.closeTask); every other task closes without merging.
+export const mergesOnClose = (t: Task): boolean =>
+  (isPlanning(t) || isDiagnosis(t)) && !!t.prUrl && !t.runActive && !['backlog', 'awaiting', 'merged', 'closed', 'failed'].includes(t.state) && !isFailed(t) && t.status.activity?.key !== 'checks';
+export const actionLabel = (a: ActionKey, t: Task): string => (a === 'close' && mergesOnClose(t) ? 'Merge and close' : isDiagnosis(t) && a === 'deploy_prod' ? 'Approve findings' : a === 'retry_stuck' && t.stuck?.button === 'Run again' ? 'Run again' : a === 'deploy_prod' && approveWhileRunning(t) ? `Approve: ${approveWhileRunning(t)!.toLowerCase()}` : ACTION_LABEL[a]);
 
 // What Pause / Stop does mid-way (service.ts stopTask, closeTask): said in the task view.
 // The agent run (a machine or the GitHub coding workflow) is cancelled and the work so far stays on the branch;
