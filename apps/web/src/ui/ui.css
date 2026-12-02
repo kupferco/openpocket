@@ -483,3 +483,15 @@ body.modal-open { overflow: hidden; }
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
   select, textarea { font-size: 16px !important; }
 }
+
+/* Inline rename of a task or feature title (OP #702). */
+.tm .rn { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; min-width: 0; }
+.tm .rn-click { cursor: text; border-radius: 4px; }
+.tm .rn-click:hover, .tm .rn-click:focus-visible { background: var(--hover, rgba(127,127,127,.12)); }
+.tm .rn-pen { display: inline-flex; align-items: center; padding: 2px; border: 0; background: none; color: var(--muted, inherit); cursor: pointer; border-radius: 4px; opacity: .5; }
+.tm .rn:hover .rn-pen, .tm .rn-pen:focus-visible { opacity: 1; }
+@media (hover: none) { .tm .rn-pen { opacity: .8; } }
+.tm .rn-edit { display: inline-flex; flex-direction: column; gap: 2px; width: min(100%, 560px); }
+.tm .rn-input { font: inherit; color: inherit; background: var(--card, transparent); border: 1px solid var(--ink, currentColor); border-radius: 6px; padding: 2px 6px; width: 100%; min-width: 0; }
+.tm .rn-err { color: var(--bad, #b00020); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+.tm .rn-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

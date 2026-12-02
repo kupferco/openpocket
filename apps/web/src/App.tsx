@@ -16,6 +16,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
 import { ChipEl, TableChips, TaskTable } from './TaskTable';
+import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
@@ -1959,7 +1960,7 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   }, []);
   return (
     <div className="tm tm-layer">
-      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} onClose={onClose}>{children}</Modal>
+      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
     </div>
   );
 }
@@ -2530,7 +2531,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         <div className="bd-t">
           {selecting && tickbox(t)}
           <span className="ref tnum">{t.ref}</span>
-          <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>
+          <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>
         </div>
         {statusBlock(t)}
         <div className="bd-chips">{chipsOf(t, t0).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />)}</div>
@@ -2555,7 +2556,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     </div>
   );
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, t0).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />);
-  const titleBtn = (t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>;
+  const titleBtn = (t: Task) => <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>;
   const stageTabs = (
     <div className="bd-tabs" role="tablist" aria-label="Stage">
       {BOARD_STAGES.map((s) => (

@@ -1002,6 +1002,7 @@ admin.post('/tasks/:id/unarchive', act(async (id, _body, sc) => ({ text: await s
 
 admin.post('/tasks/:id/rerun-preview', act(async (id, _body, sc) => ({ text: await sc.svc.rerunPreview(id) })));
 // The task's preview switch (OP #534): { preview: true | false | null }, null = back to the guess.
+admin.post('/tasks/:id/rename', act(async (id, body, sc) => ({ text: await sc.svc.renameTask(id, body.title) })));
 admin.post('/tasks/:id/preview-choice', act(async (id, body, sc) => ({ text: await sc.svc.setPreviewChoice(id, body.preview === true ? true : body.preview === false ? false : null) })));
 // Fast mode (OP #557): the task's checks choice { mode: 'full' | 'cheap' | 'none' | null } and the answer to the offline-machine prompt { choice: 'github' | 'wait' }.
 admin.post('/tasks/:id/checks-mode', act(async (id, body, sc) => ({ text: await sc.svc.setChecksChoice(id, body.mode ?? null) })));
@@ -1369,6 +1370,7 @@ admin.post('/features/:id/stop-deploy', actFeature(async (id, _b, sc) => ({ text
 admin.post('/features/:id/retry-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
 admin.post('/features/:id/go-first', actFeature(async (id, body, sc) => ({ text: await sc.features.goFirst(id, reasonOf(body)) })));
 admin.post('/features/:id/revert', actFeature(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
+admin.post('/features/:id/rename', actFeature(async (id, body, sc) => ({ text: await sc.features.rename(id, body.title) })));
 admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.
 admin.get('/tasks/:id/feature', act(async (id, _b, sc) => sc.features.ofTask(id)));

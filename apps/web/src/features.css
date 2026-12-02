@@ -103,3 +103,7 @@
 
 /* OP #682: a task opened over a feature page shows only its window; the list underneath stays hidden. */
 .ft-under > .tasks-col > :not(.tm-layer) { display: none; }
+
+.ft-li-wrap { position: relative; }
+.ft-li-wrap .ft-li-rn { position: absolute; right: 40px; top: 50%; transform: translateY(-50%); }
+.ft-li-wrap .ft-li-rn:has(.rn-edit) { left: 12px; right: 12px; z-index: 1; background: var(--card, Canvas); }

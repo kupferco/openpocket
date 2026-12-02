@@ -17,6 +17,7 @@ import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
 import { deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
 export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
@@ -369,6 +370,18 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const role = await need(r.projectId, 'feature.approve', 'revert a feature');
       done(await engine.revertFeature(r.id, await actor(r.projectId, role), await realDeps(), reason));
       return `Feature ${await label(r)} is reverted and open again as Building. The previous state deploys through the normal pipeline.`;
+    },
+    /** OP #702: change the feature's title. The ref, number and branch stay; one History row says what it was. */
+    rename: async (featureId: number, raw: unknown) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'rename', 'rename a feature');
+      const checked = checkTitle(raw);
+      if (!checked.ok) return bad(checked.error);
+      const ref = await label(r);
+      if (r.title === checked.title) return `${ref} is already called "${r.title}".`;
+      await updateRelease(r.id, { title: checked.title });
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'renamed', actorUserId: userId, body: renamedLine(r.title, checked.title) });
+      return `Renamed ${ref} to "${checked.title}". The branch keeps its name.`;
     },
     comment: async (featureId: number, text: unknown) => {
       const r = await feature(featureId);
