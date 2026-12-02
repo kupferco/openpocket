@@ -7,7 +7,7 @@ export type ColumnKey = 'select' | 'task' | 'project' | 'feature' | 'stage' | 's
 
 /** Header text and class of every column the table can show. */
 export const COLUMN_HEAD: Record<ColumnKey, { label: string; cls?: string }> = {
-  select: { label: '' }, task: { label: 'Task' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature' }, stage: { label: 'Stage' }, status: { label: 'Status' },
+  select: { label: '' }, task: { label: 'Task' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature', cls: 'c-feat' }, stage: { label: 'Stage' }, status: { label: 'Status' },
   updated: { label: 'Updated' }, where: { label: 'Where' }, type: { label: 'Type', cls: 'c-type' }, links: { label: 'Links' },
 };
 
