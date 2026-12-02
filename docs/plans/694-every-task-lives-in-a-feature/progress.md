@@ -1,0 +1,1 @@
+- Step 1 done: featureFor at every entry point, task PRs target the feature branch, one going-out path, backfillFeatures, docs. Next: nothing in this task (plan steps 2-4 are separate tasks).

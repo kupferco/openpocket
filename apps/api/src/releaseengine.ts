@@ -144,7 +144,7 @@ export async function retargetTaskPull(task: Task, r: Release, deps: Pick<Engine
 }
 
 /**
- * Migration, one idempotent step at start (replaces backfillSoloReleases): every open task with no feature gets one, and every open task PR
+ * Migration, one idempotent step at start (replaces the older one-task backfill): every open task with no feature gets one, and every open task PR
  * that targets the default branch is retargeted to its feature branch. Tasks already merged into their feature, or into main and waiting
  * for the deploy, are not touched. Safe to run twice and on two instances.
  */

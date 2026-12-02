@@ -2,8 +2,12 @@
 
 A **feature** is a group of tasks that goes to prod together. The UI says Feature; code and tables say `release`
 (plan #554, OP #555 engine, OP #558 UI and tools). **Always on for every project, with no switch** (OP #669): a task
-made without a feature is a feature of one (hidden in the list, recorded as a one-task feature deploy). Open tasks
-that were made before this get their solo feature at start (`backfillSoloReleases`, safe to run twice).
+made without a choice gets a feature named after it, and every task of every kind (also diagnosis and planning) lives in one
+(OP #696, plan #694). A task's pull request opens against its feature branch `release/<n>-<slug>` (the task branch is cut from the
+feature head) and merges into it; only the feature's pull request merges into `main`. All features are listed. Tasks made from a plan
+join the plan task's feature. An empty feature stays until the owner acts. Open tasks without a feature get one at start, and open
+task PRs that target `main` are retargeted (`backfillFeatures`, safe to run twice). Checks are split by stage: light on the task PR,
+full on the feature's pull request into `main`.
 
 **No lock of ours.** Several features may go out close together. Each merges to `main` after its own branch's checks
 passed (it waits, and says so, until they do; a conflict with `main` merges `main` into the feature branch once and goes

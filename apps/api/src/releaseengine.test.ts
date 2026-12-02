@@ -61,7 +61,7 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     // ---- a feature of several tasks
     const A = await eng.createFeature(1, 'Checkout flow', actor, [t1, t2]);
     assert.equal(A.branch, `release/${A.number}-checkout-flow`);
-    assert.equal(A.number, 2, 'numbers are per project; the task's own feature was 1');
+    assert.equal(A.number, 2, 'numbers are per project; the task own feature was 1');
     assert.equal((await repo.listReleaseTasks(A.id)).length, 2);
     assert.ok((await eng.addTask(A.id, t3, actor)).ok);
     assert.equal((await eng.addTask(A.id, t3, actor)).ok, false, 'already in this feature');

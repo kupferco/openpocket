@@ -500,7 +500,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
         </select>
       </label>
       <p className="ft-note">
-        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature: it goes to prod on its own, recorded as a one-task feature deploy.'}
+        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature yet. Pick one, or it gets one named after the task.'}
       </p>
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>
