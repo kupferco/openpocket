@@ -98,7 +98,7 @@ See Suggested tasks. Four tasks, in this order, because each leaves the app work
 Context: this is the core of the rule and the fix for OP-632. The alternative (task PR to `main` as now, feature branch only at approve) keeps two kinds of PR.
 Assumed: Yes. The PR targets the feature branch and the task branch starts from the feature head.
 Type: technical
-Answer: _open_
+Answer: Yes. A task's PR targets its feature branch, with the task branch cut from the feature head. The task merges into the feature first, then the feature merges into main.
 
 ### Q2. Do diagnosis and planning tasks (no app change) get a feature?
 Context: they deploy nothing; a feature would add a branch and a PR for a document. The rule "every task" would have one stated exception.
