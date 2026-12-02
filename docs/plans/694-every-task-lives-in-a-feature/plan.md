@@ -140,7 +140,7 @@ Answer: Yes, as a project setting: a toggle in the project's configuration, so t
 Context: the task preview already shows the same code. A feature preview version costs a warm slot on the preview host.
 Assumed: No. Only features with two or more merged tasks get the feature version (as today).
 Type: technical
-Answer: _open_
+Answer: Every feature gets its own preview, even with one task. A toggle in the feature rules box (next to staging) switches it off, and it starts switched off until the feature has real code (for example while it only holds a planning task). When a task merges into its feature, the task's own preview is deleted.
 
 ### Q9. May the Urgent mark skip QA, or only staging?
 Context: the hotfix path must be fast without a second path. Skipping QA is a real loss of a control.
