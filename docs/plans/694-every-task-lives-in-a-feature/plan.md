@@ -158,4 +158,4 @@ Answer: Accepted as assumed (button wording not discussed). Added by the owner: 
 Context: it contradicts #674's solo defaults (Q4) and completes #554 and #645 (solo through the feature engine); it uses #614/OP-655 unchanged. I did not find another open planning task on the same subject.
 Assumed: No further conflict once Q4 is answered.
 Type: business
-Answer: _open_
+Answer: Accepted as assumed (not discussed): no further conflict now that Q4 is answered.
