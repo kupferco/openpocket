@@ -128,7 +128,7 @@ Answer: Yes. Overlap only warns. Features go into main first come, first served,
 Context: otherwise the Features list fills with empty names. OP-646's rules for deleting an empty feature were not on main when this was written.
 Assumed: Yes: deleted when it has no history of merged work, closed otherwise, following OP-646 where it says otherwise.
 Type: technical
-Answer: _open_
+Answer: No, not automatically. An empty feature stays until the owner acts. The existing delete button stays; the app may offer a one-tap "close it?" as a convenience.
 
 ### Q7. May OpenPocket write a GitHub ruleset that allows merges into `main` only from `release/*` branches, once per repo?
 Context: without it a person can still merge a task PR by hand; with the new base it only lands in the feature branch (harmless), but a mistaken PR straight to `main` would still be possible. The ruleset needs repo admin.
