@@ -116,7 +116,7 @@ Answer: Yes. Tasks created from a plan live in the same feature the plan task be
 Context: #674 says a feature of one is hidden in the Features list. The new rule says everything is in the list.
 Assumed: Yes. All features are listed; the strip is one quiet line when the feature name equals the task name. #674's two defaults are marked superseded.
 Type: business
-Answer: _open_
+Answer: Yes. All features are listed; the strip is one quiet line when the feature name equals the task name. #674's two defaults are superseded.
 
 ### Q5. Should overlap between features only warn for now?
 Context: ordering features by overlap is possible later; warning matches plan #614 Q2 and OP-655.
