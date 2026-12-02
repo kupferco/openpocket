@@ -2671,7 +2671,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                 action={scope === 'archive' ? undefined : <Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
-              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={open}
+              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={(t) => toggle(t.id)}
                 before={untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
                 rows={page.map((t) => ({
                   task: t, first: t.id === page[0]?.id, flash: flash.includes(t.id), select: tickbox(t),

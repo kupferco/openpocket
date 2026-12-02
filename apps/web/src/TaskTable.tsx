@@ -1,10 +1,10 @@
 // The one task table (OP #684): the main Tasks list and a feature page's tasks both render it. Rows, columns and filter chips are
 // parameters from the caller (tasktable.ts has the defaults); the cells read the same chip engine, status words and times in both places.
-import type { ReactNode, MouseEvent } from 'react';
+import type { ReactNode } from 'react';
 import type { CardChip } from '../../api/src/status';
 import type { Task } from './api';
 import { chipsOf, hasLiveRun, stageName, statusDetail, updatedLine } from './tasks';
-import { COLUMN_HEAD, featureCellOf, type ColumnKey, type TableChip } from './tasktablerules';
+import { COLUMN_HEAD, featureCellOf, featureChipUnderTitle, rowKeyOpens, rowTapOpens, type ColumnKey, type TableChip } from './tasktablerules';
 
 /** One chip of a card or list row, from the chip engine (chipsOf). A link opens in a new tab; the agent log is OpenPocket's own page. */
 export function ChipEl({ c, running }: { c: CardChip; running?: boolean }) {
@@ -36,7 +36,8 @@ export interface TableRow {
 }
 
 export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, titleOf, onOpenFeature }: {
-  columns: ColumnKey[]; rows: TableRow[]; onOpen: (e: MouseEvent, t: Task) => void; now?: number;
+  columns: ColumnKey[]; rows: TableRow[]; /** Called for a tap or Enter/Space on a row (the table decides what counts, `rowTapOpens`): the same on every page. */
+  onOpen: (t: Task) => void; now?: number;
   /** Rows the caller renders itself, before the task rows (untracked pull requests). */
   before?: ReactNode;
   titleOf?: (t: Task) => ReactNode;
@@ -45,11 +46,15 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
 }) {
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, now).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, now)} />);
   const title = titleOf ?? ((t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>);
+  const chipUnder = (t: Task): ReactNode => {
+    const f = featureChipUnderTitle(columns) ? featureCellOf(t) : null;
+    return f ? <span className="tm-featchip">{f.label}</span> : null;
+  };
   const body = (r: TableRow, k: ColumnKey): ReactNode => {
     const t = r.task;
     switch (k) {
       case 'select': return r.select;
-      case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
+      case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{chipUnder(t)}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
       case 'project': return t.projectName;
       case 'feature': {
         const f = featureCellOf(t);
@@ -68,16 +73,20 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
   };
   const cls = (k: ColumnKey): string | undefined => (k === 'updated' ? 'muted' : COLUMN_HEAD[k].cls);
   return (
+    <div className="bd-tablewrap">
     <table className="bd-table">
       <thead><tr>{columns.map((k) => <th key={k} className={COLUMN_HEAD[k].cls} {...(k === 'select' ? { 'aria-label': 'Select' } : {})}>{COLUMN_HEAD[k].label}</th>)}</tr></thead>
       <tbody>
         {before}
         {rows.map((r) => (
-          <tr key={r.task.id} id={`task-${r.task.id}`} data-tour={r.first ? 'task' : undefined} className={`click${r.flash ? ' flash' : ''}${r.grey ? ' grey' : ''}`} aria-busy={r.busy || undefined} onClick={(e) => onOpen(e, r.task)}>
+          <tr key={r.task.id} id={`task-${r.task.id}`} data-tour={r.first ? 'task' : undefined} className={`click${r.flash ? ' flash' : ''}${r.grey ? ' grey' : ''}`} aria-busy={r.busy || undefined} tabIndex={0}
+            onClick={(e) => { if (rowTapOpens(e.target as HTMLElement)) onOpen(r.task); }}
+            onKeyDown={(e) => { if (e.target === e.currentTarget && rowKeyOpens(e.key)) { e.preventDefault(); onOpen(r.task); } }}>
             {columns.map((k) => <td key={k} className={cls(k)}>{body(r, k)}</td>)}
           </tr>
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

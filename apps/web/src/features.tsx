@@ -107,7 +107,7 @@ function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | n
   return (
     <>
       <TableChips chips={chipCounts(FEATURE_CHIPS, all, (r) => r.key)} active={stage} onPick={setStage} label="Stage" />
-      {rows.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : <TaskTable columns={FEATURE_COLUMNS} rows={rows} onOpen={(e, t) => { if (!(e.target as HTMLElement).closest('a, button, input, select, textarea, label')) nav.openTask(t.id); }} />}
+      {rows.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : <TaskTable columns={FEATURE_COLUMNS} rows={rows} onOpen={(t) => nav.openTask(t.id)} />}
     </>
   );
 }
