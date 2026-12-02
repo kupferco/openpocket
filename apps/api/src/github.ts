@@ -134,6 +134,17 @@ export async function findPull(repo: Repo, branch: string, strict = false): Prom
   };
 }
 
+export interface PullInfo { number: number; url: string; state: 'open' | 'closed'; merged: boolean; base: string; mergeSha: string | null; mergedAt: string | null }
+
+/** Every pull request (open, closed or merged) whose head is `branch`, with its base branch. Null when GitHub did not answer. */
+export async function pullsFromBranch(repo: Repo, branch: string): Promise<PullInfo[] | null> {
+  const { status, body } = await gh<{ number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; base: { ref: string } }[]>(
+    `/repos/${repo.owner}/${repo.name}/pulls?state=all&head=${repo.owner}:${encodeURIComponent(branch)}&per_page=30`,
+  );
+  if (status !== 200) return null;
+  return body.map((p) => ({ number: p.number, url: p.html_url, state: p.state, merged: p.merged_at !== null, base: p.base.ref, mergeSha: p.merged_at ? p.merge_commit_sha ?? null : null, mergedAt: p.merged_at }));
+}
+
 // The pull request of a task: by head branch first, then by the stored PR number
 // (the head can differ in owner/case, or GitHub's list can miss it). A GitHub error
 // is thrown with its status, never read as "there is no pull request".
