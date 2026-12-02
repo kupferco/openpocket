@@ -719,6 +719,20 @@ export async function createPull(
   throw new Error(`Couldn't open the pull request: ${res.body?.errors?.[0]?.message ?? res.body?.message ?? res.status}`);
 }
 
+// Points an open pull request at another base branch (OP #696: a task's PR targets its feature branch). The base GitHub
+// answers with is returned, so the caller knows nothing was left on the wrong branch. Already there: no change.
+export async function retargetPull(repo: Repo, number: number, base: string): Promise<{ ok: boolean; base: string | null; changed?: boolean; message?: string }> {
+  const cur = await gh<{ base?: { ref?: string }; state?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`);
+  if (cur.status === 200 && cur.body.base?.ref === base) return { ok: true, base, changed: false };
+  if (cur.status === 200 && cur.body.state && cur.body.state !== 'open') return { ok: false, base: cur.body.base?.ref ?? null, message: 'The pull request is not open.' };
+  const { status, body } = await gh<{ base?: { ref?: string }; message?: string; errors?: { message?: string }[] }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ base }),
+  });
+  if (status !== 200) return { ok: false, base: null, message: body?.errors?.[0]?.message ?? body?.message ?? String(status) };
+  return { ok: body.base?.ref === base, base: body.base?.ref ?? null, changed: true };
+}
+
 // A pull request that isn't a task's (onboarding rules): same branch -> reuse the open one.
 export async function openPlainPull(repo: Repo, head: string, base: string, title: string, body: string): Promise<{ number: number; url: string }> {
   const existing = await findPull(repo, head);

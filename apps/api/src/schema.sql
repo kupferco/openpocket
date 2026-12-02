@@ -1444,7 +1444,7 @@ CREATE TABLE IF NOT EXISTS preview_slots (
 CREATE INDEX IF NOT EXISTS preview_slots_by_project ON preview_slots (project_id, state);
 
 -- Features engine (OP #555, plan #554 part 1; releases.ts). A feature is a group of tasks that ship together; "release" in code and tables.
--- A task with no feature is a solo release (a feature of one), made for every project (OP #669: there is no switch).
+-- Every task lives in a feature (OP #696). The solo column is no longer read or written; it stays so the schema is additive.
 CREATE TABLE IF NOT EXISTS releases (
   id                  BIGSERIAL PRIMARY KEY,
   project_id          BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

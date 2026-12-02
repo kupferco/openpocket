@@ -7,7 +7,7 @@ import { can, isRole } from './permissions.js';
 import * as gh from './github.js';
 import { getProject } from './repos/projects.js';
 import {
-  addReleaseEvent, addTaskToRelease, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
+  addReleaseEvent, addTaskToRelease, openTaskPullsOnDefaultBranch, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
   releaseOfTask, removeTaskFromRelease, setReleaseTaskState, updateRelease, type Release,
 } from './repos/releases.js';
 import { getLayeredSettings } from './repos/settings.js';
@@ -18,7 +18,7 @@ import {
 } from './staging.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanFeatureComment, cleanReason, featureCommentEvent, featureRevertPlan,
-  featureRevertTitle, mergeMessage, nextHeldBy, releaseBranch, revertTitle, soloTitle, takeOutPlan,
+  featureRevertTitle, mergeMessage, nextHeldBy, releaseBranch, revertTitle, taskFeatureTitle, takeOutPlan,
   type ChecksMode, type ChecksResult, type FeatureCommentEvent,
 } from './releases.js';
 
@@ -29,6 +29,8 @@ const repoOf = (p: { repoOwner: string; repoName: string }): Repo => ({ owner: p
 export interface GitOps {
   ensureBranch(repo: Repo, branch: string, from: string): Promise<void>;
   openPull(repo: Repo, head: string, base: string, title: string, body: string): Promise<{ number: number; url: string }>;
+  /** Point an open pull request at another base (a task's PR goes to its feature branch). Optional: a missing one leaves the base as it is. */
+  retargetPull?(repo: Repo, number: number, base: string): Promise<{ ok: boolean; base: string | null; changed?: boolean; message?: string }>;
   mergePull(repo: Repo, number: number, title: string, body?: string): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }>;
   headSha(repo: Repo, branch: string): Promise<string | null>;
   /** Merge one branch into another with a merge commit (staging catching up with main after prod). */
@@ -44,6 +46,7 @@ export interface GitOps {
 export const githubOps: GitOps = {
   ensureBranch: gh.ensureBranch,
   openPull: gh.openPullInto,
+  retargetPull: gh.retargetPull,
   mergePull: gh.mergePull,
   headSha: gh.headSha,
   mergeBranch: gh.mergeBranch,
@@ -80,7 +83,7 @@ export async function featureSettings(projectId: number): Promise<FeatureSetting
   return { useStaging, requireQa: useStaging && s.require_qa === true, checksMode: (s.checks_mode as ChecksMode) ?? 'full' };
 }
 
-// ---- Making features and solo features ----------------------------------------------------------------------------
+// ---- Making features ----------------------------------------------------------------------------
 
 /** A feature the people made. */
 export async function createFeature(projectId: number, title: string, actor: Actor, taskIds: number[] = []): Promise<Release> {
@@ -97,39 +100,79 @@ export async function createFeature(projectId: number, title: string, actor: Act
 }
 
 /**
- * Every task of a project that uses features has a feature: one made without a choice gets a solo one (a feature of one),
- * hidden in the Features list and shown in History as a one-task feature deploy.
+ * OP #696: every task lives in a feature, at every creation entry point. `chosen` is a feature the owner picked; without one the task gets a
+ * feature named after it. The feature's branch `release/<n>-<slug>` is made from the default branch right then (best effort: it is made
+ * again when the task's PR opens), and the task's work starts from the feature head (`tasks.base_branch`), unless something else
+ * already says where it starts (a kept sketch, an after_ready blocker).
  */
-export async function ensureSoloRelease(taskId: number, userId: number | null = null): Promise<Release | null> {
+export async function featureFor(taskId: number, chosen: number | null | undefined, userId: number | null = null, deps: Pick<EngineDeps, 'git'> | null = null): Promise<Release> {
   const task = await getTask(taskId);
-  if (!task) return null;
-  const existing = await releaseOfTask(taskId);
-  if (existing) return existing;
+  if (!task) throw new Error('No such task.');
+  let r = await releaseOfTask(taskId);
+  if (!r) {
+    if (chosen) {
+      const joined = await joinAtCreation(chosen, taskId, userId);
+      if (!joined.ok) throw new Error(joined.reason);
+      r = await releaseOfTask(taskId);
+    } else {
+      const project = await getProject(task.projectId);
+      r = await createRelease(task.projectId, taskFeatureTitle(task.title), { userId, branchFor: (n) => releaseBranch(n, task.title), targetBranch: project?.defaultBranch ?? null });
+      await addTaskToRelease(r.id, task.projectId, taskId);
+    }
+  }
+  if (!r) throw new Error('The task has no feature.');
   const project = await getProject(task.projectId);
-  const r = await createRelease(task.projectId, soloTitle(task.title), { solo: true, userId, branchFor: (n) => releaseBranch(n, task.title), targetBranch: project?.defaultBranch ?? null });
-  await addTaskToRelease(r.id, task.projectId, taskId);
+  if (project && deps) await deps.git.ensureBranch(repoOf(project), r.branch, r.targetBranch ?? project.defaultBranch).catch((err) => console.error(`feature branch ${r!.branch} not made yet`, (err as Error).message));
   return r;
 }
 
-/** OP #669: every open task made while the switch was off gets its solo feature. Safe to run twice (and on two instances). */
-export async function backfillSoloReleases(): Promise<number> {
-  const made = await withBackfillLock(async () => {
-    let n = 0;
+/** Where a task's pull request goes: its feature's branch. Null only when it has no feature (never, once featureFor ran). */
+export async function prBaseFor(taskId: number): Promise<string | null> {
+  return (await releaseOfTask(taskId))?.branch ?? null;
+}
+
+/** An open task PR that targets something other than its feature branch is pointed at it (once, quietly). Returns whether it moved. */
+export async function retargetTaskPull(task: Task, r: Release, deps: Pick<EngineDeps, 'git'>): Promise<boolean> {
+  const project = await getProject(task.projectId);
+  if (!project || !task.prNumber || !deps.git.retargetPull) return false;
+  const repo = repoOf(project);
+  await deps.git.ensureBranch(repo, r.branch, r.targetBranch ?? project.defaultBranch);
+  const res = await deps.git.retargetPull(repo, task.prNumber, r.branch);
+  if (!res.ok || res.changed === false) return false;
+  await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', taskId: task.id, actorUserId: null, body: `Pull request #${task.prNumber} now targets ${r.branch}.` });
+  return true;
+}
+
+/**
+ * Migration, one idempotent step at start (replaces backfillSoloReleases): every open task with no feature gets one, and every open task PR
+ * that targets the default branch is retargeted to its feature branch. Tasks already merged into their feature, or into main and waiting
+ * for the deploy, are not touched. Safe to run twice and on two instances.
+ */
+export async function backfillFeatures(deps: Pick<EngineDeps, 'git'> | null = null): Promise<{ made: number; retargeted: number }> {
+  const done = await withBackfillLock(async () => {
+    let made = 0; let retargeted = 0;
     for (const id of await openTasksWithoutRelease()) {
-      try { if (await ensureSoloRelease(id)) n++; } catch (err) { console.error(`solo feature backfill failed for task ${id}`, err); }
+      try { await featureFor(id, null, null, deps); made++; } catch (err) { console.error(`feature backfill failed for task ${id}`, err); }
     }
-    return n;
+    if (deps?.git.retargetPull) {
+      for (const id of await openTaskPullsOnDefaultBranch()) {
+        try {
+          const t = await getTask(id); const r = await releaseOfTask(id);
+          if (t && r && await retargetTaskPull(t, r, deps)) retargeted++;
+        } catch (err) { console.error(`retarget of task ${id} failed`, err); }
+      }
+    }
+    return { made, retargeted };
   });
-  return made ?? 0;
+  return done ?? { made: 0, retargeted: 0 };
 }
 
 // ---- Joining and leaving --------------------------------------------------------------------------------------------
 
-export async function addTask(releaseId: number, taskId: number, actor: Actor): Promise<Outcome> {
+export async function addTask(releaseId: number, taskId: number, actor: Actor, deps: Pick<EngineDeps, 'git'> | null = null): Promise<Outcome> {
   const r = await getRelease(releaseId);
   const t = await getTask(taskId);
   if (!r || !t) return fail('No such feature or task.');
-  if (r.solo) return fail('A solo feature holds only its own task.');
   const old = await getReleaseTask(taskId);
   if (old?.state === 'in_feature') return fail('This task is merged into another feature. Take it out first.');
   const why = cannotJoin({ id: t.id, projectId: t.projectId, state: t.state, prodState: t.prodState, runActive: t.runActive, followups: t.followups.length, releaseId: (await releaseOfTask(t.id))?.id ?? null }, r);
@@ -137,7 +180,8 @@ export async function addTask(releaseId: number, taskId: number, actor: Actor): 
   const prev = await releaseOfTask(t.id);
   await addTaskToRelease(r.id, t.projectId, t.id);
   await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'task_added', taskId, actorUserId: actor.userId });
-  if (prev?.solo) await updateRelease(prev.id, { state: 'closed' }); // its one task moved away: the solo feature has no job left
+  // Its old feature stays until the owner acts, even when it is now empty (OP #696, Q6).
+  if (deps && t.prNumber && t.state !== 'merged') await retargetTaskPull(t, r, deps).catch((err) => console.error('retarget on join failed', (err as Error).message));
   return { ok: true };
 }
 
@@ -163,7 +207,7 @@ export async function moveTask(taskId: number, target: { featureId: number } | {
     if (!out.ok) return out;
   }
   if (!to) to = await createFeature(t.projectId, (target as { newTitle: string }).newTitle, actor);
-  const res = await addTask(to.id, taskId, actor);
+  const res = await addTask(to.id, taskId, actor, deps);
   if (!res.ok) return res;
   return { ok: true, featureId: to.id, revertedMerge: merged };
 }
@@ -173,7 +217,6 @@ export async function joinAtCreation(releaseId: number, taskId: number, userId: 
   const r = await getRelease(releaseId);
   const t = await getTask(taskId);
   if (!r || !t) return fail('No such feature or task.');
-  if (r.solo) return fail('A solo feature holds only its own task.');
   if (r.projectId !== t.projectId) return fail('A feature belongs to one project, and this task is in another.');
   if (r.state !== 'open') return fail('This feature is not open, so no task can join it.');
   if (r.stage !== 'building') return fail('This feature is on staging, so no task can join it. Move it Back to Building first.');
@@ -182,8 +225,8 @@ export async function joinAtCreation(releaseId: number, taskId: number, userId: 
   return { ok: true };
 }
 
-/** Back to "not in a feature" (a solo feature again when features are on). */
-export async function removeTask(taskId: number, actor: Actor): Promise<Outcome> {
+/** Out of this feature; every task lives in one, so it gets a feature of its own, named after it. The old one stays until the owner acts. */
+export async function removeTask(taskId: number, actor: Actor, deps: Pick<EngineDeps, 'git'> | null = null): Promise<Outcome> {
   const rtask = await getReleaseTask(taskId);
   const t = await getTask(taskId);
   if (!rtask || !t) return fail('This task is not in a feature.');
@@ -192,8 +235,8 @@ export async function removeTask(taskId: number, actor: Actor): Promise<Outcome>
   const r = await getRelease(rtask.releaseId);
   await removeTaskFromRelease(taskId);
   if (r) await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'task_removed', taskId, actorUserId: actor.userId });
-  if (r?.solo) await updateRelease(r.id, { state: 'closed' });
-  else await ensureSoloRelease(taskId, actor.userId);
+  const own = await featureFor(taskId, null, actor.userId, deps);
+  if (deps && t.prNumber && t.state !== 'merged') await retargetTaskPull(t, own, deps).catch((err) => console.error('retarget on leave failed', (err as Error).message));
   return { ok: true };
 }
 
@@ -227,7 +270,15 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
   const repo = repoOf(project);
   const base = project.defaultBranch;
   await deps.git.ensureBranch(repo, r.branch, base);
-  const pr = await deps.git.openPull(repo, t.branch, r.branch, `${t.ref}: ${t.title} into feature #${r.number}`, `Merges ${t.ref} into feature #${r.number} (${r.title}).${reason ? `\n\nReason: ${reason}` : ''}`);
+  // OP #696: a task has one pull request and it already targets the feature branch; it is merged as it is. A task whose PR still
+  // points elsewhere is pointed at the feature first; one with no PR (an older path) gets one now.
+  let pr: { number: number; url?: string };
+  if (t.prNumber) {
+    await deps.git.retargetPull?.(repo, t.prNumber, r.branch);
+    pr = { number: t.prNumber };
+  } else {
+    pr = await deps.git.openPull(repo, t.branch, r.branch, `${t.ref}: ${t.title} into feature #${r.number}`, `Merges ${t.ref} into feature #${r.number} (${r.title}).${reason ? `\n\nReason: ${reason}` : ''}`);
+  }
   const approver = actor.member.agent ? 'OpenPocket agent' : `user ${actor.userId}`;
   const msg = mergeMessage({ taskRef: t.ref, taskTitle: t.title, featureNumber: r.number, reason, approvedBy: [approver] });
   const merged = await deps.git.mergePull(repo, pr.number, msg.title, `${msg.body}${msg.body ? '\n' : ''}${approvedByTrailers([approver])}`.trim());
@@ -340,9 +391,9 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   return startGoingOut(r, project, actor, deps, reason);
 }
 
-/** The checks of the feature branch head (a solo feature is its one task, which passed its own checks). Null: nothing to wait for. */
+/** The checks of the feature branch head: the full run on the whole branch, for every feature (OP #696). Null: nothing to wait for. */
 async function checksGate(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, deps: EngineDeps): Promise<FeatureChecksGate | null> {
-  if (r.solo || !deps.git.checks) return null;
+  if (!deps.git.checks) return null;
   const repo = repoOf(project);
   const head = await deps.git.headSha(repo, r.branch);
   if (!head) return null;
@@ -381,7 +432,7 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
     }
     await updateRelease(r.id, { prNumber: pr.number, mergeSha: merged.sha ?? null, deploySha: merged.sha ?? null, targetBranch: target, prodState: 'deploying', stagingState: null, stagingRequestedAt: null });
     if (r.stagingState === 'on_staging') await startNextForStaging(r.projectId, deps, actor); // the slot is free: the next feature goes in
-    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'deployed', actorUserId: actor?.userId ?? null, reason, body: r.solo ? 'One-task feature deploy.' : null });
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'deployed', actorUserId: actor?.userId ?? null, reason, body: null });
     return { ok: true, sha: merged.sha ?? null };
   } catch (err) {
     await updateRelease(r.id, { state: 'open', goingOutAt: null });
@@ -410,7 +461,7 @@ export async function releaseLive(releaseId: number, deps: EngineDeps): Promise<
 export async function startWaitingFeatures(projectId: number, deps: EngineDeps): Promise<number[]> {
   const project = await getProject(projectId);
   if (!project) return [];
-  const waiting = (await listReleases(projectId, { includeSolo: true })).filter((x) => x.state === 'open' && x.goOutRequestedAt)
+  const waiting = (await listReleases(projectId)).filter((x) => x.state === 'open' && x.goOutRequestedAt)
     .sort((a, b) => Date.parse(a.goOutRequestedAt!) - Date.parse(b.goOutRequestedAt!) || a.id - b.id);
   const started: number[] = [];
   for (const queued of waiting) {
@@ -498,7 +549,7 @@ export async function requestStaging(releaseId: number, actor: Actor, deps: Engi
   if (r.state !== 'open' || r.stage !== 'building') return fail(r.stagingState === 'on_staging' ? 'This feature is already on staging.' : 'This feature is not building any more.');
   const held = nextHeldBy(await listReleaseTasks(r.id));
   if (held) return fail(held);
-  const all = await listReleases(r.projectId, { includeSolo: true });
+  const all = await listReleases(r.projectId);
   const busy = stagingBlocker(all, r.id);
   if (busy || !(await claimStagingSlot(r.id, r.projectId))) {
     await updateRelease(r.id, { stagingState: 'queued', stagingRequestedAt: new Date() });
@@ -541,7 +592,7 @@ export async function startNextForStaging(projectId: number, deps: EngineDeps, a
   const project = await getProject(projectId);
   if (!project) return null;
   for (let guard = 0; guard < 5; guard++) { // a feature that fails to merge gives up its place, the one behind it tries
-    const next = nextForStaging(await listReleases(projectId, { includeSolo: true }));
+    const next = nextForStaging(await listReleases(projectId));
     if (!next || !(await claimStagingSlot(next.id, projectId))) return null;
     const res = await mergeToStaging((await getRelease(next.id))!, project, actor, deps, null);
     if (res.ok) {

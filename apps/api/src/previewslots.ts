@@ -35,12 +35,12 @@ export async function versionTasks(projectId: number): Promise<VersionTask[]> {
 
 // The project's open features as the host rules see them: how many tasks are merged in, whether any of them is visual.
 export async function featuresForHost(projectId: number): Promise<FeatureForHost[]> {
-  const { rows } = await pool.query<{ id: string; number: number; title: string; branch: string; head_sha: string | null; state: FeatureForHost['state']; solo: boolean; pr_number: number | null; merged: string; visual: boolean }>(
-    `SELECT r.id, r.number, r.title, r.branch, r.head_sha, r.state, r.solo, r.pr_number,
+  const { rows } = await pool.query<{ id: string; number: number; title: string; branch: string; head_sha: string | null; state: FeatureForHost['state']; pr_number: number | null; merged: string; visual: boolean }>(
+    `SELECT r.id, r.number, r.title, r.branch, r.head_sha, r.state, r.pr_number,
             (SELECT count(*) FROM release_tasks rt WHERE rt.release_id = r.id AND rt.state = 'in_feature') AS merged,
             COALESCE((SELECT bool_or(t.needs_preview IS TRUE) FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id WHERE rt.release_id = r.id AND rt.state = 'in_feature'), FALSE) AS visual
-       FROM releases r WHERE r.project_id = $1 AND NOT r.solo AND r.state IN ('open','going_out') ORDER BY r.number DESC LIMIT 50`, [projectId]);
-  return rows.map((r) => ({ id: Number(r.id), number: r.number, title: r.title, branch: r.branch, headSha: r.head_sha, state: r.state, solo: r.solo, mergedTasks: Number(r.merged), needsPreview: r.visual, hasBranch: r.head_sha !== null || r.pr_number !== null }));
+       FROM releases r WHERE r.project_id = $1 AND r.state IN ('open','going_out') ORDER BY r.number DESC LIMIT 50`, [projectId]);
+  return rows.map((r) => ({ id: Number(r.id), number: r.number, title: r.title, branch: r.branch, headSha: r.head_sha, state: r.state, mergedTasks: Number(r.merged), needsPreview: r.visual, hasBranch: r.head_sha !== null || r.pr_number !== null }));
 }
 
 async function taskVersions(projectId: number): Promise<VersionTask[]> {
