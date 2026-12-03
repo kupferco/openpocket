@@ -84,3 +84,10 @@ test('featureapi lists every feature: no solo filter is left', async () => {
   const src = readFileSync(new URL('./featureapi.ts', import.meta.url).pathname.replace('/dist/', '/src/'), 'utf8');
   assert.equal(/includeSolo|\.solo\b/.test(src), false);
 });
+
+test('OP #707: delete counts open tasks only, and the message names them', () => {
+  assert.equal(deleteGate({ state: 'open', taskCount: 0 }).allowed, true);
+  const g = deleteGate({ state: 'open', taskCount: 1 });
+  assert.equal(g.allowed, false);
+  assert.doesNotMatch(g.why, /Take them out first/);
+});
