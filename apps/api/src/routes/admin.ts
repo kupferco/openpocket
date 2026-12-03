@@ -1377,7 +1377,7 @@ admin.post('/tasks/:id/feature/reject', act(async (id, body, sc) => ({ text: awa
 admin.post('/tasks/:id/feature/take-out', act(async (id, body, sc) => ({ text: await sc.features.takeOut(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/put-back', act(async (id, _b, sc) => ({ text: await sc.features.putBack(id) })));
 admin.post('/tasks/:id/feature/move', act(async (id, body, sc) => ({ text: await sc.features.moveTask(id, (body ?? {}) as { featureId?: unknown; newTitle?: unknown }) })));
-admin.post('/tasks/:id/feature/leave', act(async (id, _b, sc) => ({ text: await sc.features.leave(id) })));
+admin.post('/tasks/:id/feature/leave', act(async (id, body, sc) => ({ text: await sc.features.leave(id, typeof (body as { featureId?: unknown } | null)?.featureId === 'number' ? (body as { featureId: number }).featureId : null) })));
 admin.put('/projects/:id/feature-rules', act(async (id, body, sc) => ({
   rules: await sc.features.setRules(id, {
     useStaging: typeof body.useStaging === 'boolean' ? body.useStaging : undefined,

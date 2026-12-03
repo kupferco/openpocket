@@ -460,7 +460,7 @@ export function FeaturePicker({ projectId, value, onChange }: { projectId: numbe
     <>
       <label>Feature
         <select value={value} onChange={(e) => { const v = Number(e.target.value); if (v === NEW_FEATURE) setMake(true); else onChange(v); }}>
-          <option value={0}>None (goes to prod on its own)</option>
+          <option value={0}>None (a feature named after the task is made)</option>
           {items.map((f) => <option key={f.id} value={f.id}>{f.ref} {f.title}</option>)}
           <option value={NEW_FEATURE}>+ New feature…</option>
         </select>
@@ -494,13 +494,13 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
     <div className="ft-sel">
       <label>Feature
         <select value={inFeature?.id ?? 0} disabled={tf.live || inFeature?.state === 'in_feature'} onChange={(e) => void change(Number(e.target.value))}>
-          <option value={0}>None (goes to prod on its own)</option>
+          <option value={0}>No feature (only for a closed task)</option>
           {inFeature && !items.some((i) => i.id === inFeature.id) && <option value={inFeature.id}>{inFeature.ref} {inFeature.title}</option>}
           {items.map((f) => <option key={f.id} value={f.id}>{f.ref} {f.title}</option>)}
         </select>
       </label>
       <p className="ft-note">
-        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature yet. Pick one, or it gets one named after the task.'}
+        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature. Pick one to move it in.'}
       </p>
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>
