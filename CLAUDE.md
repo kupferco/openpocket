@@ -140,7 +140,7 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   green; the run's check job shows as Checking (`prod_state` `checking`), Going live is the deploy job. Mark as live is refused while a run is active (confirmed `override` for a stuck
   deploy); in-flight merged cards have Stop the deploy. Every delivery is in `webhook_log`. `stage_durations` gives the typical time per stage; twice that triggers one live read in
   `checkStuck` (`liveReadIfSlow`), fixed deadlines stay as upper bounds. Contract check: `GET /contract`, MCP `check_project_contract`, sweep `project contracts` (repairs the webhook itself).
-- **Direct deploy, train off by default** (OP #648, part 2 of plan #645; `directdeploy.ts` pure rules, `enqueueProd` / `supersedeDeploys` / `soloGoOut` / `releaseProdLock` in `service.ts`,
+- **Direct deploy, train off by default** (OP #648, part 2 of plan #645; `directdeploy.ts` pure rules, `enqueueProd` / `supersedeDeploys` / `releaseProdLock` in `service.ts`,
   setting `train_enabled`, MCP `set_project_train` / `release_prod_lock`). Off for every project (and Viber): an approved task boards its own batch with window 0 and goes through the same merge step
   (`durableMerge`), so History, `deploy_sha` and Live read the same rows. In turn, one deploy each (waiting tasks are held as "deploy after"); a new task while a CODE deploy runs replaces it (batch
   released as `superseded`, push runs cancelled, its tasks go Live with the newer deploy of main); a database or workflow deploy is never stopped midway and the next one waits for it (heaviness is task
@@ -247,8 +247,8 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   that asks for a key or token; `guides.test.ts` fails when one has no guide, a guide is unlisted, or a `GuideLink` points at nothing. The Dockerfile copies `docs/guides`.
   Terms: org > workspace > project. Not yet: the Codex tick box and key field in the first run (guide written), screenshots inside the guides.
 - **Features engine** (OP #555, part 1 of plan #554; `releases.ts` pure rules, `releaseengine.ts`, `releasewire.ts`, `repos/releases.ts`, tables `releases`, `release_tasks`, `release_events`,
-  `tasks.release_id`). The UI says Feature, code and tables say release. **Always on for every project, no switch (OP #669, `backfillSoloReleases`).** Every
-  task is in a feature; one made without a choice is a solo feature (a feature of one, hidden in the list, one kind of deploy). Approving a task into a feature merges its branch into
+  `tasks.release_id`). The UI says Feature, code and tables say release. **Always on for every project, no switch (OP #669, `backfillFeatures`).** Every
+  task is in a feature, diagnosis and planning too (OP #696, plan #694, `featureFor`): one made without a choice gets a feature named after it, listed like any other; its PR targets the feature branch (`retargetPull`), tasks from a plan share the plan's feature, empty features stay until the owner acts. Approving a task into a feature merges its branch into
   `release/<n>-<slug>` with a merge commit (a real PR task branch to feature branch, never squash); reject keeps the task listed (greyed, Put back in); Take out reverts the merge commit
   (exact only when it is the branch head, else the conflict resolver, then the owner); the whole-feature revert adds a revert commit and reopens the feature as Building. Several features
   may be open, one goes out at a time (`claimGoingOut`, queue in request order, `releaseLive` starts the next). Every approve/reject takes an optional reason; a comment is one history row and

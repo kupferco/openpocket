@@ -425,6 +425,16 @@ export async function productionNeedsApproval(repo: Repo): Promise<boolean | nul
   return hasRequiredReviewers(body?.protection_rules);
 }
 
+// Squash merge, for a pull request that only adds a document (plan or diagnosis): one tidy commit on main.
+export async function squashMergePull(repo: Repo, number: number, commitTitle: string, commitBody?: string): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
+  const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
+    method: 'PUT',
+    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),
+  });
+  const message = body?.message ?? `GitHub answered ${status}`;
+  return { ok: status === 200, message, sha: body?.sha, conflict: (status === 405 || status === 409) && /conflict|not mergeable/i.test(message) };
+}
+
 // A merge commit, not a squash: the same commits may already be on the
 // staging branch, and keeping them lets main merge back into staging cleanly.
 export async function mergePull(
@@ -717,6 +727,20 @@ export async function createPull(
   const existing = await findPull(repo, head);
   if (existing) return { number: existing.number, url: existing.url };
   throw new Error(`Couldn't open the pull request: ${res.body?.errors?.[0]?.message ?? res.body?.message ?? res.status}`);
+}
+
+// Points an open pull request at another base branch (OP #696: a task's PR targets its feature branch). The base GitHub
+// answers with is returned, so the caller knows nothing was left on the wrong branch. Already there: no change.
+export async function retargetPull(repo: Repo, number: number, base: string): Promise<{ ok: boolean; base: string | null; changed?: boolean; message?: string }> {
+  const cur = await gh<{ base?: { ref?: string }; state?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`);
+  if (cur.status === 200 && cur.body.base?.ref === base) return { ok: true, base, changed: false };
+  if (cur.status === 200 && cur.body.state && cur.body.state !== 'open') return { ok: false, base: cur.body.base?.ref ?? null, message: 'The pull request is not open.' };
+  const { status, body } = await gh<{ base?: { ref?: string }; message?: string; errors?: { message?: string }[] }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ base }),
+  });
+  if (status !== 200) return { ok: false, base: null, message: body?.errors?.[0]?.message ?? body?.message ?? String(status) };
+  return { ok: body.base?.ref === base, base: body.base?.ref ?? null, changed: true };
 }
 
 // A pull request that isn't a task's (onboarding rules): same branch -> reuse the open one.

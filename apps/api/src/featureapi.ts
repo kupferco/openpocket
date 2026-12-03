@@ -37,7 +37,7 @@ export interface FeatureTaskView {
   waitsForOwner: boolean;
 }
 export interface FeatureView {
-  id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string; solo: boolean;
+  id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
   tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
@@ -107,7 +107,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const tasks = await listReleaseTasks(r.id);
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      solo: r.solo, tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+      tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
   };
@@ -164,13 +164,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const at = ids.indexOf(cur);
     const nextId = ids[at + 1];
     const held = r.state === 'open' ? nextHeldBy(rts) : null;
-    const all = await listReleases(r.projectId, { includeSolo: true });
+    const all = await listReleases(r.projectId);
     const busy = all.find((x) => x.state === 'going_out' && x.id !== r.id);
     const queued = r.state === 'open' && r.goOutRequestedAt && busy;
     const ahead = r.state === 'open' && r.goOutRequestedAt && busy ? { id: busy.id, number: busy.number, title: busy.title } : null;
     const live = await githubFacts(r, project);
     const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
-    const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, solo: x.solo, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
+    const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
     const myPos = queue.rows.find((m) => m.mine)?.position ?? 0;
     const first = queue.rows.filter((q) => q.position !== null && !q.mine && q.position < myPos);
     let warning: string | null = null;
@@ -183,7 +183,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return {
       ...(await view(r, project.name, project.code)),
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
-      deleteGate: deleteGate({ state: r.state, solo: r.solo, taskCount: rts.length }),
+      deleteGate: deleteGate({ state: r.state, taskCount: rts.length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks,
@@ -214,7 +214,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
 
   return {
     resolve,
-    /** Features of one project, or of all the user's projects. Solo features are hidden. */
+    /** Features of one project, or of all the user's projects. Every feature is listed. */
     list: async (projectId?: number): Promise<FeatureView[]> => {
       const projects = projectId ? [await sc.requireProject(projectId)] : await listProjects(userId, orgId);
       const out: FeatureView[] = [];
@@ -222,25 +222,25 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       return out;
     },
     get: detail,
-    /** The tasks of a project that could join a feature: active, not live, in no feature yet (or only in their own solo feature). */
+    /** The tasks of a project that could join a feature: active, not live, in a feature with no other task. */
     candidates: async (projectId: number): Promise<{ taskId: number; ref: string; title: string }[]> => {
       await sc.requireProject(projectId);
       const out: { taskId: number; ref: string; title: string }[] = [];
       for (const t of await listTasks({ projectId, activeOnly: true, userId, orgId })) {
         const cur = await releaseOfTask(t.id);
-        if (cur && !cur.solo) continue;
-        if (cannotJoin({ id: t.id, projectId: t.projectId, state: t.state, prodState: t.prodState, runActive: t.runActive, followups: t.followups.length, releaseId: cur?.id ?? null }, { id: 0, projectId, state: 'open', solo: false })) continue;
+        if (cur && cur.state === 'open' && (await listReleaseTasks(cur.id)).length > 1) continue;
+        if (cannotJoin({ id: t.id, projectId: t.projectId, state: t.state, prodState: t.prodState, runActive: t.runActive, followups: t.followups.length, releaseId: cur?.id ?? null }, { id: 0, projectId, state: 'open' })) continue;
         out.push({ taskId: t.id, ref: t.ref, title: t.title });
       }
       return out;
     },
-    /** The feature a task is in (null when it is in none or only in its own solo feature), for the task drawer. */
+    /** The feature a task is in (every task has one), for the task drawer. */
     ofTask: async (taskId: number) => {
       const t = await sc.requireTask(taskId);
       const r = await releaseOfTask(taskId);
       const rt = r ? await getReleaseTask(taskId) : null;
       const live = t.prodState === 'live';
-      return { feature: r && !r.solo ? { id: r.id, number: r.number, ref: featureRef((await getProject(r.projectId))?.code, r.number), title: r.title, state: rt?.state ?? null } : null, solo: Boolean(r?.solo), live, locked: live ? 'This task is already live, so it can no longer join a feature.' : null };
+      return { feature: r ? { id: r.id, number: r.number, ref: featureRef((await getProject(r.projectId))?.code, r.number), title: r.title, state: rt?.state ?? null } : null, live, locked: live ? 'This task is already live, so it can no longer join a feature.' : null };
     },
     create: async (projectId: number, title: string, taskIds: number[] = []): Promise<FeatureView> => {
       const role = await need(projectId, 'feature.manage', 'make a feature');
@@ -256,13 +256,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     addTask: async (featureId: number, taskId: number) => {
       const r = await feature(featureId);
       await sc.requireTask(taskId);
-      done(await engine.addTask(r.id, taskId, await actor(r.projectId, await need(r.projectId, 'feature.manage', 'add a task to a feature'))));
+      done(await engine.addTask(r.id, taskId, await actor(r.projectId, await need(r.projectId, 'feature.manage', 'add a task to a feature')), await realDeps()));
       return `Added to feature ${await label(r)}.`;
     },
     /** A task leaves its feature (it is then a normal task going to prod on its own). Not for merged tasks: that is Take out. */
     leave: async (taskId: number) => {
       const { release } = await taskFeature(taskId);
-      done(await engine.removeTask(taskId, await actor(release.projectId, await need(release.projectId, 'feature.manage', 'move a task out of a feature'))));
+      done(await engine.removeTask(taskId, await actor(release.projectId, await need(release.projectId, 'feature.manage', 'move a task out of a feature')), await realDeps()));
       return 'It is no longer in a feature: it goes to prod on its own.';
     },
     approve: async (taskId: number, reason?: unknown) => {
@@ -313,7 +313,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     remove: async (featureId: number) => {
       const r = await feature(featureId);
       await need(r.projectId, 'feature.manage', 'delete a feature');
-      const g = deleteGate({ state: r.state, solo: r.solo, taskCount: (await listReleaseTasks(r.id)).length });
+      const g = deleteGate({ state: r.state, taskCount: (await listReleaseTasks(r.id)).length });
       if (!g.allowed) bad(g.why);
       if (!(await deleteRelease(r.id))) bad('The feature has a task now. Take it out first.');
       return `Feature #${r.number} is deleted.`;
@@ -357,7 +357,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const r = await feature(featureId);
       const role = await need(r.projectId, 'feature.approve', 'send a feature out first');
       if (r.state !== 'open') bad('Only an open feature can go first.');
-      const asked = (await listReleases(r.projectId, { includeSolo: true })).filter((x) => x.id !== r.id && x.state === 'open' && x.goOutRequestedAt).map((x) => x.goOutRequestedAt);
+      const asked = (await listReleases(r.projectId)).filter((x) => x.id !== r.id && x.state === 'open' && x.goOutRequestedAt).map((x) => x.goOutRequestedAt);
       if (!r.goOutRequestedAt) done(await engine.goOut(r.id, await actor(r.projectId, role), await realDeps(), reason));
       const cur = await getRelease(r.id);
       if (cur?.state === 'open') await updateRelease(r.id, { goOutRequestedAt: frontOfQueue(asked, Date.now()) });
