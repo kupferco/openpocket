@@ -40,6 +40,8 @@ export interface FeatureTaskView {
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
   tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
+  /** True when the feature is empty and open, so Delete works (OP #704). */
+  deletable: boolean;
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
 }
@@ -108,7 +110,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const tasks = (await engine.markGone(await listReleaseTasks(r.id))).filter((x) => !x.gone);
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+      tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, taskCount: tasks.length }).allowed,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
   };
