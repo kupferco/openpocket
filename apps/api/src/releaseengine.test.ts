@@ -9,7 +9,7 @@ const url = process.env.TEST_DATABASE_URL;
 const sql = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const actor = { userId: 1, member: { userId: 1, agent: false, role: 'contributor', riskLimit: null, kinds: null, legs: null, canOverride: null } as Member };
 
-test('features engine: solo features, approve, reject, put back, take out, one at a time, revert, comments', { skip: !url }, async () => {
+test('features engine: every task in a feature, approve, reject, put back, take out, one at a time, revert, comments', { skip: !url }, async () => {
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const dbName = 'op_555_engine';
@@ -32,13 +32,12 @@ test('features engine: solo features, approve, reject, put back, take out, one a
 
     // ---- no switch: features work for a project that never set anything (OP #669)
 
-    // ---- a task with no feature is a solo feature, hidden in the Features list
-    const solo = (await eng.ensureSoloRelease(t4))!;
-    assert.ok(solo.solo);
-    assert.equal((await repo.releaseOfTask(t4))?.id, solo.id);
-    assert.equal((await eng.ensureSoloRelease(t4))!.id, solo.id, 'idempotent');
-    assert.deepEqual(await repo.listReleases(1), []);
-    assert.equal((await repo.listReleases(1, { includeSolo: true })).length, 1);
+    // ---- every task lives in a feature, named after it and listed like any other (OP #696)
+    const own = await eng.featureFor(t4, null);
+    assert.equal((await repo.releaseOfTask(t4))?.id, own.id);
+    assert.equal(own.title, 'four');
+    assert.equal((await eng.featureFor(t4, null)).id, own.id, 'idempotent');
+    assert.equal((await repo.listReleases(1)).length, 1);
 
     // ---- a fake GitHub
     const calls: string[] = [];
@@ -62,7 +61,7 @@ test('features engine: solo features, approve, reject, put back, take out, one a
     // ---- a feature of several tasks
     const A = await eng.createFeature(1, 'Checkout flow', actor, [t1, t2]);
     assert.equal(A.branch, `release/${A.number}-checkout-flow`);
-    assert.equal(A.number, 2, 'numbers are per project; the solo feature was 1');
+    assert.equal(A.number, 2, 'numbers are per project; the task own feature was 1');
     assert.equal((await repo.listReleaseTasks(A.id)).length, 2);
     assert.ok((await eng.addTask(A.id, t3, actor)).ok);
     assert.equal((await eng.addTask(A.id, t3, actor)).ok, false, 'already in this feature');
@@ -106,7 +105,7 @@ test('features engine: solo features, approve, reject, put back, take out, one a
     const held = await eng.goOut(A.id, actor, deps);
     assert.ok(!held.ok && /still waiting/.test(held.reason));
     assert.ok((await eng.removeTask(t3, actor)).ok);
-    assert.equal((await repo.releaseOfTask(t3))?.solo, true, 'back to a feature of one');
+    assert.ok(await repo.releaseOfTask(t3), 'back in a feature of its own');
 
     // ---- no lock of ours (OP #669): a second feature goes out right after the first; GitHub queues the deploys
     const B = await eng.createFeature(1, 'Second', actor, [t3]);
