@@ -2,7 +2,7 @@ import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
 // OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
@@ -265,7 +265,7 @@ export function blockerLines(tasks: Task[]): string[] {
   return [...by.values()].map((b) => `${b.project} previews blocked: add ${b.secrets.join(', ')}, affects ${b.ids.sort((x, y) => x - y).join(', ')}`);
 }
 
-export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'to_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task';
+export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'to_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task' | 'approve_feature';
 
 export const ACTION_LABEL: Record<ActionKey, string> = {
   deploy_prod: 'Approve',
@@ -298,6 +298,7 @@ export const ACTION_LABEL: Record<ActionKey, string> = {
   deploy_after_fix: 'Deploy after another task',
   retry_checks: 'Re-run the failed checks',
   fix_task: 'Turn into fix task',
+  approve_feature: APPROVE_INTO_FEATURE_LABEL,
 };
 
 // The kind chip: what the owner is asked to do. Falls back to the older change type for
@@ -402,8 +403,22 @@ export function nextAction(t: Task): string {
 
 // Real actions that make sense right now, the primary one first. The primary
 // matches the "Awaiting approval: …" pill.
+// OP #705: a task in an open feature never gets a button that merges to main: its approve is the shared into-feature label (merges into the
+// feature branch only, `approveDecision` in taskrules.ts), or nothing when it is already in, rejected or taken out.
+const APPROVE_KEYS: ActionKey[] = ['deploy_prod', 'promote', 'deploy_staging'];
+export const approveFor = (t: Task) => approveDecision(t.feature, ACTION_LABEL.deploy_prod);
+function approveRewritten(t: Task, keys: ActionKey[]): ActionKey[] {
+  const d = approveFor(t);
+  if (d.target === 'main') return keys;
+  const out: ActionKey[] = [];
+  for (const k of keys) {
+    if (!APPROVE_KEYS.includes(k)) out.push(k);
+    else if (d.show && !out.includes('approve_feature')) out.push('approve_feature');
+  }
+  return out;
+}
 export function actionsFor(t: Task): ActionKey[] {
-  const keys = workActions(t);
+  const keys = approveRewritten(t, workActions(t));
   // Scheduled after others: it can be released or taken out of the chain, and goes back to where it was.
   if (t.state === 'awaiting' && t.schedulePrevState) keys.splice(keys.indexOf('edit_deps') + 1, 0, 'unschedule');
   else if (canSchedule(t)) keys.push('run_after');

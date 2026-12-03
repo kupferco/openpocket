@@ -8,7 +8,7 @@ import { TableChips, TaskTable, type TableRow } from './TaskTable';
 import { FEATURE_COLUMNS, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
-import { moveTargets, moveNote, type TaskFeatureInfo } from '../../api/src/taskrules';
+import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import './features.css';
@@ -97,7 +97,7 @@ function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | n
     return {
       task, grey, status: grey ? <Chip>{STATE_TEXT[rt.state]}</Chip> : undefined,
       actions: <>
-        {rt.actions.includes('approve') && <Btn primary small onClick={() => onAct(rt, 'approve')}>Approve into feature</Btn>}
+        {rt.actions.includes('approve') && <Btn primary small onClick={() => onAct(rt, 'approve')}>{APPROVE_INTO_FEATURE_LABEL}</Btn>}
         {rt.actions.includes('reject') && <Btn small onClick={() => onAct(rt, 'reject')}>Reject</Btn>}
         {rt.actions.includes('take_out') && <Btn small danger onClick={() => onAct(rt, 'take_out')}>Take out</Btn>}
         {rt.actions.includes('put_back') && <Btn small onClick={() => onAct(rt, 'put_back')}>Put back in</Btn>}
@@ -411,7 +411,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           {!f.solo && <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />}
         </aside>
       </div>
-      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm="Approve into feature" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
+      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
       {ask?.kind === 'reject' && ask.task && <ReasonSheet title={`Reject ${ask.task.ref}`} intro="Nothing merges. It stays listed here, greyed out, and can be put back in." confirm="Reject" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'reject', r))} />}
       {ask?.kind === 'take_out' && ask.task && <ReasonSheet title={`Take ${ask.task.ref} out`} intro="This reverts its merge and re-runs the checks." confirm="Take out" danger onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'take-out', r))} />}
       {ask?.kind === 'next' && f.next && <ReasonSheet title={f.next.label} intro={f.rules.useStaging ? 'The feature moves on one stage.' : 'The feature goes to prod for everyone, as one deploy.'} confirm={f.next.label} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureMove(f.id, 'next', r))} />}

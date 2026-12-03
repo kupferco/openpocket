@@ -183,6 +183,22 @@ export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' |
   if (i.state === 'waiting') return readyForFeatureReview(i) ? ['approve', 'reject'] : [];
   return i.state === 'in_feature' ? ['take_out'] : ['put_back'];
 }
+// OP #705: THE rule for a task's main approve button on every screen (task window, Tasks table, feature page). A task in an open feature
+// can only be approved INTO that feature (target 'feature': its branch merges into the feature branch, never main); only the feature's own
+// Approve takes the feature to main. Screens read this for label, line and target; no screen writes "Approve" for such a task itself.
+export const APPROVE_INTO_FEATURE_LABEL = 'Approve into feature';
+export type ApproveTarget = 'feature' | 'main';
+/** The feature a task lives in is still open (not Live): the task's own button cannot ship anything to main. */
+export const inOpenFeature = (f: Pick<TaskFeatureInfo, 'stageLabel'> | null | undefined): boolean => Boolean(f) && f!.stageLabel !== 'Live';
+export const approveIntoFeatureLine = (f: Pick<TaskFeatureInfo, 'ref' | 'number'>): string => `Merges into feature ${f.ref ?? `#${f.number}`}, goes live when the feature does`;
+export interface ApproveDecision { show: boolean; target: ApproveTarget; label: string | null; line: string | null }
+/** `legacyLabel` is the task's real label when it has no feature (a legacy task). `ownerState` is the task's place in the feature. */
+export function approveDecision(f: Pick<TaskFeatureInfo, 'stageLabel' | 'taskState' | 'ref' | 'number'> | null | undefined, legacyLabel: string): ApproveDecision {
+  if (!f || !inOpenFeature(f)) return { show: true, target: 'main', label: legacyLabel, line: null };
+  // Already merged into the feature, rejected or taken out: nothing to approve from the task's own button.
+  if (f.taskState !== 'waiting') return { show: false, target: 'feature', label: null, line: null };
+  return { show: true, target: 'feature', label: APPROVE_INTO_FEATURE_LABEL, line: approveIntoFeatureLine(f) };
+}
 // The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
 export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
 
