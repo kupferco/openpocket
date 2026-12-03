@@ -7,7 +7,7 @@ import { can, type Action, type Role } from './permissions.js';
 import { principalFor, roleOnProject } from './orgs.js';
 import { getProject, listProjects, type Project } from './repos/projects.js';
 import { getTask, listTasks, type Task } from './repos/tasks.js';
-import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
 import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
@@ -18,7 +18,7 @@ import { trackedFiles } from './repos/taskfiles.js';
 import { deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { checkTitle, renamedLine } from './rename.js';
-import { cannotJoin, nextHeldBy, stagePath, type ChecksMode, type ReleaseTaskState } from './releases.js';
+import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
 export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
   building: { label: 'Building', note: 'Tasks are being added and approved into the feature.' },
@@ -105,7 +105,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
   };
 
   const view = async (r: Release, projectName: string, code: string | null): Promise<FeatureView> => {
-    const tasks = await listReleaseTasks(r.id);
+    const tasks = (await engine.markGone(await listReleaseTasks(r.id))).filter((x) => !x.gone);
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
@@ -148,6 +148,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const project = (await getProject(r.projectId))!;
     const fs = await engine.featureSettings(r.projectId);
     const rts = await listReleaseTasks(r.id);
+    const openRts = await engine.markGone(rts);
     const tasks: FeatureTaskView[] = [];
     for (const rt of rts) {
       const t = await getTask(rt.taskId);
@@ -164,7 +165,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const cur = r.state === 'live' ? 'live' : ids.includes(r.stage) ? r.stage : 'building';
     const at = ids.indexOf(cur);
     const nextId = ids[at + 1];
-    const held = r.state === 'open' ? nextHeldBy(rts) : null;
+    const held = r.state === 'open' ? nextHeldBy(openRts) : null;
     const all = await listReleases(r.projectId);
     const busy = all.find((x) => x.state === 'going_out' && x.id !== r.id);
     const queued = r.state === 'open' && r.goOutRequestedAt && busy;
@@ -184,7 +185,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return {
       ...(await view(r, project.name, project.code)),
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
-      deleteGate: deleteGate({ state: r.state, taskCount: rts.length }),
+      deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks,
@@ -260,11 +261,16 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       done(await engine.addTask(r.id, taskId, await actor(r.projectId, await need(r.projectId, 'feature.manage', 'add a task to a feature')), await realDeps()));
       return `Added to feature ${await label(r)}.`;
     },
-    /** A task leaves its feature (it is then a normal task going to prod on its own). Not for merged tasks: that is Take out. */
-    leave: async (taskId: number) => {
-      const { release } = await taskFeature(taskId);
-      done(await engine.removeTask(taskId, await actor(release.projectId, await need(release.projectId, 'feature.manage', 'move a task out of a feature')), await realDeps()));
-      return 'It is no longer in a feature: it goes to prod on its own.';
+    /**
+     * A task leaves its feature (OP #707). Never makes one: a closed or archived task ends with no feature, nothing deploys; an open
+     * task needs an existing feature to move to (`toFeatureId`). Not for merged tasks: that is Take out.
+     */
+    leave: async (taskId: number, toFeatureId?: number | null) => {
+      const { task, release } = await taskFeature(taskId);
+      const role = await need(release.projectId, 'feature.manage', 'move a task out of a feature');
+      if (toFeatureId) { const dest = await feature(toFeatureId); if (dest.projectId !== release.projectId) bad('A feature belongs to one project, and this task is in another.'); }
+      done(await engine.removeTask(taskId, await actor(release.projectId, role), await realDeps(), toFeatureId ?? null));
+      return taskIsGone(task) ? 'It is out of the feature and has no feature now. It is closed, so nothing deploys.' : 'Moved to the feature you picked. It waits there for approval.';
     },
     approve: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
@@ -314,9 +320,12 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     remove: async (featureId: number) => {
       const r = await feature(featureId);
       await need(r.projectId, 'feature.manage', 'delete a feature');
-      const g = deleteGate({ state: r.state, taskCount: (await listReleaseTasks(r.id)).length });
+      const rows = await engine.markGone(await listReleaseTasks(r.id));
+      const g = deleteGate({ state: r.state, taskCount: rows.filter((x) => !x.gone).length });
       if (!g.allowed) bad(g.why);
-      if (!(await deleteRelease(r.id))) bad('The feature has a task now. Take it out first.');
+      // Closed and archived tasks never hold a feature: they leave it (ending with no feature) and the empty feature goes.
+      for (const x of rows.filter((y) => y.gone)) await removeTaskFromRelease(x.taskId);
+      if (!(await deleteRelease(r.id))) bad('The feature has an open task now. Move it to another feature first.');
       return `Feature #${r.number} is deleted.`;
     },
     /** Stop checks: cancels the runs on the feature branch and takes the go-out request back. The feature stays Building. */

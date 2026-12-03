@@ -67,3 +67,10 @@ test('frontOfQueue is one millisecond before the earliest ask', () => {
   assert.equal(frontOfQueue(['2026-01-01T09:00:00.500Z', null], 0).toISOString(), '2026-01-01T09:00:00.499Z');
   assert.equal(frontOfQueue([], 5).getTime(), 5);
 });
+
+test('OP #707: delete counts open tasks only, and the message names them', () => {
+  assert.equal(deleteGate({ state: 'open', taskCount: 0 }).allowed, true);
+  const g = deleteGate({ state: 'open', taskCount: 1 });
+  assert.equal(g.allowed, false);
+  assert.doesNotMatch(g.why, /Take them out first/);
+});
