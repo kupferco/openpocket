@@ -626,6 +626,14 @@ export function scope(userId: number, orgId?: number) {
       rerunPreview: byTask(service.rerunPreview),
       requestFullCheck: byTask(service.requestFullCheck),
       setPreviewChoice: byTask(service.setPreviewChoice),
+      // OP #702: one rename for tasks (features have `features.rename`); owner, admin and project admin.
+      renameTask: async (id: number, title: unknown) => {
+        const t = await task(id);
+        const p = await principalFor(userId, orgId);
+        const role = p ? await roleOnProject(p, t.projectId) : null;
+        if (role === null || !can(role, 'rename')) throw new Error("Your role on this project can't rename tasks: only owners and admins can.");
+        return service.renameTask(id, title);
+      },
       setChecksChoice: byTask(setChecksChoice),
       answerHostOffline: byTask(answerHostOffline),
       answerStartFailure: byTask(answerStartFailure),

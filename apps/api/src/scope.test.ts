@@ -117,6 +117,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/rerun-preview': ['svc.rerunPreview'],
   'POST /tasks/:id/full-check': ['svc.requestFullCheck'],
   'POST /tasks/:id/preview-choice': ['svc.setPreviewChoice'],
+  'POST /tasks/:id/rename': ['svc.renameTask'], 'POST /features/:id/rename': ['features.rename'], 'mcp:rename_task': ['svc.renameTask'],
   'POST /tasks/:id/checks-mode': ['svc.setChecksChoice'],
   'POST /tasks/:id/host-offline': ['svc.answerHostOffline'],
   'POST /tasks/:id/start-failure': ['svc.answerStartFailure'],
@@ -368,6 +369,7 @@ test('every scope function the matrix names is probed against another user', { s
       'svc.resetStaging': () => rejects(B.svc.resetStaging(projectA, true)),
       'svc.approveSchema': () => rejects(B.svc.approveSchema(projectA, 'prod', '1234')),
       'svc.editBacklogTask': async () => { await rejects(B.svc.editBacklogTask(1, { title: 'x' })); await rejects(B.svc.editBacklogTask(2, { projectId: 1 })); },
+      'svc.renameTask': () => rejects(B.svc.renameTask(1, 'x')),
       'svc.setTaskDependencies': async () => { await rejects(B.svc.setTaskDependencies(1, [])); await rejects(B.svc.setTaskDependencies(2, [{ task_id: 1 }])); },
     };
     // OP #496: orgs. B has an org of one; A's org, workspaces, members and projects stay out of reach.
@@ -430,6 +432,7 @@ test('every scope function the matrix names is probed against another user', { s
       'features.move': () => refused(B.features.move(999999, 'next')),
       'features.revert': () => refused(B.features.revert(999999)),
       'features.comment': () => refused(B.features.comment(999999, 'x')),
+      'features.rename': () => refused(B.features.rename(999999, 'x')),
       'features.setRules': () => refused(B.features.setRules(1, { useStaging: true })),
     });
     // Functions that take (taskId, ...rest): B with A's task id is NotFound, before anything runs.

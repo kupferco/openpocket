@@ -37,6 +37,7 @@ const PATHS: Record<string, string> = {
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 13a7.5 7.5 0 0 0 0-2l2-1.5-2-3.5-2.3 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4L10.6 6a7.5 7.5 0 0 0-1.7 1l-2.3-1-2 3.5 2 1.5a7.5 7.5 0 0 0 0 2l-2 1.5 2 3.5 2.3-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.3 1 2-3.5z',
   board: 'M4 5h5v14H4zM10.5 5h4v9h-4zM16 5h4v6h-4z',
   plus: 'M12 5v14M5 12h14',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
   chev: 'M9 5l7 7-7 7',
   down: 'M6 9l6 6 6-6',
@@ -209,7 +210,7 @@ export function Empty({ icon, title, text, action }: { icon: string; title: stri
 }
 
 // One modal for everything: same width, title and X, optional tabs, fixed height from the top, the body scrolls. No footer.
-export function Modal({ title, eyebrow, onClose, tabs, tab, onTab, children }: { title: string; eyebrow?: ReactNode; onClose: () => void; tabs?: string[]; tab?: string; onTab?: (t: string) => void; children: ReactNode }) {
+export function Modal({ title, titleNode, eyebrow, onClose, tabs, tab, onTab, children }: { title: string; /** Replaces the plain title text, e.g. an inline rename. */ titleNode?: ReactNode; eyebrow?: ReactNode; onClose: () => void; tabs?: string[]; tab?: string; onTab?: (t: string) => void; children: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k);
@@ -221,7 +222,7 @@ export function Modal({ title, eyebrow, onClose, tabs, tab, onTab, children }: {
       <div className="tm-scrim full">
         <div className="tm-modal" role="dialog" aria-modal="true" aria-label={title}>
           <button type="button" className="tm-backbtn" onClick={onClose}><Icon n="back" size={20} />Back</button>
-          <div className="tm-heading">{eyebrow && <small className="tm-eyebrow">{eyebrow}</small>}<h1 className="tm-large">{title}</h1></div>
+          <div className="tm-heading">{eyebrow && <small className="tm-eyebrow">{eyebrow}</small>}<h1 className="tm-large">{titleNode ?? title}</h1></div>
           {tabs && tab && onTab && <Tabs tabs={tabs} tab={tab} onTab={onTab} />}
           <div className="tm-mbody">{children}</div>
         </div>
@@ -231,7 +232,7 @@ export function Modal({ title, eyebrow, onClose, tabs, tab, onTab, children }: {
   return (
     <div className="tm-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="tm-modal" role="dialog" aria-modal="true" aria-label={title}>
-        <header><div className="tm-heading">{eyebrow && <small className="tm-eyebrow">{eyebrow}</small>}<h2>{title}</h2></div><IconBtn n="x" tip="Close" onClick={onClose} /></header>
+        <header><div className="tm-heading">{eyebrow && <small className="tm-eyebrow">{eyebrow}</small>}<h2>{titleNode ?? title}</h2></div><IconBtn n="x" tip="Close" onClick={onClose} /></header>
         {tabs && tab && onTab && <Tabs tabs={tabs} tab={tab} onTab={onTab} />}
         <div className="tm-mbody">{children}</div>
       </div>

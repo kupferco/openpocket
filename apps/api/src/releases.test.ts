@@ -6,7 +6,7 @@ import { can } from './permissions.js';
 import { getDef, parseSetting, resolveSettings } from './settings.js';
 import {
   afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanReason, featureCommentEvent, featureCommentsBrief, featureRevertPlan,
-  mergeMessage, nextHeldBy, nextStage, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan,
+  mergeMessage, nextHeldBy, nextStage, notifyCommentTo, previousStage, releaseBranch, stagePath, takeOutPlan, taskIsGone,
   type ApproveIntoInput,
 } from './releases.js';
 
@@ -127,4 +127,24 @@ test('guards: merges are merge commits, comments start no run and send no push, 
   assert.ok(!/from '\.\/service\.js'/.test(eng));
   // every state change of a feature is a table of kinds, not ad-hoc strings
   assert.ok(!/DROP TABLE|DROP COLUMN/i.test(read('schema.sql').split('Features engine (OP #555')[1] ?? 'DROP TABLE'));
+});
+
+// OP #707: closed and archived tasks never hold a feature back.
+test('a closed or archived task is gone; nothing else is', () => {
+  assert.equal(taskIsGone({ state: 'closed' }), true);
+  assert.equal(taskIsGone({ state: 'pr_open', archiveOverride: 'archived' }), true);
+  assert.equal(taskIsGone({ state: 'pr_open', archiveOverride: 'active' }), false);
+  assert.equal(taskIsGone({ state: 'pr_open' }), false);
+});
+
+test('a gone task never counts as waiting and never says take them out', () => {
+  assert.equal(nextHeldBy([{ state: 'waiting', gone: true }, { state: 'in_feature' }]), null);
+  assert.match(nextHeldBy([{ state: 'waiting', gone: true }]) ?? '', /No task is in this feature yet/);
+  assert.match(nextHeldBy([{ state: 'waiting', gone: true }, { state: 'waiting' }]) ?? '', /^1 task still waiting/);
+});
+
+test('a closed task can leave a feature at any time; a running open one still cannot', () => {
+  assert.equal(cannotLeave({ runActive: true, followups: 1, state: 'closed' }, 'waiting'), null);
+  assert.equal(cannotLeave({ runActive: false, followups: 0, state: 'pr_open', archiveOverride: 'archived' }, 'waiting'), null);
+  assert.match(cannotLeave({ runActive: true, followups: 0, state: 'working' }, 'waiting') ?? '', /running/);
 });

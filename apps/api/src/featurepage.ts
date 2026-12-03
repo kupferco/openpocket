@@ -84,12 +84,17 @@ export function headerPill(stageLabel: string, box: GoingOutBox | null, state: R
 
 export interface DeleteGate { allowed: boolean; why: string }
 
-/** Delete is one button at a time: enabled for an empty open feature, otherwise disabled with the reason. Any task, even a rejected or taken-out one, blocks it. */
+/** Delete is one button at a time: enabled for an empty open feature, otherwise disabled with the reason. Any open task blocks it, even a rejected or taken-out one; closed and archived tasks do not (`taskCount` counts open ones). */
 export function deleteGate(f: { state: ReleaseState; taskCount: number }): DeleteGate {
   if (f.state === 'going_out') return { allowed: false, why: 'Delete is blocked while the feature is going out.' };
   if (f.state !== 'open') return { allowed: false, why: `Delete is blocked: the feature is ${f.state}. Its history stays.` };
-  if (f.taskCount > 0) return { allowed: false, why: `Delete is blocked while the feature has ${plural(f.taskCount, 'task')}. Take them out first.` };
+  if (f.taskCount > 0) return { allowed: false, why: `Delete is blocked while the feature has ${plural(f.taskCount, 'task')}. Move them to another feature first.` };
   return { allowed: true, why: 'Asks you to confirm first. Nothing else changes.' };
+}
+
+/** The empty features: nothing in them, so the owner may delete them (never automatic, OP #704). Merged or closed ones keep their history. */
+export function emptyFeatures<T extends { tasksTotal: number; state: string }>(list: T[]): T[] {
+  return list.filter((f) => f.tasksTotal === 0 && f.state === 'open');
 }
 
 // ---- Release queue ----------------------------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ import {
   stagingPullTitle, stagingRevertTitle, type FeatureStageEvent, type StageEventKind,
 } from './staging.js';
 import {
-  afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, cleanFeatureComment, cleanReason, featureCommentEvent, featureRevertPlan,
+  afterFeatureRevert, canApproveIntoFeature, cannotJoin, cannotLeave, taskIsGone, cleanFeatureComment, cleanReason, featureCommentEvent, featureRevertPlan,
   featureRevertTitle, mergeMessage, nextHeldBy, releaseBranch, revertTitle, taskFeatureTitle, takeOutPlan,
   type ChecksMode, type ChecksResult, type FeatureCommentEvent,
 } from './releases.js';
@@ -225,18 +225,32 @@ export async function joinAtCreation(releaseId: number, taskId: number, userId: 
   return { ok: true };
 }
 
-/** Out of this feature; every task lives in one, so it gets a feature of its own, named after it. The old one stays until the owner acts. */
-export async function removeTask(taskId: number, actor: Actor, deps: Pick<EngineDeps, 'git'> | null = null): Promise<Outcome> {
+/** The feature's task rows, each marked `gone` when its task is closed or archived (OP #707). Gone tasks never count as waiting. */
+export async function markGone<T extends { taskId: number }>(rts: T[]): Promise<(T & { gone: boolean })[]> {
+  const out: (T & { gone: boolean })[] = [];
+  for (const rt of rts) { const t = await getTask(rt.taskId); out.push({ ...rt, gone: t ? taskIsGone(t) : true }); }
+  return out;
+}
+
+/**
+ * Out of this feature (OP #707). Never makes a feature: a closed or archived task just leaves and ends with no feature, nothing
+ * deploys. An open task must be moved to an existing feature the owner picks (`toFeatureId`), else it is refused and asked to pick.
+ */
+export async function removeTask(taskId: number, actor: Actor, deps: EngineDeps | null = null, toFeatureId?: number | null): Promise<Outcome> {
   const rtask = await getReleaseTask(taskId);
   const t = await getTask(taskId);
   if (!rtask || !t) return fail('This task is not in a feature.');
-  const why = cannotLeave({ runActive: t.runActive, followups: t.followups.length, state: t.state }, rtask.state);
+  const why = cannotLeave({ runActive: t.runActive, followups: t.followups.length, state: t.state, archiveOverride: t.archiveOverride }, rtask.state);
   if (why) return fail(why);
+  if (!taskIsGone(t)) {
+    if (!toFeatureId) return fail('Every task lives in a feature. Pick the existing feature to move it to; nothing is made for it.');
+    if (!deps) return fail('Moving a task needs GitHub access here.');
+    const moved = await moveTask(taskId, { featureId: toFeatureId }, actor, deps);
+    return moved.ok ? { ok: true } : moved;
+  }
   const r = await getRelease(rtask.releaseId);
   await removeTaskFromRelease(taskId);
   if (r) await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'task_removed', taskId, actorUserId: actor.userId });
-  const own = await featureFor(taskId, null, actor.userId, deps);
-  if (deps && t.prNumber && t.state !== 'merged') await retargetTaskPull(t, own, deps).catch((err) => console.error('retarget on leave failed', (err as Error).message));
   return { ok: true };
 }
 
@@ -368,7 +382,7 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   if (!project) return fail('No such project.');
   if (r.state !== 'open') return fail(r.state === 'going_out' ? 'This feature is already going out.' : `This feature is ${r.state}.`);
   const tasks = await listReleaseTasks(r.id);
-  const held = nextHeldBy(tasks);
+  const held = nextHeldBy(await markGone(tasks));
   if (held) return fail(held);
   const fs = await featureSettings(r.projectId);
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
@@ -547,7 +561,7 @@ export async function requestStaging(releaseId: number, actor: Actor, deps: Engi
   if (!fs.useStaging) return fail('This project does not use staging. Next goes straight to prod.');
   if (r.stagingState === 'queued') return fail('This feature already waits for staging.');
   if (r.state !== 'open' || r.stage !== 'building') return fail(r.stagingState === 'on_staging' ? 'This feature is already on staging.' : 'This feature is not building any more.');
-  const held = nextHeldBy(await listReleaseTasks(r.id));
+  const held = nextHeldBy(await markGone(await listReleaseTasks(r.id)));
   if (held) return fail(held);
   const all = await listReleases(r.projectId);
   const busy = stagingBlocker(all, r.id);

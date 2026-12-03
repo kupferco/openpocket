@@ -17,7 +17,7 @@ export const RELEASE_TASK_STATES = ['waiting', 'in_feature', 'rejected', 'taken_
 export type ReleaseTaskState = (typeof RELEASE_TASK_STATES)[number];
 export const RELEASE_EVENT_KINDS = [
   'task_approved', 'task_rejected', 'task_taken_out', 'task_put_back', 'task_added', 'task_removed', 'merge_conflict',
-  'qa_approved', 'qa_sent_back', 'moved', 'to_staging', 'deployed', 'live', 'reverted', 'reopened', 'comment', 'stopped', 'went_first',
+  'qa_approved', 'qa_sent_back', 'moved', 'to_staging', 'deployed', 'live', 'reverted', 'reopened', 'comment', 'stopped', 'went_first', 'renamed',
 ] as const;
 export type ReleaseEventKind = (typeof RELEASE_EVENT_KINDS)[number];
 
@@ -94,8 +94,9 @@ export function cannotJoin(t: JoinTaskView, r: JoinReleaseView): string | null {
 }
 
 /** Leaving a feature (or moving to another) needs the same quiet, and the task must not be merged into the branch (use Take out then). */
-export function cannotLeave(t: Pick<JoinTaskView, 'runActive' | 'followups' | 'state'>, rt: ReleaseTaskState): string | null {
+export function cannotLeave(t: Pick<JoinTaskView, 'runActive' | 'followups' | 'state'> & { archiveOverride?: string | null }, rt: ReleaseTaskState): string | null {
   if (rt === 'in_feature') return 'This task is merged into the feature. Take it out first.';
+  if (taskIsGone(t)) return null;
   if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued') return 'This task is running or queued right now, so it can not move yet.';
   return null;
 }
@@ -166,8 +167,12 @@ export function previousStage(r: Rules, current: string): string | null {
   return i > 0 ? p[i - 1]! : null;
 }
 
-/** Next is held while tasks wait for a decision. Rejected and taken-out tasks never block it. */
-export function nextHeldBy(tasks: { state: ReleaseTaskState }[]): string | null {
+/** OP #707: a closed or archived task is gone. It never counts as waiting, never blocks Next or Delete and is not in "N of M tasks in". */
+export const taskIsGone = (t: { state: string; archiveOverride?: string | null }): boolean => t.state === 'closed' || t.archiveOverride === 'archived';
+
+/** Next is held while tasks wait for a decision. Rejected, taken-out and gone (closed, archived) tasks never block it. */
+export function nextHeldBy(tasks: { state: ReleaseTaskState; gone?: boolean }[]): string | null {
+  tasks = tasks.filter((t) => !t.gone);
   const waiting = tasks.filter((t) => t.state === 'waiting').length;
   if (waiting) return `${waiting} task${waiting === 1 ? '' : 's'} still waiting, decide ${waiting === 1 ? 'it' : 'them'} first or leave ${waiting === 1 ? 'it' : 'them'} out.`;
   if (!tasks.some((t) => t.state === 'in_feature')) return 'No task is in this feature yet.';
