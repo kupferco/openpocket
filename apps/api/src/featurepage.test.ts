@@ -35,15 +35,13 @@ test('header pill falls back to the stage', () => {
   assert.equal(headerPill('Live', null, 'live').tone, 'plain');
 });
 
-test('delete is blocked by any task, going out, and solo; allowed when empty and open', () => {
-  assert.equal(deleteGate({ state: 'open', solo: false, taskCount: 0 }).allowed, true);
-  assert.match(deleteGate({ state: 'open', solo: false, taskCount: 3 }).why, /blocked while the feature has 3 tasks/);
-  assert.equal(deleteGate({ state: 'going_out', solo: false, taskCount: 0 }).allowed, false);
-  assert.equal(deleteGate({ state: 'open', solo: true, taskCount: 1 }).allowed, false);
-  assert.equal(deleteGate({ state: 'open', solo: true, taskCount: 0 }).allowed, true);
+test('delete is blocked by any task and going out; allowed when empty and open', () => {
+  assert.equal(deleteGate({ state: 'open', taskCount: 0 }).allowed, true);
+  assert.match(deleteGate({ state: 'open', taskCount: 3 }).why, /blocked while the feature has 3 tasks/);
+  assert.equal(deleteGate({ state: 'going_out', taskCount: 0 }).allowed, false);
 });
 
-const q = (o: Partial<QueueFeature> & { id: number }): QueueFeature => ({ number: o.id, title: `F${o.id}`, state: 'open', prodState: null, solo: false, goingOutAt: null, goOutRequestedAt: null, deploySha: null, createdAt: '2026-01-01T00:00:00Z', ...o });
+const q = (o: Partial<QueueFeature> & { id: number }): QueueFeature => ({ number: o.id, title: `F${o.id}`, state: 'open', prodState: null, goingOutAt: null, goOutRequestedAt: null, deploySha: null, createdAt: '2026-01-01T00:00:00Z', ...o });
 
 test('queue: deploying one first, this feature second with Go first, latest live last', () => {
   const v = releaseQueue([q({ id: 22, state: 'going_out', prodState: 'deploying', goingOutAt: '2026-01-01T09:00:00Z' }), q({ id: 21 }), q({ id: 5, state: 'live', prodState: 'live' })], 21);
@@ -72,17 +70,17 @@ test('frontOfQueue is one millisecond before the earliest ask', () => {
 
 test('the empty-features view lists exactly the empty open features, solo or not', () => {
   const l = [
-    { id: 1, state: 'open', tasksTotal: 0, solo: false },
-    { id: 2, state: 'open', tasksTotal: 1, solo: true },
-    { id: 3, state: 'open', tasksTotal: 0, solo: true },
-    { id: 4, state: 'live', tasksTotal: 0, solo: false },
-    { id: 5, state: 'open', tasksTotal: 2, solo: false },
+    { id: 1, state: 'open', tasksTotal: 0 },
+    { id: 2, state: 'open', tasksTotal: 1 },
+    { id: 3, state: 'open', tasksTotal: 0 },
+    { id: 4, state: 'live', tasksTotal: 0 },
+    { id: 5, state: 'open', tasksTotal: 2 },
   ];
   assert.deepEqual(emptyFeatures(l).map((f) => f.id), [1, 3]);
 });
 
-test('featureapi lists solo features: no list call leaves them out', async () => {
+test('featureapi lists every feature: no solo filter is left', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('./featureapi.ts', import.meta.url).pathname.replace('/dist/', '/src/'), 'utf8');
-  assert.equal(/listReleases\((?:p|pr)\.id\)/.test(src), false);
+  assert.equal(/includeSolo|\.solo\b/.test(src), false);
 });

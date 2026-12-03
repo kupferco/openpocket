@@ -85,8 +85,7 @@ export function headerPill(stageLabel: string, box: GoingOutBox | null, state: R
 export interface DeleteGate { allowed: boolean; why: string }
 
 /** Delete is one button at a time: enabled for an empty open feature, otherwise disabled with the reason. Any task, even a rejected or taken-out one, blocks it. */
-export function deleteGate(f: { state: ReleaseState; solo: boolean; taskCount: number }): DeleteGate {
-  if (f.solo && f.taskCount > 0) return { allowed: false, why: 'A one-task feature is removed with its task.' };
+export function deleteGate(f: { state: ReleaseState; taskCount: number }): DeleteGate {
   if (f.state === 'going_out') return { allowed: false, why: 'Delete is blocked while the feature is going out.' };
   if (f.state !== 'open') return { allowed: false, why: `Delete is blocked: the feature is ${f.state}. Its history stays.` };
   if (f.taskCount > 0) return { allowed: false, why: `Delete is blocked while the feature has ${plural(f.taskCount, 'task')}. Take them out first.` };
@@ -101,7 +100,7 @@ export function emptyFeatures<T extends { tasksTotal: number; state: string }>(l
 // ---- Release queue ----------------------------------------------------------------------------------------------------
 
 export interface QueueFeature {
-  id: number; number: number; title: string; state: ReleaseState; prodState: string | null; solo: boolean;
+  id: number; number: number; title: string; state: ReleaseState; prodState: string | null;
   goingOutAt: string | null; goOutRequestedAt: string | null; deploySha: string | null; createdAt: string;
 }
 export interface QueueRow {
@@ -130,10 +129,10 @@ export function releaseQueue(all: QueueFeature[], thisId: number, now = Date.now
     const first = line[0]!;
     return { note: idx === 0 ? 'starting' : `waiting for #${first.number}`, pill: null };
   };
-  line.forEach((x, i) => { const n = noteOf(x, i); rows.push({ position: i + 1, id: x.id, number: x.number, title: x.title, mine: x.id === thisId, note: n.note, pill: n.pill, automatic: x.solo }); });
+  line.forEach((x, i) => { const n = noteOf(x, i); rows.push({ position: i + 1, id: x.id, number: x.number, title: x.title, mine: x.id === thisId, note: n.note, pill: n.pill, automatic: false }); });
   if (me && !line.some((x) => x.id === me.id) && me.state === 'open') rows.push({ position: line.length + 1, id: me.id, number: me.number, title: me.title, mine: true, note: 'not approved yet', pill: null, automatic: false });
   const live = all.filter((x) => x.state === 'live').sort((a, b) => t(b.createdAt) - t(a.createdAt) || b.id - a.id)[0];
-  if (live) rows.push({ position: null, id: live.id, number: live.number, title: live.title, mine: live.id === thisId, note: 'went live', pill: { label: 'Live', tone: 'plain' }, automatic: live.solo });
+  if (live) rows.push({ position: null, id: live.id, number: live.number, title: live.title, mine: live.id === thisId, note: 'went live', pill: { label: 'Live', tone: 'plain' }, automatic: false });
   const idx = rows.findIndex((r) => r.mine && r.position !== null);
   const head = rows[0];
   void now;
