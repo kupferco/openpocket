@@ -579,6 +579,12 @@ export async function listTransitions(taskId: number): Promise<TransitionLogRow[
   return rows.map((r) => ({ field: r.field, from: r.from_state, to: r.to_state, cause: r.cause, actor: r.actor, at: r.at }));
 }
 
+// Only the title: the ref, branch and PR stay. Tells open pages at once.
+export async function setTaskTitle(id: number, title: string): Promise<void> {
+  await pool.query('UPDATE tasks SET title = $2, updated_at = now() WHERE id = $1', [id, title]);
+  publishTask(id);
+}
+
 // Tells open web pages this task changed. Never fails the caller.
 function publishTask(id: number): void {
   void getTask(id)

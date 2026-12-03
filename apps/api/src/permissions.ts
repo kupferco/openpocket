@@ -39,6 +39,8 @@ export const PERMISSIONS = {
   'steer_task': NOT_VIEWER,
   'stop_task': NOT_VIEWER,
   'close_task': NOT_VIEWER,
+  // OP #702: change the title of a task or feature (never its ref, branch or PR).
+  'rename': PROJECT_MANAGERS,
   'answer_plan': NOT_VIEWER,
   // Approving is decided by the approval rules; the role only says who may be named at all.
   'be_named_approver': [...NOT_VIEWER, 'qa'],

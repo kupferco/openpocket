@@ -1095,6 +1095,24 @@ function build(sc: Scope): McpServer {
   );
 
   server.registerTool(
+    'rename_task',
+    {
+      title: 'Rename a task',
+      description:
+        'Gives a task a new title (by ref like OP-12). Only the title changes: the ref, branch and pull request keep their names. ' +
+        'History gets one row "Renamed from X to Y". Owner and admin only. To rename a feature use rename_feature.',
+      inputSchema: { task_id: taskIdArg(), title: z.string() },
+    },
+    async ({ task_id, title }) => {
+      try {
+        return text(await sc.svc.renameTask(task_id, title));
+      } catch (err) {
+        return text(`Couldn't rename it: ${(err as Error).message}`);
+      }
+    },
+  );
+
+  server.registerTool(
     'add_task_comment',
     {
       title: 'Add a comment to a task',
@@ -1354,6 +1372,13 @@ function build(sc: Scope): McpServer {
     'After a feature went out: adds one commit that undoes it and deploys the previous state. The feature reopens as Building with its tasks and History intact. Confirm with the person first.',
     { feature_id: featureIdArg(), reason: reasonField },
     ({ feature_id, reason }) => sc.features.revert(feature_id, reason),
+  );
+  featureTool(
+    'rename_feature',
+    'Rename a feature',
+    'Changes only the title of a feature (by ref like OP-F31). The ref, number and branch never change; History gets one row "Renamed from X to Y". Owner and admin only.',
+    { feature_id: featureIdArg(), title: z.string() },
+    ({ feature_id, title }) => sc.features.rename(feature_id, title),
   );
   featureTool(
     'comment_on_feature',
