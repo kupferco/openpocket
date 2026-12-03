@@ -1390,7 +1390,7 @@ function build(sc: Scope): McpServer {
   featureTool(
     'set_project_train',
     'Switch the prod train on or off for a project',
-    'Off (the default for every project): an approved task goes to prod by itself as a feature of one; GitHub queues the deploys and none is cancelled. On: the old train batches approved tasks. Refused while a batch is in flight.',
+    'Off (the default for every project): an approved task goes to prod by itself through its own feature; GitHub queues the deploys and none is cancelled. On: the old train batches approved tasks. Refused while a batch is in flight.',
     { project: z.string(), train: z.boolean().describe('true = batch approved tasks on the train, false = each task deploys by itself') },
     async ({ project, train }) => {
       const p = await sc.projects.find(project);

@@ -4,7 +4,7 @@ import type { ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releas
 
 export interface Release {
   id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
-  prNumber: number | null; headSha: string | null; solo: boolean; stagingState: string | null; prodState: string | null;
+  prNumber: number | null; headSha: string | null; stagingState: string | null; prodState: string | null;
   targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: string | null; createdAt: string; runsMachine: string | null; runsAgent: string | null;
 }
 export interface ReleaseTask { id: number; releaseId: number; taskId: number; state: ReleaseTaskState; mergeSha: string | null; mergedAt: string | null; position: number }
@@ -18,7 +18,7 @@ const num = (v: string | number | null): number | null => (v === null ? null : N
 function rel(r: Row): Release {
   return {
     id: Number(r.id), projectId: Number(r.project_id), number: r.number, title: r.title, state: r.state, stage: r.stage, branch: r.branch,
-    prNumber: r.pr_number, headSha: r.head_sha, solo: r.solo, stagingState: r.staging_state, prodState: r.prod_state, targetBranch: r.target_branch,
+    prNumber: r.pr_number, headSha: r.head_sha, stagingState: r.staging_state, prodState: r.prod_state, targetBranch: r.target_branch,
     mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!, runsMachine: r.runs_machine ?? null, runsAgent: r.runs_agent ?? null,
   };
 }
@@ -36,13 +36,13 @@ export async function releaseOfTask(taskId: number, q: Q = pool): Promise<Releas
 }
 
 // Several people can create at once: the unique (project, number) index decides and the loser tries the next number.
-export async function createRelease(projectId: number, title: string, opts: { solo?: boolean; userId?: number | null; branchFor: (n: number) => string; targetBranch?: string | null }): Promise<Release> {
+export async function createRelease(projectId: number, title: string, opts: { userId?: number | null; branchFor: (n: number) => string; targetBranch?: string | null }): Promise<Release> {
   for (let attempt = 0; ; attempt++) {
     try {
       const { rows } = await pool.query(
-        `INSERT INTO releases (project_id, number, title, branch, solo, created_by_user_id, target_branch)
-         SELECT $1, COALESCE(MAX(number), 0) + 1, $2, '', $3, $4, $5 FROM releases WHERE project_id = $1 RETURNING *`,
-        [projectId, title, opts.solo ?? false, opts.userId ?? null, opts.targetBranch ?? null],
+        `INSERT INTO releases (project_id, number, title, branch, created_by_user_id, target_branch)
+         SELECT $1, COALESCE(MAX(number), 0) + 1, $2, '', $3, $4 FROM releases WHERE project_id = $1 RETURNING *`,
+        [projectId, title, opts.userId ?? null, opts.targetBranch ?? null],
       );
       const upd = await pool.query('UPDATE releases SET branch = $2 WHERE id = $1 RETURNING *', [rows[0]!.id, opts.branchFor(rows[0]!.number)]);
       return rel(upd.rows[0]);
@@ -74,9 +74,9 @@ export async function updateRelease(id: number, patch: Patch, q: Q = pool): Prom
   return rows[0] ? rel(rows[0]) : null;
 }
 
-/** Newest first. The Features list hides solo features (feature of one), so they are left out unless asked for. */
-export async function listReleases(projectId: number, opts: { includeSolo?: boolean } = {}): Promise<Release[]> {
-  const { rows } = await pool.query(`SELECT * FROM releases WHERE project_id = $1 ${opts.includeSolo ? '' : 'AND NOT solo'} ORDER BY number DESC`, [projectId]);
+/** Newest first. Every feature is listed (OP #696). */
+export async function listReleases(projectId: number): Promise<Release[]> {
+  const { rows } = await pool.query(`SELECT * FROM releases WHERE project_id = $1 ORDER BY number DESC`, [projectId]);
   return rows.map(rel);
 }
 
@@ -194,7 +194,7 @@ export async function projectsWithQueuedReleases(): Promise<number[]> {
 
 /**
  * OP #669 backfill: open tasks with no feature (made while the old switch was off). One at a time under an advisory lock,
- * so two instances starting together make one solo feature each task, and a second run finds nothing to do.
+ * so two instances starting together make one feature for each task, and a second run finds nothing to do.
  */
 export async function withBackfillLock<T>(fn: () => Promise<T>): Promise<T | null> {
   const c = await pool.connect();
@@ -203,6 +203,15 @@ export async function withBackfillLock<T>(fn: () => Promise<T>): Promise<T | nul
     if (!rows[0]?.ok) return null;
     try { return await fn(); } finally { await c.query(`SELECT pg_advisory_unlock(669001)`); }
   } finally { c.release(); }
+}
+
+/** Open tasks (not yet merged into their feature) whose pull request may still target the default branch: the retarget step checks each one. */
+export async function openTaskPullsOnDefaultBranch(): Promise<number[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id FROM tasks t JOIN release_tasks rt ON rt.task_id = t.id
+      WHERE t.pr_number IS NOT NULL AND t.state IN ('pr_open','working','failed','stopped','awaiting','no_changes','awaiting_push') AND rt.state <> 'in_feature'
+      ORDER BY t.id`);
+  return rows.map((r: Row) => Number(r.id));
 }
 
 export async function openTasksWithoutRelease(): Promise<number[]> {

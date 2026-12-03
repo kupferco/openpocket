@@ -368,7 +368,7 @@ export async function seed(pool: Pool, now = Date.now()): Promise<{ projects: nu
     // OP #558: the bakery has one open feature holding a task waiting, one merged in and one rejected (greyed, Put back in).
     {
       const bakery = ids.get('bakery')!;
-      await db.query(`DELETE FROM releases WHERE project_id = $1 AND NOT solo`, [bakery]);
+      await db.query(`DELETE FROM releases WHERE project_id = $1 `, [bakery]);
       const { rows: [rel] } = await db.query<{ id: string }>(`INSERT INTO releases (project_id, number, title, branch, target_branch) VALUES ($1, 1, 'Opening hours and menu', 'release/1-opening-hours-and-menu', 'main') RETURNING id`, [bakery]);
       const { rows: mine } = await db.query<{ id: string }>(`SELECT id FROM tasks WHERE project_id = $1 AND state NOT IN ('closed','merged','backlog') ORDER BY id LIMIT 3`, [bakery]);
       const states = ['in_feature', 'waiting', 'rejected'];

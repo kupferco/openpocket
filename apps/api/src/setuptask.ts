@@ -5,6 +5,7 @@
 import { createTask, updateTask } from './repos/tasks.js';
 import { SETUP_BRANCH } from './githubsignin.js';
 import { pool } from './db.js';
+import { featureFor } from './releaseengine.js';
 
 export const setupTaskTitle = (projectName: string): string => `Set up ${projectName}`;
 
@@ -19,6 +20,7 @@ export async function createSetupTask(projectId: number, projectName: string, pr
   if (had.rows[0]) return Number(had.rows[0].id);
   const plan = `Set up ${projectName} for OpenPocket: add the project marker and the stack rules for coding agents. Only documentation and a marker file; nothing runs.`;
   const t = await createTask(projectId, setupTaskTitle(projectName), plan, SETUP_BRANCH);
+  await featureFor(t.id, null, null).catch((err) => console.error('feature for the setup task failed', err));
   const hasPr = prUrl !== null;
   await updateTask(t.id, {
     state: 'pr_open',

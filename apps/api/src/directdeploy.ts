@@ -1,6 +1,6 @@
 // Direct deploy, train off (OP #648, OP #669). Pure rules, no I/O.
 //
-// With the project setting `train_enabled` off (the default) an approved task goes out as a feature of one. Nothing of ours
+// With the project setting `train_enabled` off (the default) an approved task goes out through its own feature. Nothing of ours
 // holds it back, stops another deploy or cancels a run: GitHub's `deploy-production` concurrency group queues the production
 // deploys of a project and never cancels one in progress (`prodconcurrency.test.ts` checks both workflow files). The
 // database/workflow gate stays a merge-time rule (`heavyDeployBlockers`).

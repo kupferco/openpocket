@@ -15,7 +15,7 @@ export async function featureInfoFor(taskIds: number[]): Promise<Map<number, Tas
     `SELECT t.id AS task_id, r.id, r.number, r.title, r.stage, r.project_id, (SELECT code FROM projects p WHERE p.id = r.project_id) AS code, mine.state,
             (SELECT COUNT(*) FROM release_tasks x WHERE x.release_id = r.id AND x.state = 'in_feature') AS n_in,
             (SELECT COUNT(*) FROM tasks y WHERE y.release_id = r.id) AS n_all
-       FROM tasks t JOIN releases r ON r.id = t.release_id AND NOT r.solo
+       FROM tasks t JOIN releases r ON r.id = t.release_id
        LEFT JOIN release_tasks mine ON mine.task_id = t.id
       WHERE t.id = ANY($1::bigint[])`, [taskIds]);
   const per = new Map<number, { machine: string; agent: string }>();
