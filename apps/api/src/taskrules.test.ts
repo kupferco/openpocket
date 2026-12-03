@@ -102,3 +102,22 @@ test('move note: warns about the revert for a merged task, else says nothing is 
   assert.equal(canMoveToAnotherFeature({ stageLabel: 'On staging' }), false);
   assert.equal(canMoveToAnotherFeature(null), false);
 });
+
+// OP #705: the approve label and target are decided here only.
+import { approveDecision, APPROVE_INTO_FEATURE_LABEL } from './taskrules.js';
+import { readFileSync } from 'node:fs';
+test('approveDecision: in an open feature the target is the feature, never main', () => {
+  const f = (stageLabel: string, taskState: string) => ({ stageLabel, taskState: taskState as 'waiting', ref: 'OP-F47', number: 47 });
+  const d = approveDecision(f('Building', 'waiting'), 'Approve');
+  assert.deepEqual([d.show, d.target, d.label], [true, 'feature', APPROVE_INTO_FEATURE_LABEL]);
+  assert.equal(d.line, 'Merges into feature OP-F47, goes live when the feature does');
+  for (const s of ['in_feature', 'rejected', 'taken_out']) assert.equal(approveDecision(f('On staging', s), 'Approve').show, false);
+  assert.equal(approveDecision(f('Live', 'in_feature'), 'Approve').target, 'main');
+  assert.deepEqual(approveDecision(null, 'Approve'), { show: true, target: 'main', label: 'Approve', line: null });
+});
+test('screens never write the "Approve into feature" label themselves', () => {
+  for (const file of ['../../web/src/features.tsx', '../../web/src/App.tsx', '../../web/src/tasks.ts']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.ok(!/['">]Approve into feature['"<]/.test(src.replace(/Approve \$\{[^`]*into the feature/g, '')), `${file} hard-codes the label`);
+  }
+});
