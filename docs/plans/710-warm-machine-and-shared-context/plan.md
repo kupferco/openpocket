@@ -7,9 +7,9 @@
 
 ## Summary
 
-Most of a warm machine already exists: the agent (`apps/agent/openpocket-agent.mjs`) keeps a bare mirror per project, a warm `node_modules` snapshot per lockfile and a preview worktree per version. What is missing is not the machine but three things on top of it: (1) a **task worktree that is reused and cleaned** instead of copied and never removed, (2) a **curated project memory** that every session starts from, so no session re-reads the whole repo, and (3) **checks that scale with the change**, decided by one rule table. I recommend **not** typing prompts into one endless interactive CLI. Use a **warm start plus a small, versioned project memory** (a file in the repo, rebuilt when main changes) and keep each task a fresh headless session. That gets most of the "long-lived context" benefit with none of the rot, security and billing problems of a never-ending thread. The connector is the agent that already exists (`npx -y <url>/agent.tgz pair`); the plan hardens it, it does not invent a second one.
+Most of a warm machine already exists: the agent (`apps/agent/openpocket-agent.mjs`) keeps a bare mirror per project, a warm `node_modules` snapshot per lockfile and a preview worktree per version. What is missing is not the machine but three things on top of it: (1) a **task worktree that is reused and cleaned** instead of copied and never removed, (2) a **curated project memory** that every session starts from, so no session re-reads the whole repo, and (3) **checks that scale with the change**, decided by one rule table. The owner has decided the context rule (round 3): **one agent session per feature, resumed across all of that feature's tasks; a new feature starts a fresh session; the only reset trigger is size.** It is built as a thin policy layer on what the coding CLI already has (session resume, automatic compaction, project memory files, prompt caching), not as a context engine, and it is still headless (`claude -p --resume`), not a typed-into terminal. A small versioned project memory file seeds a fresh session. Today every task starts a new CLI session, so section 3 lists what has to change, for the owner's own machine first and for cloud runs second. The connector is the agent that already exists (`npx -y <url>/agent.tgz pair`); the plan hardens it, it does not invent a second one.
 
-Recommended slice: three bigger tasks (warm workspace in the agent, project memory in the framework, change-sized checks), plus one pipeline task for the workflow side. Everything stays in central rules files (`taskrules.ts`, `placement.ts`, a new `projectmemory.ts`); screens only read from them.
+Recommended slice: bigger tasks (warm workspace in the agent, feature sessions plus project memory in the framework, change-sized checks), plus pipeline tasks for the workflow side. Everything stays in central rules files (`taskrules.ts`, `placement.ts`, a new `projectmemory.ts`); screens only read from them.
 
 ## 0. Correction of this round: what already exists and is NOT planned again
 
@@ -19,7 +19,7 @@ Verified in the code, so the rest of this plan only covers the gaps listed after
 - **Checks that scale: partly exists.** `fastmode.ts` gives `full` / `cheap` / `none` per project and per task, database and workflow tasks always full, the full run before staging or prod can never be turned off, and the choice reaches the machine session as `payload.checks`. `affected-tests.mjs` (OP #637) selects tests by import graph, and previews only run for visual changes (`previewrule.ts`). **Still missing:** `fastmode.ts` is a manual choice (a setting and a chip); nothing picks the level **from the size of the change**, the GitHub workflow does not read the level, and nothing measures minutes per merge. That is tasks 4 to 6, and they build on `fastmode.ts`, not beside it.
 - **Connector security that exists:** hashed credential, single-use pairing code, `allowed_projects` empty = none with `confirmSeesCode`, `machine.manage` = owner/admin, disable cancels queued and leased jobs, credential rotation (`repairMachine` makes the old credential fail), pull-only protocol (no inbound port), per-machine own logins, `ANTHROPIC_API_KEY` stripped in subscription mode.
 - **Security gaps, in order (second batch, Q5 and Q6):** (1) audit is a `console.log`, not stored; (2) the agent trusts the server about project scope (no agent-side refusal); (3) the session inherits the agent's full environment; (4) no tool profile; (5) no first-use approval per project on a machine; (6) updates are verified by a checksum from the same server (no signature); (7) "revoke" does not remove the credential and slots on the machine.
-- **Not existing, so planned:** warm task workspace reuse and cleanup (task worktrees are copied from a `node_modules` snapshot and never removed) and any context carried across tasks (each job is a fresh `claude -p`, no `--resume`, no memory file).
+- **Not existing, so planned:** warm task workspace reuse and cleanup (task worktrees are copied from a `node_modules` snapshot and never removed) and any context carried across tasks (each job is a fresh `claude -p`, no `--resume`, no memory file). `claudeArgs` (`openpocket-agent.mjs:1662`) is `-p <prompt> --model --output-format stream-json --verbose --allowedTools --max-turns 300`; the GitHub workflow runs `anthropics/claude-code-action@v1` with `claude_args` per step, also with no session carried. The job payload has no feature or session field.
 
 ## 1. Gap analysis: what exists versus what the model needs
 
@@ -46,7 +46,7 @@ I could not find a plan with the literal title "OP-F2" in `docs/plans/`; the con
 ### What the model needs, in short
 
 1. A **warm slot** per project on a machine: a worktree that stays checked out and installed, is reset (not recreated) per task, and is cleaned safely.
-2. A **project memory** every session starts with, rebuilt when main changes.
+2. **One session per feature**, resumed across its tasks (policy in `featuresession.ts`), with a **project memory** that seeds fresh sessions, rebuilt when main changes.
 3. A connector with a **narrow, audited, revocable** command surface.
 4. **Checks sized to the change**, one rule, measured.
 
@@ -63,6 +63,7 @@ A **slot** is a long-lived worktree of the project's mirror on a machine: `~/.op
 - **Disk budget.** Cap slots per project (default 2, at most the machine's capacity), evict the least recently used slot idle for 7 days, and a global cap (default 20 GB, a Machines-page setting). Today the budget is unlimited because task worktrees are never removed; the first step of the build is a one-off cleanup of ended tasks' worktrees.
 - **Warm awareness in placement.** `placement.ts` gets one more input: `warm: { projectId -> fresh | stale | cold }` reported in the heartbeat (`capabilities`/`load`, the same channel as `load.slots`). `fastest_finish` ranks a machine with a *fresh* slot above one that must clone. Pure rule, tested in `placement.test.ts`.
 - **Other stacks.** `.openpocket/project.json` gets an optional `warm` block: `install` (command), `keyFiles` (what to hash, default the lockfiles), `keepPaths` (what `git clean` keeps). Default is today's npm/pnpm/yarn behaviour. Python (`uv`, venv), Go (module cache) and system packages are declared, not guessed, so the framework works for every stack. The same declaration lets preview slots (OP #551) and task slots share one dependency cache per project instead of two.
+- **Slot per feature (from the session rule, section 3).** A resumed CLI session is found by working directory, so while a feature is open its tasks run in one slot path; the slot is released when the feature is Live. Cleanup between tasks resets the tree (`reset --hard`, `clean`), never the CLI's session store.
 - **Do not do.** Do not use the owner's own working folder (rule from #480 stays), and do not keep a dev server running per slot by default (previews already do that).
 
 ### What to reuse
@@ -71,17 +72,56 @@ A **slot** is a long-lived worktree of the project's mirror on a machine: `~/.op
 
 ## 3. Shared project context
 
-### Recommendation: a curated memory, not a long thread
+### Decided rule: one session per feature, size is the only reset
 
-Three options were weighed:
+Decided by the owner (round 3):
 
-| Option | Gain | Problem |
-|---|---|---|
-| A. One long-lived interactive CLI session per project, prompts typed in | Truest "developer in VS Code" feel; context never rebuilt | It grows until compaction, then forgets unpredictably; one bad turn poisons every task; two tasks in parallel cannot share a thread; the session is tied to one machine and one login; a human-style TUI is brittle to drive (prompts, permission dialogs, redraws) and cannot report structured usage, progress hooks or the exit signal the lease, stuck and billing code rely on; usage on a subscription grows with the thread (every turn re-reads it, cache or not). |
-| B. Fresh headless session per task, **plus a curated project memory** | Most of the saved tokens and time (no re-reading the repo), predictable, parallel, auditable, works with the existing job protocol, resumable per task | Memory has to be built and kept right (this section). |
-| C. `claude --resume <session>` per task thread | Follow-ups keep their own conversation | Per task only, not across tasks; sessions live on one machine, so a moved run loses it. Worth adding for follow-ups later. |
+- **One agent session per feature**, resumed for every task in that feature. Five tasks in a feature are one session, not five cold starts.
+- **A new feature starts a fresh session.**
+- **The only reset trigger is size.** When the context gets heavy: compact it, or start a fresh session seeded with a short project and feature summary.
+- **There is no "unrelated task" trigger.** A feature is by definition a group of related tasks. A task in the wrong feature is a human mistake, fixed by moving the task to the right feature (`add_task_to_feature`, `remove_task_from_feature`), not something the context policy handles. Moving a task simply means its next run resumes the other feature's session.
+- **No context engine.** Lean on what the coding CLI provides: session resume (`--resume <id>`), automatic compaction, project memory files (`CLAUDE.md`, `.openpocket/memory.md`) and prompt caching. OpenPocket owns only the thin policy layer: when to resume versus start fresh, what summary carries over, the size threshold, tuned from real token numbers.
+- It stays **headless** (`claude -p --resume <id> --output-format stream-json`). Typing into an interactive terminal is not needed for this: resume gives the same continuity and keeps the structured stream (progress hooks, usage, exit signal) that the lease, stuck and billing code rely on.
 
-Recommended: **B now, C for follow-ups as a later step**, A not built. A can be revisited only if measurement shows B's start-up reading is still the dominant cost (Q2).
+### The policy layer (all OpenPocket owns)
+
+A pure file `featuresession.ts` (next to `releases.ts`, tested like it), one function `sessionPlan(state, usage, settings) -> resume | fresh | compact`:
+
+- **Key:** `(feature id, machine)` for the owner's machine (a CLI session lives in `~/.claude` on one computer), `(feature id, runner = github)` for cloud. No feature means the task's own feature (every task has one, OP #696 `featureFor`), so the key always exists.
+- **Resume** when a stored session id exists for the key, is not marked heavy, and the machine is the same.
+- **Fresh** when the feature is new (no id), the machine changed, the stored id is gone or refused by the CLI (resume failed), or the context is over the hard limit and compaction did not bring it under.
+- **Compact** at the soft threshold: the next job starts with the CLI's own `/compact` equivalent (or a one-line instruction in the resumed prompt) before the brief. If compaction fails, fall to fresh.
+- **Size signal:** the CLI's own result already reports usage per run (`run_usage`: input, cache read and creation tokens). The context size of the session is the last run's input plus cache-read tokens, a number OpenPocket already stores per round. No new measurement tool.
+- **Thresholds** are settings with code defaults (`settings.ts`): `session_soft_tokens` (default 120,000, compact) and `session_hard_tokens` (default 170,000, go fresh). **These are guesses.** They are tuned from the real numbers in `run_usage` after the first weeks (task 2 writes them to a view), per model; a different default can come from the data, not from this plan.
+- **Seed for a fresh session** (what carries over, kept short, about 500 tokens): the feature's name and goal, the list of its tasks with one-line outcomes and states (from `task_rounds` summaries, which exist), decisions the owner made in comments on the feature, and the pointer to `.openpocket/memory.md`. Never the previous conversation, error output or secrets. Built by one function from rows OpenPocket already has.
+- **Where state lives:** a new table `feature_sessions` (`release_id`, `runner_id` null for GitHub, `session_id`, `last_context_tokens`, `rounds`, `state` fresh/active/heavy, `started_at`, `updated_at`). It is a cache: deleting a row only costs one cold start. The session itself stays in the CLI's own store.
+
+### What has to change today (it starts a new session per task)
+
+Facts: `claudeArgs` has no `--resume`; `runClaude` reads the stream but keeps no session id; `runner_jobs.payload` has no feature or session field; the workflow starts `claude-code-action` fresh in every run. So:
+
+**On the owner's own machine, first (the agent controls the CLI, so this is the easy case):**
+
+1. **Carry the feature in the job.** `dispatchClaudeActions` adds `payload.featureId` and `payload.session = { mode: resume | fresh | compact, id?, seed? }` from `sessionPlan`. The server decides; the agent only obeys.
+2. **Agent passes it to the CLI.** `claudeArgs` adds `--resume <id>` for `resume`/`compact`. For `fresh` it passes nothing and the seed goes into the prompt (`buildPrompt`). Version bump, self-updates.
+3. **Agent reports the session id back.** The CLI's `stream-json` `init` and `result` events carry `session_id` and usage; `readStreamLine` already parses the result, it needs to keep `session_id` and report `{ sessionId, contextTokens }` in the existing result payload. The server writes `feature_sessions`. If the CLI says the session cannot be resumed, the agent runs fresh once with the seed and says so.
+4. **A resumed session must land in the right folder.** `claude --resume` finds sessions by the working directory. Today each task has its own worktree (`work/<project>/<task>`), so a resumed session in another folder would not find it. This is the **link to the warm slots task**: tasks of one feature must run in the same slot path (or the agent keeps the feature's session under one stable folder, e.g. `slots/<project>/f<feature>`). So warm slots (section 2) become **a slot per feature**, not per task, while the feature is open: all its tasks check out their branch inside that slot. Feature slot is evicted when the feature is Live (as preview versions already are, `featureversions.ts`).
+5. **Concurrency.** A session can hold one run at a time. Two tasks of one feature running in parallel cannot share one session: the second waits or goes fresh with the seed. Recommended: **wait** while the first runs (tasks in a feature already tend to be ordered), but if the wait exceeds the stuck window the second runs fresh and does not write back its id (so the main thread stays clean). Measured as a `session_wait` stat.
+6. **Branch changes inside one session.** The resumed conversation knows an earlier task's branch. The prompt for each resumed job states the new task, branch and base explicitly (`buildPrompt`), and the agent does `git checkout` before the session starts, so the context may mention old files but the tree is right. A one-line "current state" header is part of every resumed prompt.
+7. **Project memory still matters:** it seeds fresh sessions and survives size resets, so a reset is cheap.
+8. **Security:** a stored session id is not a credential, but a session holds file contents the earlier tasks read. It stays on that machine, under that user's own `~/.claude`, and never leaves it. Revoke and wipe (second batch) also forgets `feature_sessions` rows for the machine.
+
+**For cloud runs, second (GitHub Actions, harder):**
+
+`claude-code-action` runs on a fresh runner every time; its session store is gone when the job ends. Resume needs the session file to travel. Options, in order of preference:
+
+1. **Cache the session store.** Save `~/.claude/projects/<slug>/<session>.jsonl` with `actions/cache` keyed by `op-session-<feature id>`, restore it at the start of the next run of that feature, pass `--resume <id>` in `claude_args` (a new workflow `session_id` input, the 11th input is not available: GitHub allows 10 for dispatch, so the id and mode must be sent in the existing `brief` or read from a file in the branch's progress folder, an explicit design point for task 4). Fits the existing "workflow carries the rules" design, no new infrastructure. Cache entries are scoped to a branch and expire after 7 days idle, which matches an open feature, and they are free.
+2. **Artifact from the previous run**: slower and run-scoped; not preferred.
+3. **No resume in the cloud, only the seed + memory file + prompt caching.** The honest fallback, and what a cloud run does until 1 works. Costs one cold start per task, as today, but with a shorter orientation phase because of the seed.
+
+Cloud also has no warm checkout, so the speed gain there comes only from the context, not the machine. The owner's machine is where the whole model pays off; this is why it goes first. Cloud is a separate task (after local) and is accepted as lower value if the cache approach proves unreliable.
+
+**What is deliberately not built:** a long-lived interactive TUI session, a vector or summary store of its own, a second memory database, per-task "is this related?" detection, automatic moving of tasks between features.
 
 ### What the project memory is
 
@@ -183,7 +223,7 @@ Do not re-plan what OP-701 and OP-656 own. This plan states the **rule** and ask
 Three bigger tasks plus one pipeline task, all framework-level (agent, rules files, API settings); no per-project code.
 
 1. **Warm slots in the agent.** One slot manager shared by task and preview slots: reuse, reset, lockfile-hash install, disk budget and eviction, safe cleanup, one-off removal of old task worktrees, heartbeat `warm` report, `placement.ts` warm ranking, optional `warm` block in `.openpocket/project.json`. Agent version bump (self-updates). Tests: slot lifecycle in temp git repos (like `resolver.test.ts`), placement unit tests.
-2. **Project memory.** `projectmemory.ts` (pure: items, staleness from changed paths, size budget), `.openpocket/memory.md` format and generator, memory refresh task kind with the docs-only path guard, webhook trigger on pushes to the default branch, `buildPrompt` reads it and collects `OpenPocket-Memory:` lines, project modal read-only view and "Refresh memory". Measurement of tokens before/after.
+2. **Feature sessions and project memory.** First `featuresession.ts` (pure `sessionPlan`), table `feature_sessions`, `payload.featureId`/`payload.session` in `dispatchClaudeActions`, agent `--resume` and session id/context-token report, `buildPrompt` current-state header and seed, a view of context tokens per round to tune the thresholds. Then `projectmemory.ts` (pure: items, staleness from changed paths, size budget), `.openpocket/memory.md` format and generator, memory refresh task kind with the docs-only path guard, webhook trigger on pushes to the default branch, `buildPrompt` reads it and collects `OpenPocket-Memory:` lines, project modal read-only view and "Refresh memory". Measurement of tokens before/after.
 3. **Checks sized to the change.** `checkplan.ts` as the one rule, settings with defaults, label written to the PR, machine session `payload.checks` driven by it, per-merge usage rows and the History view. Does not touch workflows.
 4. **Workflow reads the check level** (pipeline, separate from 3 because it changes `.github/` and `templates/deploy-cloudrun.yml`): jobs read the label; skip, light or full accordingly; keeps the `check` name and the `deploy-production` concurrency group. Coordinate with OP-701's workflow tasks (Q8).
 
@@ -201,25 +241,27 @@ Later, not in this batch: connector hardening (tool profiles, approvals on first
 
 ## Suggested tasks
 
-1. Warm slots in the agent: one reusable slot manager for task and preview worktrees (reset, lockfile-hash install, disk budget, eviction, safe cleanup, removal of old task worktrees) and a `warm` report in the heartbeat.
-2. Warm-aware placement: `placement.ts` ranks a machine with a fresh slot first and `.openpocket/project.json` gets the optional `warm` block (after 1).
-3. Project memory: pure rules, file format, refresh task kind with the docs-only path guard, webhook trigger on main, prompt reads it, project modal shows size and age.
-4. Check plan rule: `checkplan.ts` table and settings, level written to the PR as a label, machine sessions follow it, per-merge cost and time rows (no workflow edits).
-5. History view of cost per merge: the per-merge row (jobs, minutes, wall-clock, level, reused) and the slot hit rate and time to first tool call (after 1, after 4).
-6. Workflows read the check level: `deploy.yml` and `templates/deploy-cloudrun.yml` skip, light or full from the label, keeping the `check` gate name and the production concurrency group (after 4).
+1. Warm slots in the agent: one reusable slot manager for task and preview worktrees, one slot per open feature (reset, lockfile-hash install, disk budget, eviction, safe cleanup, removal of old task worktrees) and a `warm` report in the heartbeat.
+2. Feature sessions on the owner's machine: `featuresession.ts` policy, `feature_sessions` table, job payload `featureId` and `session`, agent `--resume`, session id and context size reported back, resumed-prompt header and fresh-session seed, context-per-round view for tuning the size thresholds (after 1).
+3. Warm-aware placement: `placement.ts` ranks a machine with a fresh slot first, and prefers the machine that holds the feature's session; `.openpocket/project.json` gets the optional `warm` block (after 1 and 2).
+4. Project memory: pure rules, file format, refresh task kind with the docs-only path guard, webhook trigger on main, prompt reads it, seeds fresh sessions, project modal shows size and age.
+5. Feature sessions in cloud runs: session store cached per feature with `actions/cache`, resumed through `claude_args`, with the cold start plus seed as the fallback; it is a workflow change, so it stays separate from the code tasks (after 2, Q12).
+6. Check plan rule: `checkplan.ts` table and settings, level written to the PR as a label, machine sessions follow it, per-merge cost and time rows (no workflow edits).
+7. History view of cost per merge: the per-merge row (jobs, minutes, wall-clock, level, reused), slot hit rate, time to first tool call and session resume rate (after 2 and 6).
+8. Workflows read the check level: `deploy.yml` and `templates/deploy-cloudrun.yml` skip, light or full from the label, keeping the `check` gate name and the production concurrency group (after 6).
 
-Tasks 4 and 5 are code and UI respectively; 6 is the only workflow change, so no task mixes a pipeline change with a visual one. The connector hardening (tool profiles, first-project approval, audit table, signed updates, revoke and wipe) is a second batch, to be planned after Q5 and Q6 are answered.
+Tasks 5 and 8 are the only workflow changes, 7 is UI, so no task mixes a pipeline change with a visual one. Tasks 1 and 2 are the owner's-machine path and come first; cloud (5) is second. The connector hardening (tool profiles, first-project approval, audit table, signed updates, revoke and wipe) is a second batch, to be planned after Q5 and Q6 are answered.
 
 ## Open questions
-### Q1. Do you accept a fresh headless session per task plus a project memory, instead of one long-lived CLI session you type into?
-Context: A long-lived thread is the closest to a local developer but grows until it forgets, cannot run in parallel and hides usage, progress and billing from OpenPocket. A memory file gives most of the saving with none of that.
-Assumed: Yes, build the memory (option B); do not build a typed-into long session.
+### Q1. Confirm the decided context rule: one session per feature, resumed for all its tasks, size as the only reset?
+Context: Decided by the owner. The plan builds it as a thin policy layer on the CLI's resume, compaction, memory files and prompt caching, headless, with no "unrelated task" trigger (a task in the wrong feature is fixed by moving it). Recorded here so it can be revised only by you.
+Assumed: Yes, as decided. No typed-into terminal and no context engine.
 Type: business
 Answer: _open_
 
-### Q2. What saving makes the project memory worth keeping?
-Context: It adds a refresh task and some upkeep. Measure tokens and time to first edit before and after on two projects.
-Assumed: Keep it if tasks use at least 20 percent fewer input tokens or start editing at least 30 percent sooner on average; otherwise stop and remove it.
+### Q2. What saving makes feature sessions and the project memory worth keeping?
+Context: Both add upkeep. Measure input tokens and time to first edit per task, first task in a feature versus later ones, before and after, on two projects.
+Assumed: Keep them if tasks after the first in a feature use at least 20 percent fewer input tokens or start editing at least 30 percent sooner on average; otherwise stop and remove them.
 Type: business
 Answer: _open_
 
@@ -275,4 +317,10 @@ Answer: _open_
 Context: Slots keep `node_modules` and checkouts; without a limit a Mac fills up (it does today, because task worktrees are never removed).
 Assumed: 2 slots per project, 20 GB in total per machine, least recently used evicted after 7 days idle; editable on the Machines page.
 Type: business
+Answer: _open_
+
+### Q12. What are the context size thresholds, and should cloud runs get resume at all?
+Context: The soft (compact) and hard (go fresh) limits in `session_soft_tokens` and `session_hard_tokens` are guesses until real numbers exist. Cloud resume needs a session cache that may be unreliable and is a workflow change.
+Assumed: Start at 120,000 and 170,000 context tokens, tune from `run_usage` after two weeks. Build the owner's-machine path first; build cloud resume only if the machine path shows the saving (Q2).
+Type: technical
 Answer: _open_
