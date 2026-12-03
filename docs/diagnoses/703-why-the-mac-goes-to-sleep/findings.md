@@ -40,3 +40,6 @@ Confidence: likely
 - Run release logic (`machinerelease.ts`, `lostPlan`, #693 retry and push of left-behind commits) is correct for the cases it covers; it reacts to sleep, it does not cause it.
 - Plist content (`RunAtLoad`, `KeepAlive`, `HOME`, `PATH`) is fine; LaunchDaemon install is correct for FileVault Macs.
 - `pmset displaysleepnow` only turns the display off; it does not sleep the system.
+
+## Related: earlier runs failed to push
+Several runs on 2-3 Dec failed at the push step with a 403. The cause was not sleep: the Mac's `gh` was logged in as an account without write access to the repository (`dnkupfer`). The fix was `gh auth switch` to `kupferco`. Suggestion: the agent should check which `gh` account is active before a run and, when a push is denied, say so clearly ("push denied: signed in as <account>, which has no write access") instead of the generic "The push failed".
