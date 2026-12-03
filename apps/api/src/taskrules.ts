@@ -120,7 +120,7 @@ const KIND_RANK: Record<Kind, number> = { database: 0, workflow: 1, planning: 2,
 export const kindRank = (k: Kind | null): number => (k ? KIND_RANK[k] : 5);
 
 // ---- The task window's feature strip and per-task checks (OP #673) -----------------------------------------------
-// A task in a real (not solo) feature: the window shows "Part of feature" with its status and "Runs with" (machine and
+// A task in a feature (every task is, OP #696): the window shows "Part of feature" with its status and "Runs with" (machine and
 // agent, set by the feature, not the task). The window only reads these helpers.
 export type TaskFeatureState = 'waiting' | 'in_feature' | 'rejected' | 'taken_out';
 export interface TaskFeatureInfo {
@@ -146,11 +146,11 @@ export const featureStripRows = (f: TaskFeatureInfo | null | undefined): { partO
 // ---- Move a task to another feature (OP #680) -------------------------------------------------------------------------
 // The picker in the task window lists the other open features of the project (still Building) plus "New feature". The note and the
 // warning come from here: a task already merged into its feature has that merge reverted first. The window only reads these.
-export interface MoveCandidate { id: number; number: number; title: string; state: string; stage: string; solo: boolean; projectId: number; tasksIn: number; tasksTotal: number }
+export interface MoveCandidate { id: number; number: number; title: string; state: string; stage: string; projectId: number; tasksIn: number; tasksTotal: number }
 export interface MoveOption { id: number; label: string; status: string }
 export function moveTargets(current: Pick<TaskFeatureInfo, 'id'> | null | undefined, projectId: number, all: MoveCandidate[]): MoveOption[] {
   return all
-    .filter((f) => !f.solo && f.projectId === projectId && f.state === 'open' && f.stage === 'building' && f.id !== current?.id)
+    .filter((f) => f.projectId === projectId && f.state === 'open' && f.stage === 'building' && f.id !== current?.id)
     .map((f) => ({ id: f.id, label: `#${f.number} ${f.title}`, status: `Building · ${f.tasksIn} of ${f.tasksTotal} tasks done` }));
 }
 export interface MoveNote { kind: 'nothing_undone' | 'revert_first'; tone: 'note' | 'warning'; text: string }

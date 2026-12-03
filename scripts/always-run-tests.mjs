@@ -9,6 +9,7 @@ export const ALWAYS_RUN = [
   'apps/api/src/rawstate.test.ts',
   'apps/api/src/transitions.test.ts',
   'apps/api/src/vault.test.ts',
+  'apps/api/src/featurefor.test.ts',
   'apps/api/src/scrub.test.ts',
   'apps/api/src/previewdatabase.test.ts',
   // The workflow-reading and config-scanning tests: they read .github/workflows or list every tracked file.
