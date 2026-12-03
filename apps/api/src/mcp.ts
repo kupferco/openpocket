@@ -538,7 +538,7 @@ function build(sc: Scope): McpServer {
         plan: z.string().describe('The full agreed brief for the coding session'),
         depends_on: depsSchema.optional(),
         backlog: z.boolean().optional().describe('true = put it in the backlog instead of starting it'),
-        feature_id: featureIdArg().optional().describe('Put the task in this feature, by its ref like OP-F31 (see list_features). Without it the task goes to prod on its own.'),
+        feature_id: featureIdArg().optional().describe('Put the task in this feature, by its ref like OP-F31 (see list_features). Without it the task gets a feature named after it (every task lives in a feature).'),
         type: z.enum(['change', 'planning']).optional().describe('Old name for kind: planning. Prefer kind.'),
         symptom: z.string().optional().describe('Only for kind diagnosis: what the owner saw, in their words'),
         since: z.string().optional().describe('Only for kind diagnosis: when it started, e.g. "since yesterday\'s deploy"'),
@@ -1095,6 +1095,24 @@ function build(sc: Scope): McpServer {
   );
 
   server.registerTool(
+    'rename_task',
+    {
+      title: 'Rename a task',
+      description:
+        'Gives a task a new title (by ref like OP-12). Only the title changes: the ref, branch and pull request keep their names. ' +
+        'History gets one row "Renamed from X to Y". Owner and admin only. To rename a feature use rename_feature.',
+      inputSchema: { task_id: taskIdArg(), title: z.string() },
+    },
+    async ({ task_id, title }) => {
+      try {
+        return text(await sc.svc.renameTask(task_id, title));
+      } catch (err) {
+        return text(`Couldn't rename it: ${(err as Error).message}`);
+      }
+    },
+  );
+
+  server.registerTool(
     'add_task_comment',
     {
       title: 'Add a comment to a task',
@@ -1323,9 +1341,9 @@ function build(sc: Scope): McpServer {
   featureTool(
     'remove_task_from_feature',
     'Take a task out of a feature',
-    'For a task that is waiting, rejected or taken out: it leaves the feature and goes to prod on its own. For a task already merged into the feature (Take out): its merge commit is reverted on the feature branch, the checks run again and the person is asked before the feature goes on. Pass merged: true for the second kind.',
-    { task_id: taskIdArg(), merged: z.boolean().optional(), reason: reasonField },
-    ({ task_id, merged, reason }) => (merged ? sc.features.takeOut(task_id, reason) : sc.features.leave(task_id)),
+    'Every task lives in a feature, and this never makes one. A closed or archived task leaves its feature and ends with no feature; nothing deploys. An open task that is waiting, rejected or taken out needs `to_feature_id`: the existing feature to move it to (without it the call is refused and you ask the person which feature). For a task already merged into the feature (Take out): its merge commit is reverted on the feature branch, the checks run again and the person is asked before the feature goes on. Pass merged: true for the second kind.',
+    { task_id: taskIdArg(), merged: z.boolean().optional(), to_feature_id: featureIdArg().optional().describe('The existing feature an open task moves to, by its ref like OP-F31.'), reason: reasonField },
+    ({ task_id, merged, to_feature_id, reason }) => (merged ? sc.features.takeOut(task_id, reason) : sc.features.leave(task_id, to_feature_id)),
   );
   featureTool(
     'approve_into_feature',
@@ -1354,6 +1372,13 @@ function build(sc: Scope): McpServer {
     'After a feature went out: adds one commit that undoes it and deploys the previous state. The feature reopens as Building with its tasks and History intact. Confirm with the person first.',
     { feature_id: featureIdArg(), reason: reasonField },
     ({ feature_id, reason }) => sc.features.revert(feature_id, reason),
+  );
+  featureTool(
+    'rename_feature',
+    'Rename a feature',
+    'Changes only the title of a feature (by ref like OP-F31). The ref, number and branch never change; History gets one row "Renamed from X to Y". Owner and admin only.',
+    { feature_id: featureIdArg(), title: z.string() },
+    ({ feature_id, title }) => sc.features.rename(feature_id, title),
   );
   featureTool(
     'comment_on_feature',

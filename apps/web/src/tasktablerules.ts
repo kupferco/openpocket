@@ -36,3 +36,18 @@ export function chipCounts<R>(chips: TableChip[], rows: R[], keyOf: (r: R) => st
 
 /** Rows a chip shows: `all` keeps everything. */
 export const rowsFor = <R,>(chip: string, rows: R[], keyOf: (r: R) => string): R[] => (chip === 'all' ? rows : rows.filter((r) => keyOf(r) === chip));
+
+/** Squeeze order (the CSS in board.css reads these class names): Type and Feature drop first, then Project. The Feature name stays
+ *  visible as a chip under the title once its column is dropped (`featureChipUnderTitle`). */
+export const SQUEEZE = { low: ['c-type', 'c-feat'], mid: ['c-proj'] } as const;
+
+/** The row's own tap: anything with its own job (a link, a field, a label, the row's decision buttons) keeps it; the rest of the row,
+ *  title and ID included, opens the task window. One rule for every page that shows the table. */
+export const ROW_OWN_CONTROLS = 'a, input, select, textarea, label, .bd-rowact, .tm-feat';
+export const rowTapOpens = (target: { closest: (sel: string) => unknown } | null): boolean => !target || !target.closest(ROW_OWN_CONTROLS);
+
+/** Keys that open a focused row, as a tap does. */
+export const rowKeyOpens = (key: string): boolean => key === 'Enter' || key === ' ';
+
+/** The chip under the title shows only when the table has a Feature column (CSS hides it while the column itself is visible). */
+export const featureChipUnderTitle = (columns: ColumnKey[]): boolean => columns.includes('feature');

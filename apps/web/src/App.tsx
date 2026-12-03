@@ -16,6 +16,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
 import { ChipEl, TableChips, TaskTable } from './TaskTable';
+import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
@@ -23,7 +24,7 @@ import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll 
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -884,6 +885,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   };
   const go: Record<ActionKey, () => void> = {
     deploy_prod: () => setDeployAfterSheet(true),
+    approve_feature: () => void run(async () => (await api.featureTaskAction(task.id, 'approve') as { text?: string }).text ?? 'Approved into the feature.'),
     promote: () => setDeployAfterSheet(true),
     deploy_staging: () => ask(`Put ${ref} on staging?`, () => api.deployTask(task.id, { target: 'staging' })),
     fix: () => setSheet(true),
@@ -951,7 +953,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   return (
     <>
     <div className="tm-td-a actions">
-      <Btn tour={first === 'deploy_prod' || first === 'deploy_staging' || first === 'promote' ? 'approve' : undefined} primary={!quiet} disabled={busy} onClick={go[first]}>{label(first)}</Btn>
+      <Btn tour={first === 'approve_feature' || first === 'deploy_prod' || first === 'deploy_staging' || first === 'promote' ? 'approve' : undefined} primary={!quiet} disabled={busy} onClick={go[first]}>{label(first)}</Btn>
       {keys.length > 1 && (
         <span className="tm-anchor">
           <IconBtn n="more" tip="More actions" onClick={() => setMenu(!menu)} on={menu} />
@@ -995,6 +997,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
       )}
     </div>
     {settingsSheet && !mobile && <TaskSettingsSheet task={task} onClose={() => setSettingsSheet(false)} onDone={onDone} />}
+    {first === 'approve_feature' && approveFor(task).line && <p className="tm-hint" data-testid="approve-target">{approveFor(task).line}</p>}
     {stopHelp && <p className="tm-hint stopnote">{stopHelp}</p>}
     {previewOff && <p className="tm-hint" data-testid="preview-off-reason">{previewOff}</p>}
     </>
@@ -1965,7 +1968,7 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   }, []);
   return (
     <div className="tm tm-layer">
-      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} onClose={onClose}>{children}</Modal>
+      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
     </div>
   );
 }
@@ -2536,7 +2539,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         <div className="bd-t">
           {selecting && tickbox(t)}
           <span className="ref tnum">{t.ref}</span>
-          <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>
+          <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>
         </div>
         {statusBlock(t)}
         <div className="bd-chips">{chipsOf(t, t0).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />)}</div>
@@ -2561,7 +2564,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     </div>
   );
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, t0).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />);
-  const titleBtn = (t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>;
+  const titleBtn = (t: Task) => <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>;
   const stageTabs = (
     <div className="bd-tabs" role="tablist" aria-label="Stage">
       {BOARD_STAGES.map((s) => (
@@ -2677,7 +2680,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                 action={scope === 'archive' ? undefined : <Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
-              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={open}
+              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={(t) => toggle(t.id)}
                 before={untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
                 rows={page.map((t) => ({
                   task: t, first: t.id === page[0]?.id, flash: flash.includes(t.id), select: tickbox(t),

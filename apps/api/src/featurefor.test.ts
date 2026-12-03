@@ -41,3 +41,21 @@ test('an empty feature is never closed or deleted by itself (Q6)', () => {
   const e = read('releaseengine.ts');
   assert.doesNotMatch(e, /state: 'closed' \}\); \/\/ its one task moved away/);
 });
+
+// OP #707: taking a task out never makes a feature, and gone tasks never block the counts or the delete.
+test('removeTask makes no feature and the tool message does not say it goes to prod on its own', () => {
+  const e = read('releaseengine.ts');
+  const body = e.slice(e.indexOf('export async function removeTask('), e.indexOf('// ---- The two approval points'));
+  assert.doesNotMatch(body, /featureFor\(|createFeature\(/);
+  assert.match(body, /taskIsGone\(t\)/);
+  for (const f of ['featureapi.ts', 'mcp.ts']) assert.doesNotMatch(read(f), /goes to prod on its own/, `${f} still says it goes to prod on its own`);
+});
+
+test('the feature counts, Next and Delete all read markGone, so a closed task never counts', () => {
+  const a = read('featureapi.ts');
+  assert.match(a, /markGone\(await listReleaseTasks\(r\.id\)\)\)\.filter/); // tasksIn / tasksTotal
+  assert.match(a, /nextHeldBy\(openRts\)/);
+  assert.match(a, /openRts\.filter\(\(x\) => !x\.gone\)\.length/); // delete gate in the detail
+  assert.match(a, /rows\.filter\(\(x\) => !x\.gone\)\.length/); // delete itself
+  assert.equal((read('releaseengine.ts').match(/nextHeldBy\(await markGone\(/g) ?? []).length, 2);
+});
