@@ -492,7 +492,7 @@ async function run() {
       if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
       if (!/^(Agent|Actions): /.test(await card.locator('.bd-where').innerText())) fail(`${tag}: running card does not say where it runs`);
-      if (await card.locator('button:not(.ttitle):not(.tm-et-pen), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
+      if (await card.locator('button:not(.ttitle):not(.rn-pen), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
       await noOverflow(page, `${tag} running task`);
       await contrast(page, `${tag} running task`);
       await page.screenshot({ path: `${shots}${file}-tasks-running.png`, fullPage: p.name === 'phone' });
