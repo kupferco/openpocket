@@ -1,5 +1,5 @@
 // The feature a task belongs to, for the board's Feature filter and the "Part of feature" strip in the task window (OP #672).
-// Solo features (a feature of one) are not shown: such a task is "not in a feature".
+// Every task is in a feature (OP #696).
 import { pool } from './db.js';
 import { DEFAULT_AGENT, DEFAULT_MACHINE, agentOf } from './featureruns.js';
 import { STAGE_WORDS } from './featureapi.js';
@@ -13,7 +13,7 @@ export async function featureOfTasks(taskIds: number[]): Promise<Map<number, Tas
     `SELECT t.id AS task_id, r.id, r.number, r.title, r.stage, r.state, r.runs_machine, r.runs_agent, rt.state AS task_state,
             (SELECT m.name FROM runners m WHERE r.runs_machine = 'machine:' || m.id LIMIT 1) AS machine_name
        FROM tasks t JOIN releases r ON r.id = t.release_id LEFT JOIN release_tasks rt ON rt.task_id = t.id
-      WHERE t.id = ANY($1::bigint[]) AND NOT r.solo`, [taskIds]);
+      WHERE t.id = ANY($1::bigint[]) `, [taskIds]);
   for (const r of rows) {
     const machine = r.runs_machine ?? DEFAULT_MACHINE;
     out.set(Number(r.task_id), {

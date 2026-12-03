@@ -274,7 +274,7 @@ export function MoveFeatureSheet({ task, onClose, onDone }: { task: Pick<Task, '
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { void api.features(task.projectId).then(setItems, () => setItems([])); }, [task.projectId]);
-  const options = moveTargets(cur, task.projectId, (items ?? []).map((f) => ({ id: f.id, number: f.number, title: f.title, state: f.state, stage: f.stage, solo: f.solo, projectId: f.projectId, tasksIn: f.tasksIn, tasksTotal: f.tasksTotal })));
+  const options = moveTargets(cur, task.projectId, (items ?? []).map((f) => ({ id: f.id, number: f.number, title: f.title, state: f.state, stage: f.stage, projectId: f.projectId, tasksIn: f.tasksIn, tasksTotal: f.tasksTotal })));
   const targetLabel = pick === NEW_FEATURE ? 'the new feature' : options.find((o) => o.id === pick)?.label ?? 'the other feature';
   const note = pick === null ? null : moveNote(task.ref, cur, targetLabel);
   const go = async () => {
@@ -389,11 +389,9 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             <div className="ft-row"><h3>Tasks in this feature</h3>{waiting > 0 && <Chip>{waiting} waiting</Chip>}{open && <Btn icon="plus" onClick={() => setAdding(true)}>Add task</Btn>}</div>
             {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={tasks} onAct={act} />}
           </section>
-          {!f.solo && (
-            <section className="ft-box ft-delete" aria-label="Delete feature">
-              <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>
-            </section>
-          )}
+          <section className="ft-box ft-delete" aria-label="Delete feature">
+            <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>
+          </section>
           <History f={f} onChanged={load} />
         </div>
         <aside className="ft-side">
@@ -409,7 +407,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
               {f.rules.checksMode === 'none' && <Chip>no checks</Chip>}
             </div>
           </section>
-          {!f.solo && <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />}
+          <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />
         </aside>
       </div>
       {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm="Approve into feature" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
@@ -484,7 +482,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
     void api.features(projectId).then((l) => setItems(l.filter((x) => x.state === 'open')), () => setItems([]));
   }, [taskId, projectId]);
   useEffect(load, [load]);
-  if (!tf || (items.length === 0 && !tf.feature && !tf.solo)) return null; // no feature to show: the task has none and the project has no open one to join
+  if (!tf || (items.length === 0 && !tf.feature)) return null; // no feature to show: the task has none and the project has no open one to join
   const inFeature = tf.feature;
   const change = async (v: number) => {
     setErr(null);
@@ -504,7 +502,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
         </select>
       </label>
       <p className="ft-note">
-        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature: it goes to prod on its own, recorded as a one-task feature deploy.'}
+        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature yet. Pick one, or it gets one named after the task.'}
       </p>
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>

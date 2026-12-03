@@ -4,7 +4,7 @@ import { FEATURE_NUMBER_BASE, featureNumberOf, featureSlotId, featureVersion, fe
 import { dropdown, listedVersions, planHost, wantedWarm, type VersionTask } from './previewhost.js';
 import { parseHost, versionHost } from './previewaddress.js';
 
-const f = (o: Partial<FeatureForHost> = {}): FeatureForHost => ({ id: 7, number: 3, title: 'Checkout', branch: 'release/3-checkout', headSha: 'abc1234', state: 'open', solo: false, mergedTasks: 2, needsPreview: true, hasBranch: true, ...o });
+const f = (o: Partial<FeatureForHost> = {}): FeatureForHost => ({ id: 7, number: 3, title: 'Checkout', branch: 'release/3-checkout', headSha: 'abc1234', state: 'open', mergedTasks: 2, needsPreview: true, hasBranch: true, ...o });
 const task = (id: number, o: Partial<VersionTask> = {}): VersionTask => ({ taskId: id, number: id, title: `T${id}`, branch: `feat/t${id}`, headSha: 'aaa1111', needsPreview: true, stage: 'ready', ended: false, hasBranch: true, ...o });
 
 test('slot ids and numbers of features never clash with a task', () => {
@@ -15,11 +15,11 @@ test('slot ids and numbers of features never clash with a task', () => {
   assert.equal(featureNumberOf(3), null);
 });
 
-test('a feature is a version once a task is merged; a solo feature and an empty one are not', () => {
+test('a feature is a version once a task is merged; a one-task feature is, an empty one is not', () => {
   assert.ok(featureVersion(f()));
-  assert.equal(featureVersion(f({ solo: true })), null);
+  assert.ok(featureVersion(f({ mergedTasks: 1 })));
   assert.equal(featureVersion(f({ mergedTasks: 0 })), null);
-  assert.equal(featureVersions([f(), f({ id: 8, solo: true })]).length, 1);
+  assert.equal(featureVersions([f(), f({ id: 8, mergedTasks: 0 })]).length, 1);
 });
 
 test('the dropdown lists the whole feature first, then tasks', () => {

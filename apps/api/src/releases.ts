@@ -3,7 +3,7 @@ import { refOrId } from './taskref.js';
 // "release" in code and tables. Storage is repos/releases.ts, the work on GitHub is releaseengine.ts.
 //
 // Decisions this file carries (owner's answers, plan #554):
-//  - a task with no feature is a solo feature (one kind of deploy); for every project (OP #669);
+//  - every task lives in a feature (OP #696, plan #694): one made without a choice gets a feature named after it; there is one kind of feature;
 //  - approving a task into a feature merges its branch with a merge commit, never a squash;
 //  - a rejected or taken-out task stays listed ("Put back in");
 //  - several open features per project, but they go out one after another;
@@ -34,8 +34,8 @@ const slug = (t: string): string => t.toLowerCase().normalize('NFKD').replace(/[
 /** `release/<n>-<slug>`: the feature branch. */
 export const releaseBranch = (number: number, title: string): string => `release/${number}${slug(title) ? `-${slug(title)}` : ''}`;
 
-/** What a solo feature is called: its task. Hidden in the Features list. */
-export const soloTitle = (taskTitle: string): string => taskTitle.trim() || 'Task';
+/** What a feature made for a task without a choice is called: the task. Listed like every feature. */
+export const taskFeatureTitle = (taskTitle: string): string => taskTitle.trim() || 'Task';
 
 // ---- Reasons and comments ------------------------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ export interface JoinTaskView {
   followups: number;
   releaseId: number | null;
 }
-export interface JoinReleaseView { id: number; projectId: number; state: ReleaseState; solo: boolean; stage?: string }
+export interface JoinReleaseView { id: number; projectId: number; state: ReleaseState; stage?: string }
 
 /** Why a task cannot join (or move into) this feature now; null when it can. Like scheduling: nothing running or queued. */
 export function cannotJoin(t: JoinTaskView, r: JoinReleaseView): string | null {
