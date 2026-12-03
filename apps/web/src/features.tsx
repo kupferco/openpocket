@@ -11,6 +11,7 @@ import { ago, featureStageKey } from './tasks';
 import { moveTargets, moveNote, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
+import { RenameTitle, renameApi } from './RenameTitle';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -140,7 +141,7 @@ const EVENT_TEXT: Record<string, string> = {
   task_approved: 'approved a task into the feature', task_rejected: 'rejected a task', task_taken_out: 'took a task out', task_put_back: 'put a task back in',
   task_added: 'added a task', task_removed: 'removed a task', merge_conflict: 'a merge conflict was sent to the resolver', qa_approved: 'QA approved',
   qa_sent_back: 'QA sent it back', moved: 'moved the feature', to_staging: 'put it on staging', deployed: 'sent it to prod', live: 'went live',
-  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue',
+  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue', renamed: 'renamed it',
 };
 
 function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) {
@@ -162,7 +163,7 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
         {[...f.events].reverse().map((e) => (
           <li key={e.id}>
             <span className="ft-when">{new Date(e.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
-            <span>{EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
+            <span>{e.kind === 'renamed' && e.body ? e.body : EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
             {e.kind === 'comment' && e.body && <q>{e.body}</q>}
             {e.kind !== 'comment' && e.reason && <q>Reason: {e.reason}</q>}
           </li>
@@ -273,7 +274,7 @@ export function MoveFeatureSheet({ task, onClose, onDone }: { task: Pick<Task, '
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { void api.features(task.projectId).then(setItems, () => setItems([])); }, [task.projectId]);
-  const options = moveTargets(cur, task.projectId, (items ?? []).map((f) => ({ id: f.id, number: f.number, title: f.title, state: f.state, stage: f.stage, solo: f.solo, projectId: f.projectId, tasksIn: f.tasksIn, tasksTotal: f.tasksTotal })));
+  const options = moveTargets(cur, task.projectId, (items ?? []).map((f) => ({ id: f.id, number: f.number, title: f.title, state: f.state, stage: f.stage, projectId: f.projectId, tasksIn: f.tasksIn, tasksTotal: f.tasksTotal })));
   const targetLabel = pick === NEW_FEATURE ? 'the new feature' : options.find((o) => o.id === pick)?.label ?? 'the other feature';
   const note = pick === null ? null : moveNote(task.ref, cur, targetLabel);
   const go = async () => {
@@ -360,7 +361,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large">{f.title}</h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -388,11 +389,9 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             <div className="ft-row"><h3>Tasks in this feature</h3>{waiting > 0 && <Chip>{waiting} waiting</Chip>}{open && <Btn icon="plus" onClick={() => setAdding(true)}>Add task</Btn>}</div>
             {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={tasks} onAct={act} />}
           </section>
-          {!f.solo && (
-            <section className="ft-box ft-delete" aria-label="Delete feature">
-              <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>
-            </section>
-          )}
+          <section className="ft-box ft-delete" aria-label="Delete feature">
+            <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>
+          </section>
           <History f={f} onChanged={load} />
         </div>
         <aside className="ft-side">
@@ -408,7 +407,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
               {f.rules.checksMode === 'none' && <Chip>no checks</Chip>}
             </div>
           </section>
-          {!f.solo && <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />}
+          <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />
         </aside>
       </div>
       {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm="Approve into feature" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
@@ -438,13 +437,14 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
       {items && items.length === 0 && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Start one and put tasks in it." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
       <ul className="ft-list">
         {(items ?? []).map((f) => (
-          <li key={f.id}>
+          <li key={f.id} className="ft-li-wrap">
             <button type="button" className="ft-li" onClick={() => onOpen(f.id)}>
               <span className="ft-li-n"><b>{f.title}</b><span>{f.projectName}</span></span>
               <Chip>{f.stageLabel}</Chip>
               <span className="ft-li-c">{f.tasksTotal === 0 ? 'No tasks yet' : `${f.tasksIn} of ${f.tasksTotal} tasks done`}</span>
               <Icon n="chev" size={16} />
             </button>
+            <span className="ft-li-rn"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }}><span className="rn-sr">{f.title}</span></RenameTitle></span>
           </li>
         ))}
       </ul>
@@ -482,7 +482,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
     void api.features(projectId).then((l) => setItems(l.filter((x) => x.state === 'open')), () => setItems([]));
   }, [taskId, projectId]);
   useEffect(load, [load]);
-  if (!tf || (items.length === 0 && !tf.feature && !tf.solo)) return null; // no feature to show: the task has none and the project has no open one to join
+  if (!tf || (items.length === 0 && !tf.feature)) return null; // no feature to show: the task has none and the project has no open one to join
   const inFeature = tf.feature;
   const change = async (v: number) => {
     setErr(null);
@@ -502,7 +502,7 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
         </select>
       </label>
       <p className="ft-note">
-        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature: it goes to prod on its own, recorded as a one-task feature deploy.'}
+        {tf.live ? tf.locked : inFeature ? 'Prod now happens through the feature. This task only merges into it.' : 'Not in a feature yet. Pick one, or it gets one named after the task.'}
       </p>
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>

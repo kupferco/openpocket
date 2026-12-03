@@ -22,7 +22,7 @@ export async function taskExtras(tasks: Pick<Task, 'id' | 'sketchId'>[], full: T
   if (tasks.length) {
     const { rows } = await pool.query(
       `SELECT rt.task_id, r.id, r.number, r.title, r.prod_state FROM release_tasks rt JOIN releases r ON r.id = rt.release_id
-        WHERE rt.task_id = ANY($1) AND rt.state = 'in_feature' AND NOT r.solo AND r.state IN ('open', 'going_out')`, [tasks.map((t) => t.id)]).catch(() => ({ rows: [] as any[] }));
+        WHERE rt.task_id = ANY($1) AND rt.state = 'in_feature' AND r.state IN ('open', 'going_out')`, [tasks.map((t) => t.id)]).catch(() => ({ rows: [] as any[] }));
     for (const r of rows) inFeature.set(Number(r.task_id), { id: Number(r.id), number: r.number, title: r.title, owes: FEATURE_OWES.includes(r.prod_state ?? '') });
   }
   const cache = new Map<string, Awaited<ReturnType<typeof taskSketch>>>();

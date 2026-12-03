@@ -94,7 +94,7 @@ export interface Task {
   goesLiveWith?: number | null;
   scheduleInstruction?: string | null;
   overlap?: string | null;
-  /** Approved into a (non-solo) feature: which one, and whether the feature itself owes the owner something (go-live approval). */
+  /** Approved into a feature: which one, and whether the feature itself owes the owner something (go-live approval). */
   inFeature?: { id: number; number: number; title: string; owes: boolean } | null;
   overlapWith?: number[];
   conflictWith?: string | null;
@@ -120,7 +120,7 @@ export interface Task {
   previewGuess?: boolean | null;
   previewChoice?: boolean | null;
   // OP #557 (fast mode): the task's own choice, the mode that applies and its chip ("cheap checks", "no checks"), and the offline-machine prompt.
-  // OP #673: the real feature this task is part of (not a solo one), read by the task window's strip and stage word.
+  // OP #673: the real feature this task is part of (every task has one), read by the task window's strip and stage word.
   feature?: import('../../api/src/taskrules').TaskFeatureInfo | null;
   checksChoice?: 'full' | 'cheap' | 'none' | null;
   checksMode?: 'full' | 'cheap' | 'none';
@@ -418,7 +418,7 @@ export interface WeekCount { week: string; created: number; live: number }
 export interface HistoryItem { at: string; kind: 'transition' | 'comment' | 'audit'; text: string; actor: string; taskRef: string | null }
 
 export type { FeatureView, FeatureDetail, FeatureTaskView, RunsWith } from '../../api/src/featureapi';
-export interface TaskFeature { feature: { id: number; number: number; ref: string; title: string; state: string | null } | null; solo: boolean; live: boolean; locked: string | null }
+export interface TaskFeature { feature: { id: number; number: number; ref: string; title: string; state: string | null } | null; live: boolean; locked: string | null }
 export type FeatureRules = { useStaging?: boolean; requireQa?: boolean; checksMode?: 'full' | 'cheap' | 'none' };
 type Txt = { text: string };
 const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(path, { method: 'POST', body: JSON.stringify(body) });
@@ -437,6 +437,8 @@ export const api = {
   featureRetryDeploy: (id: number) => post(`/features/${id}/retry-deploy`),
   featureGoFirst: (id: number, reason?: string) => post(`/features/${id}/go-first`, { reason }),
   featureRevert: (id: number, reason?: string) => post(`/features/${id}/revert`, { reason }),
+  renameFeature: (id: number, title: string) => post(`/features/${id}/rename`, { title }),
+  renameTask: (id: number, title: string) => post(`/tasks/${id}/rename`, { title }),
   featureComment: (id: number, text: string) => post(`/features/${id}/comments`, { text }),
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
   featureTaskAction: (taskId: number, action: 'approve' | 'reject' | 'take-out' | 'put-back' | 'leave', reason?: string) => post(`/tasks/${taskId}/feature/${action}`, { reason }),

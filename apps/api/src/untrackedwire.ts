@@ -10,6 +10,8 @@ import { getUntracked, listUntracked, storedPreview, pruneUntracked, removeUntra
 import { cannotTrack, closeComment, closeMessage, isUntracked, withTaskLine, type UntrackedRow } from './untracked.js';
 import { prefixTitle } from './tasktitle.js';
 import { refresh, continueTask } from './service.js';
+import { featureFor, retargetTaskPull } from './releaseengine.js';
+import { realDeps as featureDeps } from './releasewire.js';
 import { firebaseChannelUrl } from './previewlink.js';
 
 const repoOf = (p: Project): github.Repo => ({ owner: p.repoOwner, name: p.repoName });
@@ -88,6 +90,12 @@ export async function trackUntracked(id: number, who: { userId?: number; orgId?:
   const plan = `${ask ? `${ask}\n\n` : ''}Tracked from pull request #${row.number}, opened outside OpenPocket${row.author ? ` by ${row.author}` : ''}.\n\n${live.body.trim() || '_No description was written._'}`;
   const task = await createTask(project.id, row.title, plan, row.branch);
   await updateTask(task.id, { state: 'pr_open', prNumber: row.number, prUrl: row.url, checks: 'running', checksDetail: null, conflicts: false, lastNote: `Tracked from pull request #${row.number}` });
+  // OP #696: it lives in a feature like every task, and its pull request now targets the feature branch.
+  try {
+    const deps = await featureDeps();
+    const feature = await featureFor(task.id, null, project.userId, deps);
+    await retargetTaskPull((await getTask(task.id))!, feature, deps);
+  } catch (err) { console.error(`feature for tracked pull request #${row.number} failed`, (err as Error).message); }
   // The line is what makes OpenPocket recognise the PR from now on; the number in the title is the same as for any task.
   if (!(await github.setPullBody(repo, row.number, withTaskLine(live.body, task.id)))) {
     console.warn(`could not add the task line to pull request #${row.number}`);

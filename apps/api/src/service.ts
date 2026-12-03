@@ -1,7 +1,7 @@
 import { idRef } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
-import { joinAtCreation, ensureSoloRelease, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
+import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
 import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
 import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
@@ -78,6 +78,7 @@ import { addEffort, estimateEffort, levelOf, measureRun } from './effort.js';
 import { chooseCoder, costOf, isCoder, OLD_WORKFLOW_NO_GROK, type CoderChoice } from './coder.js';
 import { defaultSettings } from './settings.js';
 import { judgeRun, limitsFromHistory } from './stuckrun.js';
+import { checkTitle, renamedLine } from './rename.js';
 import { autopilotCounts, autopilotRunsToday, recentRunDurations, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
 import { chooseRunModel, runModelId, type RunModel } from './models.js';
 import { featureModel } from './featureruns.js';
@@ -140,6 +141,7 @@ import {
   tasksAwaitingProd,
   tasksQueuedForProd,
   updateTask,
+  setTaskTitle,
   type Followup,
   type Task,
   type TaskState,
@@ -173,9 +175,27 @@ async function freeBranch(project: Project, title: string): Promise<string> {
   throw new Error('Could not find a free branch name');
 }
 
+/**
+ * OP #696: where a task's pull request goes: its feature's branch (made now if it is missing), never `main`. Planning and diagnosis
+ * tasks live in a feature too, but their documents keep merging through their own path into the default branch for now.
+ * Falls back to the default branch only when the feature branch cannot be made; `refresh` points the PR at it once that works.
+ */
+export async function taskPrBase(project: Project, task: Task): Promise<string> {
+  if (task.taskType !== 'change') return project.defaultBranch;
+  const r = await releaseOfTask(task.id).catch(() => null);
+  if (!r) return project.defaultBranch;
+  try {
+    await github.ensureBranch(repoOf(project), r.branch, r.targetBranch ?? project.defaultBranch);
+    return r.branch;
+  } catch (err) {
+    console.error(`feature branch ${r.branch} could not be made; the PR targets ${project.defaultBranch} for now`, (err as Error).message);
+    return project.defaultBranch;
+  }
+}
+
 // What the coding run gets. The repo's CLAUDE.md carries the house rules.
 export function brief(task: Task, project: Project, comments: TaskComment[] = []): string {
-  const base = task.baseBranch ? [`Base: ${task.baseBranch} (${task.sketchId ? 'the kept sketch drafts this task makes real' : "another task's work this one builds on"}; you start from it, not from ${project.defaultBranch})`] : [];
+  const base = task.baseBranch ? [`Base: ${task.baseBranch} (${task.sketchId ? 'the kept sketch drafts this task makes real' : task.baseBranch.startsWith('release/') ? "the task's feature branch; you start from the feature's latest work, and your pull request goes back into it" : "another task's work this one builds on"}; you start from it, not from ${project.defaultBranch})`] : [];
   return [`OpenPocket-Task: ${task.id}`, `Project: ${project.name}`, `Branch: ${task.branch}`, ...base, ``, `# ${task.title}`, ``, task.plan, ...(task.kind === 'design' ? [designRules()] : []), ...(task.taskType === 'planning' ? [planningRules(task.planPath ?? '', planHeader(task, taskHref(task), new Date().toISOString().slice(0, 10)))] : []), ...(task.taskType === 'diagnosis' ? [diagnosisRules(diagnosisFolderFor(task.id, task.branch), diagnosisHeader(task, taskHref(task), new Date().toISOString().slice(0, 10)))] : []), ...(project.previewKind === 'cad' && task.taskType === 'change' ? [cadRules()] : []), ...(wantsScreenshotRules(project, task.taskType) ? [``, screenshotBriefRules()] : []), ...(comments.length && task.kind !== 'design' ? [``, commentsBrief(comments)] : [])].join(
     '\n',
   );
@@ -208,7 +228,7 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
   const settings = (await getSettings(project.id)) ?? defaultSettings();
   // OP #672: a feature's agent (Claude Sonnet or Opus) decides the model of every task in it, before the machine's and the project's choice.
   const inFeature = await releaseOfTask(task.id).catch(() => null);
-  const featurePick = inFeature && !inFeature.solo ? featureModel(inFeature.runsAgent) : null;
+  const featurePick = inFeature ? featureModel(inFeature.runsAgent) : null;
   const modelFor = (machine: { model?: RunModel | null } | null | undefined): RunModel => featurePick ?? chooseRunModel({ machine: machine?.model ?? null, projectOpus: settings.run_on_opus === true });
   let model = modelFor(null);
   let checks: ChecksMode = 'full';
@@ -464,14 +484,14 @@ export async function startTask(project: Project, title: string, planIn: string,
   await enforceStart(project.userId, plan, backlog);
   const branch = await freeBranch(project, title);
   const task = await createTask(project.id, title, plan, branch, deps, backlog, taskType, kind);
-  // Plan #554: with features on, a task is in the feature it was made for, else in a feature of its own. Off: nothing happens.
+  // OP #696: every task lives in a feature: the one it was made for, else one named after it. The branch is made now and the
+  // task's work starts from the feature head unless a sketch or an after_ready blocker already says where it starts.
   try {
-    const joined = featureId ? await joinAtCreation(featureId, task.id, project.userId) : null;
-    if (joined && !joined.ok) throw new Error(joined.reason);
-    if (!featureId) await ensureSoloRelease(task.id, project.userId);
+    const feature = await featureFor(task.id, featureId, project.userId, await featureDeps());
+    if (taskType === 'change' && !from && !deps.some((d) => d.criterion === 'after_ready') && await github.headSha(repoOf(project), feature.branch).catch(() => null)) await updateTask(task.id, { baseBranch: feature.branch });
   } catch (err) {
     if (featureId) throw err;
-    console.error('solo feature failed', err);
+    console.error('feature for the new task failed', err);
   }
   if (!backlog) await recordStarted(project.userId);
   await saveBrief(task.id, plan);
@@ -975,6 +995,18 @@ async function runFollowups(task: Task, project: Project, items: Followup[]): Pr
   }
 }
 
+// OP #702: change the title of a task. Only the title: the ref, branch and PR stay; one History row says what it was.
+export async function renameTask(taskId: number, raw: unknown): Promise<string> {
+  const checked = checkTitle(raw);
+  if (!checked.ok) throw new Error(checked.error);
+  const task = await getTask(taskId);
+  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (task.title === checked.title) return `${task.ref} is already called "${task.title}".`;
+  await setTaskTitle(task.id, checked.title);
+  await addRound({ taskId: task.id, kind: 'kind', brief: renamedLine(task.title, checked.title), outcome: 'done' });
+  return `Renamed ${task.ref} to "${checked.title}". The branch and pull request keep their names.`;
+}
+
 async function loadTask(taskId: number): Promise<{ task: Task; project: Project }> {
   const task = await getTask(taskId);
   if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
@@ -1334,6 +1366,12 @@ export async function refresh(taskId: number): Promise<Status> {
     await checkAwaitingTask(task.id);
     const now = (await getTask(task.id))!;
     return { task: now, summary: spoken(now.status), commits: 0, checks: null };
+  }
+
+  // OP #696: an open task PR that targets anything but its feature branch is pointed at it, once and quietly.
+  if (task.state === 'pr_open' && task.prNumber && task.taskType === 'change') {
+    const rel = await releaseOfTask(task.id).catch(() => null);
+    if (rel && rel.state === 'open') await retargetTaskPull(task, rel, await featureDeps()).catch((err) => console.error(`retarget of task ${task.id} failed`, (err as Error).message));
   }
 
   // An owner action recorded before commands were kept: read them from the failed log, once.
@@ -1984,7 +2022,7 @@ async function applyReport(task: Task, report: RunReport): Promise<void> {
     .filter((line, i, all) => !(line === '' && all[i - 1] === ''))
     .join('\n');
 
-  const pr = await github.createPull(repoOf(project), task.branch, project.defaultBranch, task.title, body, task.id);
+  const pr = await github.createPull(repoOf(project), task.branch, await taskPrBase(project, task), task.title, body, task.id);
   await updateTask(task.id, {
     state: interrupted ? 'stopped' : 'pr_open',
     prNumber: pr.number,
@@ -2192,10 +2230,23 @@ export function retryChecksIfNoRun(taskId: number, sha: string, delayMs = CHECKS
   })().catch(() => undefined);
 }
 
-/** Plan #554: a task that is in a (non-solo) feature does not go out alone: the feature does. */
+/**
+ * OP #696 (Q10): a task goes out with one tap ("Approve and go live") only when its feature holds nothing else and the project has no
+ * staging or QA step; then the task approves into its feature and the feature goes out, two engine steps in order. Any other feature
+ * goes out as a whole.
+ */
+async function goesAlone(r: Awaited<ReturnType<typeof releaseOfTask>>, taskId: number): Promise<boolean> {
+  if (!r || r.state !== 'open') return false;
+  const members = await listReleaseTasks(r.id);
+  if (members.length !== 1 || members[0]!.taskId !== taskId) return false;
+  const fs = await featureSettings(r.projectId);
+  return !fs.useStaging && !fs.requireQa;
+}
+
+/** A task in a feature that holds other tasks (or has staging or QA) does not go out alone: the feature does. */
 async function assertNotInFeature(taskId: number): Promise<void> {
   const r = await releaseOfTask(taskId);
-  if (r && !r.solo && r.state !== 'live' && r.state !== 'closed') throw new Error(`This task is in feature #${r.number} (${r.title}). Prod now happens through the feature, so send the feature on with move_feature (Next on the feature screen). The task only merges into it.`);
+  if (r && r.state !== 'live' && r.state !== 'closed' && !(await goesAlone(r, taskId))) throw new Error(`This task is in feature #${r.number} (${r.title}). Prod now happens through the feature, so send the feature on with move_feature (Next on the feature screen). The task only merges into it.`);
 }
 
 export async function deployToStaging(taskId: number, force = false): Promise<string> {
@@ -2413,8 +2464,8 @@ export async function confirmAction(project: Project, key: string, given: string
 const trainOn = async (project: Project): Promise<boolean> => ((await getSettings(project.id).catch(() => null)) ?? defaultSettings()).train_enabled === true;
 const isHeavyTask = (t: Pick<Task, 'kind' | 'kindAlso'>): boolean => !!t.kind && isHeavy({ kind: t.kind, kindAlso: t.kindAlso });
 
-// A solo feature (a task with no feature, features on) goes out through the feature engine's going-out step, not the train.
-async function soloGoOut(project: Project, task: Task, releaseId: number): Promise<void> {
+// A task alone in its feature (nothing else in it, no staging or QA) goes out through the feature engine's going-out step, not the train.
+async function goLiveWithFeature(project: Project, task: Task, releaseId: number): Promise<void> {
   const actor = { userId: project.userId, member: { userId: project.userId, agent: false, role: 'owner' as const, riskLimit: null, kinds: null, legs: null, canOverride: true } };
   const deps = await featureDeps();
   const a = await approveIntoFeature(task.id, actor, deps);
@@ -2425,18 +2476,18 @@ async function soloGoOut(project: Project, task: Task, releaseId: number): Promi
   await updateTask(task.id, g.queued
     ? { lastNote: 'Approved. It goes out as soon as the deploy in progress is live.' }
     : { state: 'merged', prodQueuedAt: null, prodState: 'deploying', prodRunUrl: null, prodStateAt: null, ...(rel?.deploySha ? { deploySha: rel.deploySha, prodMergeSha: rel.mergeSha ?? rel.deploySha } : {}), lastNote: 'Added to main; it goes live once the deploy finishes' });
-  await addRound({ taskId: task.id, kind: 'prod', brief: 'Go live', outcome: 'deployed', detail: 'Went out as a one-task feature.' });
+  await addRound({ taskId: task.id, kind: 'prod', brief: 'Go live', outcome: 'deployed', detail: 'Went out with its feature.' });
 }
 
 // Joins the project's prod batch (the confirmation was already given). With the train off it is a batch of one, in turn.
 async function enqueueProd(project: Project, task: Task, prNumber: number, force: boolean, note = 'Queued to go live', keep: ResumeDeploy | null = null, checksPending = false, why: TransitionWhy = {}) {
   const direct = !(await trainOn(project));
   if (direct) {
-    // Every task is in a feature (a solo one when nobody chose): it goes out through the feature engine. Nothing of ours
-    // holds it back or stops another deploy; GitHub queues the production deploys of the project (OP #669).
-    const rel = (await releaseOfTask(task.id)) ?? (await ensureSoloRelease(task.id, project.userId).catch(() => null));
-    if (rel?.solo && rel.state === 'open') {
-      await soloGoOut(project, task, rel.id);
+    // Every task is in a feature: it goes out through the feature engine. Nothing of ours holds it back or stops another deploy;
+    // GitHub queues the production deploys of the project (OP #669).
+    const rel = (await releaseOfTask(task.id)) ?? (await featureFor(task.id, null, project.userId, await featureDeps()).catch(() => null));
+    if (rel && await goesAlone(rel, task.id)) {
+      await goLiveWithFeature(project, task, rel.id);
       return { items: [{ taskId: task.id, title: task.title, prNumber, force, requestedAt: Date.now() }], closesAt: null };
     }
   }
@@ -4841,6 +4892,9 @@ export async function spawnTasksFromPlan(taskId: number, items: SpawnItem[], mod
   }
   await updateTask(task.id, { offerChoice: chosen, ...(sizing.offer ? { offerRecommended: sizing.recommended } : {}) });
   const planText = (view.text ?? '').slice(0, 30000);
+  // OP #696 (Q3): the tasks made from a plan live in the plan task's own feature, as long as it is still open for tasks.
+  const planFeature = await releaseOfTask(task.id).catch(() => null);
+  const planFeatureId = planFeature && planFeature.state === 'open' && planFeature.stage === 'building' ? planFeature.id : null;
   const ids: number[] = [];
   const link = async (id: number, effort: number) => { await updateTask(id, { planTaskId: task.id, effortEstimate: effort }); };
   try {
@@ -4861,7 +4915,7 @@ export async function spawnTasksFromPlan(taskId: number, items: SpawnItem[], mod
           planText,
           `</plan>`,
         ].join('\n');
-        const created = await startTask(project, spawnTitle(it.title, it.after), brief, dep);
+        const created = await startTask(project, spawnTitle(it.title, it.after), brief, dep, false, 'change', undefined, undefined, undefined, planFeatureId);
         ids.push(created.id);
         await link(created.id, sizing.efforts[i]!.score);
         await updateTask(task.id, { planSpawned: ids });
@@ -4880,7 +4934,7 @@ export async function spawnTasksFromPlan(taskId: number, items: SpawnItem[], mod
           taskId: task.id, planTitle: task.title, planPath: view.path, planText, title: g.title, total: items.length, maxMinutes,
           steps: g.steps.map((n) => ({ n, item: items[n - 1]!, brief: briefWithAnswers(items[n - 1]!.brief, items[n - 1]!, view.questions) })),
         });
-        const created = await startTask(project, chosen === 'one_task' ? g.title : g.title.slice(0, 120), brief, ids.length ? spawnDeps(ids.length, ids) : [], false, 'change', undefined, undefined, g.steps.map((n) => ({ n, title: items[n - 1]!.title })));
+        const created = await startTask(project, chosen === 'one_task' ? g.title : g.title.slice(0, 120), brief, ids.length ? spawnDeps(ids.length, ids) : [], false, 'change', undefined, undefined, g.steps.map((n) => ({ n, title: items[n - 1]!.title })), planFeatureId);
         ids.push(created.id);
         await link(created.id, Math.min(100, g.steps.reduce((n, k) => n + sizing.efforts[k - 1]!.score, 0)));
         await updateTask(task.id, { planSpawned: ids });
@@ -4904,6 +4958,8 @@ async function startComputerTask(project: Project, planTask: Task, items: SpawnI
   const steps = items.map((it, i) => ({ n: i + 1, title: it.title, brief: briefWithAnswers(it.brief, it, questions) }));
   const prompt = computerPrompt({ taskId: planTask.id, title: planTask.title, branch, defaultBranch: project.defaultBranch, planPath, steps });
   const task = await createTask(project.id, planTask.title, prompt, branch, [], false, 'change', null);
+  const planFeature = await releaseOfTask(planTask.id).catch(() => null);
+  await featureFor(task.id, planFeature && planFeature.state === 'open' && planFeature.stage === 'building' ? planFeature.id : null, project.userId, await featureDeps()).catch((err) => console.error('feature for the computer task failed', err));
   await saveBrief(task.id, prompt);
   await updateTask(task.id, { isComputer: true, computerItems: steps, state: 'awaiting_push', lastNote: `Run the prompt on your computer, then push ${branch}` });
   await addRound({ taskId: task.id, kind: 'start', brief: prompt, detail: 'Done on your computer: no run started' });
@@ -4943,7 +4999,7 @@ export async function openPushedPull(taskId: number): Promise<'opened' | 'waitin
   const prog = await github.branchProgress(repo, project.defaultBranch, task.branch);
   if (!prog.exists || !hasPushedWork(prog.aheadBy)) return 'waiting';
   const summaries = stepSummaries(prog.subjects ?? [], (task.computerItems ?? []).map((s) => ({ n: s.n, title: s.title })));
-  const pr = await github.createPull(repo, task.branch, project.defaultBranch, task.title, computerPrBody(task.id, task.planTaskId, summaries), task.id);
+  const pr = await github.createPull(repo, task.branch, await taskPrBase(project, task), task.title, computerPrBody(task.id, task.planTaskId, summaries), task.id);
   await updateTask(task.id, { state: 'pr_open', prNumber: pr.number, prUrl: pr.url, lastNote: 'Pull request opened from your pushed branch', checks: 'running', checksDetail: null, conflicts: false });
   await addRound({ taskId: task.id, kind: 'followup', brief: 'Pushed from your computer: OpenPocket opened the pull request', detail: summaries.join('\n'), outcome: 'done' });
   await announce({ projectId: project.id, taskId: task.id, kind: 'pr', title: `${project.name}: ${task.title}: pull request opened`, body: `Your pushed branch has a pull request now (#${pr.number}); checks are running.`, link: pr.url });

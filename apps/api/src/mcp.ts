@@ -1095,6 +1095,24 @@ function build(sc: Scope): McpServer {
   );
 
   server.registerTool(
+    'rename_task',
+    {
+      title: 'Rename a task',
+      description:
+        'Gives a task a new title (by ref like OP-12). Only the title changes: the ref, branch and pull request keep their names. ' +
+        'History gets one row "Renamed from X to Y". Owner and admin only. To rename a feature use rename_feature.',
+      inputSchema: { task_id: taskIdArg(), title: z.string() },
+    },
+    async ({ task_id, title }) => {
+      try {
+        return text(await sc.svc.renameTask(task_id, title));
+      } catch (err) {
+        return text(`Couldn't rename it: ${(err as Error).message}`);
+      }
+    },
+  );
+
+  server.registerTool(
     'add_task_comment',
     {
       title: 'Add a comment to a task',
@@ -1356,6 +1374,13 @@ function build(sc: Scope): McpServer {
     ({ feature_id, reason }) => sc.features.revert(feature_id, reason),
   );
   featureTool(
+    'rename_feature',
+    'Rename a feature',
+    'Changes only the title of a feature (by ref like OP-F31). The ref, number and branch never change; History gets one row "Renamed from X to Y". Owner and admin only.',
+    { feature_id: featureIdArg(), title: z.string() },
+    ({ feature_id, title }) => sc.features.rename(feature_id, title),
+  );
+  featureTool(
     'comment_on_feature',
     'Comment on a feature',
     'Adds a comment to the feature History. Everyone on the project may comment. It never starts a run; the team is told through their own notification settings.',
@@ -1390,7 +1415,7 @@ function build(sc: Scope): McpServer {
   featureTool(
     'set_project_train',
     'Switch the prod train on or off for a project',
-    'Off (the default for every project): an approved task goes to prod by itself as a feature of one; GitHub queues the deploys and none is cancelled. On: the old train batches approved tasks. Refused while a batch is in flight.',
+    'Off (the default for every project): an approved task goes to prod by itself through its own feature; GitHub queues the deploys and none is cancelled. On: the old train batches approved tasks. Refused while a batch is in flight.',
     { project: z.string(), train: z.boolean().describe('true = batch approved tasks on the train, false = each task deploys by itself') },
     async ({ project, train }) => {
       const p = await sc.projects.find(project);
