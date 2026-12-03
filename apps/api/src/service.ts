@@ -78,6 +78,7 @@ import { addEffort, estimateEffort, levelOf, measureRun } from './effort.js';
 import { chooseCoder, costOf, isCoder, OLD_WORKFLOW_NO_GROK, type CoderChoice } from './coder.js';
 import { defaultSettings } from './settings.js';
 import { judgeRun, limitsFromHistory } from './stuckrun.js';
+import { checkTitle, renamedLine } from './rename.js';
 import { autopilotCounts, autopilotRunsToday, recentRunDurations, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
 import { chooseRunModel, runModelId, type RunModel } from './models.js';
 import { featureModel } from './featureruns.js';
@@ -140,6 +141,7 @@ import {
   tasksAwaitingProd,
   tasksQueuedForProd,
   updateTask,
+  setTaskTitle,
   type Followup,
   type Task,
   type TaskState,
@@ -991,6 +993,18 @@ async function runFollowups(task: Task, project: Project, items: Followup[]): Pr
     await announce({ projectId: project.id, taskId: task.id, kind: 'failed', status: 'Needs action', title: `${project.name}: ${task.title}`, summary: 'Your follow-up did not start.', action: 'Send it again.', body: `${why}. Your follow-up was not started.`, link: task.prUrl }, true);
     throw err;
   }
+}
+
+// OP #702: change the title of a task. Only the title: the ref, branch and PR stay; one History row says what it was.
+export async function renameTask(taskId: number, raw: unknown): Promise<string> {
+  const checked = checkTitle(raw);
+  if (!checked.ok) throw new Error(checked.error);
+  const task = await getTask(taskId);
+  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (task.title === checked.title) return `${task.ref} is already called "${task.title}".`;
+  await setTaskTitle(task.id, checked.title);
+  await addRound({ taskId: task.id, kind: 'kind', brief: renamedLine(task.title, checked.title), outcome: 'done' });
+  return `Renamed ${task.ref} to "${checked.title}". The branch and pull request keep their names.`;
 }
 
 async function loadTask(taskId: number): Promise<{ task: Task; project: Project }> {

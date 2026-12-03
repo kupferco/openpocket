@@ -17,7 +17,7 @@ export const RELEASE_TASK_STATES = ['waiting', 'in_feature', 'rejected', 'taken_
 export type ReleaseTaskState = (typeof RELEASE_TASK_STATES)[number];
 export const RELEASE_EVENT_KINDS = [
   'task_approved', 'task_rejected', 'task_taken_out', 'task_put_back', 'task_added', 'task_removed', 'merge_conflict',
-  'qa_approved', 'qa_sent_back', 'moved', 'to_staging', 'deployed', 'live', 'reverted', 'reopened', 'comment', 'stopped', 'went_first',
+  'qa_approved', 'qa_sent_back', 'moved', 'to_staging', 'deployed', 'live', 'reverted', 'reopened', 'comment', 'stopped', 'went_first', 'renamed',
 ] as const;
 export type ReleaseEventKind = (typeof RELEASE_EVENT_KINDS)[number];
 

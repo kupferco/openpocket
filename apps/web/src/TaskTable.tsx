@@ -1,5 +1,6 @@
 // The one task table (OP #684): the main Tasks list and a feature page's tasks both render it. Rows, columns and filter chips are
 // parameters from the caller (tasktable.ts has the defaults); the cells read the same chip engine, status words and times in both places.
+import { RenameTitle, renameApi } from './RenameTitle';
 import type { ReactNode, MouseEvent } from 'react';
 import type { CardChip } from '../../api/src/status';
 import type { Task } from './api';
@@ -44,7 +45,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
   onOpenFeature?: (featureId: number) => void;
 }) {
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, now).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, now)} />);
-  const title = titleOf ?? ((t: Task) => <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button>);
+  const title = titleOf ?? ((t: Task) => <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>);
   const body = (r: TableRow, k: ColumnKey): ReactNode => {
     const t = r.task;
     switch (k) {
