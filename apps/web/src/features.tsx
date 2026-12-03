@@ -9,9 +9,10 @@ import { TableChips, TaskTable, type TableRow } from './TaskTable';
 import { FEATURE_COLUMNS, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
-import { moveTargets, moveNote, type TaskFeatureInfo } from '../../api/src/taskrules';
+import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
+import { RenameTitle, renameApi } from './RenameTitle';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -98,7 +99,7 @@ function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | n
     return {
       task, grey, status: grey ? <Chip>{STATE_TEXT[rt.state]}</Chip> : undefined,
       actions: <>
-        {rt.actions.includes('approve') && <Btn primary small onClick={() => onAct(rt, 'approve')}>Approve into feature</Btn>}
+        {rt.actions.includes('approve') && <Btn primary small onClick={() => onAct(rt, 'approve')}>{APPROVE_INTO_FEATURE_LABEL}</Btn>}
         {rt.actions.includes('reject') && <Btn small onClick={() => onAct(rt, 'reject')}>Reject</Btn>}
         {rt.actions.includes('take_out') && <Btn small danger onClick={() => onAct(rt, 'take_out')}>Take out</Btn>}
         {rt.actions.includes('put_back') && <Btn small onClick={() => onAct(rt, 'put_back')}>Put back in</Btn>}
@@ -108,7 +109,7 @@ function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | n
   return (
     <>
       <TableChips chips={chipCounts(FEATURE_CHIPS, all, (r) => r.key)} active={stage} onPick={setStage} label="Stage" />
-      {rows.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : <TaskTable columns={FEATURE_COLUMNS} rows={rows} onOpen={(e, t) => { if (!(e.target as HTMLElement).closest('a, button, input, select, textarea, label')) nav.openTask(t.id); }} />}
+      {rows.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : <TaskTable columns={FEATURE_COLUMNS} rows={rows} onOpen={(t) => nav.openTask(t.id)} />}
     </>
   );
 }
@@ -141,7 +142,7 @@ const EVENT_TEXT: Record<string, string> = {
   task_approved: 'approved a task into the feature', task_rejected: 'rejected a task', task_taken_out: 'took a task out', task_put_back: 'put a task back in',
   task_added: 'added a task', task_removed: 'removed a task', merge_conflict: 'a merge conflict was sent to the resolver', qa_approved: 'QA approved',
   qa_sent_back: 'QA sent it back', moved: 'moved the feature', to_staging: 'put it on staging', deployed: 'sent it to prod', live: 'went live',
-  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue',
+  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue', renamed: 'renamed it',
 };
 
 function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) {
@@ -163,7 +164,7 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
         {[...f.events].reverse().map((e) => (
           <li key={e.id}>
             <span className="ft-when">{new Date(e.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
-            <span>{EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
+            <span>{e.kind === 'renamed' && e.body ? e.body : EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
             {e.kind === 'comment' && e.body && <q>{e.body}</q>}
             {e.kind !== 'comment' && e.reason && <q>Reason: {e.reason}</q>}
           </li>
@@ -361,7 +362,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large">{f.title}</h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -410,7 +411,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />
         </aside>
       </div>
-      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm="Approve into feature" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
+      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
       {ask?.kind === 'reject' && ask.task && <ReasonSheet title={`Reject ${ask.task.ref}`} intro="Nothing merges. It stays listed here, greyed out, and can be put back in." confirm="Reject" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'reject', r))} />}
       {ask?.kind === 'take_out' && ask.task && <ReasonSheet title={`Take ${ask.task.ref} out`} intro="This reverts its merge and re-runs the checks." confirm="Take out" danger onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'take-out', r))} />}
       {ask?.kind === 'next' && f.next && <ReasonSheet title={f.next.label} intro={f.rules.useStaging ? 'The feature moves on one stage.' : 'The feature goes to prod for everyone, as one deploy.'} confirm={f.next.label} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureMove(f.id, 'next', r))} />}
@@ -445,7 +446,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
       {items && onlyEmpty && emptyFeatures(items).length === 0 && <p className="ft-sub">No empty features.</p>}
       <ul className="ft-list">
         {(onlyEmpty ? emptyFeatures(items ?? []) : items ?? []).map((f) => (
-          <li key={f.id}>
+          <li key={f.id} className="ft-li-wrap">
             <button type="button" className="ft-li" onClick={() => onOpen(f.id)}>
               <span className="ft-li-n"><b>{f.title}</b><span>{f.projectName}</span></span>
               <Chip>{f.stageLabel}</Chip>
@@ -453,6 +454,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
               <Icon n="chev" size={16} />
             </button>
             {onlyEmpty && f.deletable && <Btn danger onClick={() => void api.featureDelete(f.id).then((r) => { onMessage(r.text); load(); }, (e: Error) => setErr(e.message))}>Delete</Btn>}
+            <span className="ft-li-rn"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }}><span className="rn-sr">{f.title}</span></RenameTitle></span>
           </li>
         ))}
       </ul>

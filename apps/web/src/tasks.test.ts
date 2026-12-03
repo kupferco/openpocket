@@ -654,3 +654,28 @@ test('a task approved into its feature shows In feature, not Needs action, until
   assert.equal(matchesView(inF(true), 'infeature'), false);
   assert.equal(matchesView(task('ready'), 'waiting'), true);
 });
+
+// OP #705: one place decides the main approve button; a task in an open feature can only be approved into it, never to main.
+test('a task in an open feature shows "Approve into feature" with its target line, on every action path', async () => {
+  const { actionLabel, approveFor } = await import('./tasks.ts');
+  const feature = { id: 1, number: 47, ref: 'OP-F47', title: 'F', stageLabel: 'Building', taskState: 'waiting', tasksIn: 0, tasksTotal: 2, machine: 'm', agent: 'a' };
+  for (const key of ['ready', 'nopreview', 'plan', 'diagnosis']) {
+    const t = task(key, { feature, status: { key, label: key, reason: null, next: '', stage: key === 'nopreview' ? 'Review' : 'Ready', waiting: null, link: null, activity: null } } as Partial<Task>);
+    const keys = actionsFor(t);
+    for (const bad of ['deploy_prod', 'promote', 'deploy_staging']) assert.ok(!keys.includes(bad as never), `${key}: ${bad} must not be offered`);
+    if (keys.length) assert.ok(keys.includes('approve_feature'));
+  }
+  const ready = task('ready', { feature } as Partial<Task>);
+  assert.equal(actionsFor(ready)[0], 'approve_feature');
+  assert.equal(actionLabel('approve_feature', ready), 'Approve into feature');
+  assert.equal(approveFor(ready).line, 'Merges into feature OP-F47, goes live when the feature does');
+  assert.equal(approveFor(ready).target, 'feature');
+});
+
+test('a task already in its feature, or rejected, has no approve button; a legacy task with no feature keeps its real action', () => {
+  const feature = (taskState: string) => ({ id: 1, number: 47, ref: 'OP-F47', title: 'F', stageLabel: 'Building', taskState, tasksIn: 1, tasksTotal: 2, machine: 'm', agent: 'a' });
+  for (const s of ['in_feature', 'rejected', 'taken_out']) assert.ok(!actionsFor(task('ready', { feature: feature(s) } as Partial<Task>)).includes('approve_feature'));
+  const legacy = task('ready');
+  assert.equal(actionsFor(legacy)[0], 'deploy_prod');
+  assert.equal(ACTION_LABEL.deploy_prod, 'Approve');
+});

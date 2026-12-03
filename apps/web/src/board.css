@@ -42,9 +42,20 @@
 .tm .bd-table td:last-child, .tm .bd-table th:last-child { min-width: 170px; }
 .tm .bd-table td:last-child .bd-chip { display: inline-block; white-space: nowrap; }
 .tm .bd-table td .ttitle { text-align: left; overflow-wrap: break-word; word-break: normal; padding: 0; height: auto; }
-/* Squeeze: lower-priority columns go first. */
-@media (max-width: 1100px) { .tm .bd-table .c-type, .tm .bd-table .c-feat { display: none; } }
-@media (max-width: 960px) { .tm .bd-table .c-proj { display: none; } }
+/* The one table engine (OP #699): the table squeezes by the width of its own box, the same on every page. Lower-priority columns go first;
+   the Feature name then shows as a chip under the title. */
+.tm .bd-tablewrap { container-type: inline-size; container-name: bdt; min-width: 0; }
+.tm .bd-table .tm-featchip { display: none; margin-top: 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.tm .bd-table tr.click:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+@container bdt (max-width: 1100px) { .tm .bd-table .c-type, .tm .bd-table .c-feat { display: none; } .tm .bd-table .tm-featchip { display: block; } }
+@container bdt (max-width: 960px) { .tm .bd-table .c-proj { display: none; } }
+@container bdt (max-width: 720px) {
+  .tm .bd-table, .tm .bd-table tbody, .tm .bd-table tr, .tm .bd-table td { display: block; width: 100%; min-width: 0; }
+  .tm .bd-table thead { display: none; }
+  .tm .bd-table tr { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; }
+  .tm .bd-table td { border-bottom: 0; padding: 3px 0; }
+  .tm .bd-table td.c-type, .tm .bd-table td.c-feat, .tm .bd-table td.c-proj { display: none; }
+}
 .tm .bd-table th, .tm .bd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
 .tm .bd-table th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .tm .bd-table td .bd-chip { margin-right: 3px; }

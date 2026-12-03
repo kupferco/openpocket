@@ -425,6 +425,57 @@ async function run() {
     if (desktop && await page.locator('.bd-table th').allInnerTexts().then((t) => t.join() !== 'Task,Project,Feature,Stage,Status,Updated,Where,Type,Links')) fail(`${tag}: list columns are wrong`);
     await noOverflow(page, `${tag} list`);
     await page.screenshot({ path: `${shots}${file}-tasks-list.png` });
+    // OP #699: one table engine. It drops low-priority columns by the width of its own box (Type and Feature, then Project), keeps the
+    // Feature name as a chip under the title, and a tap anywhere on a row (not only the ID) opens the task window.
+    if (desktop) {
+      const vp = page.viewportSize();
+      for (const w of [880, 1100, 1600]) {
+        await page.setViewportSize({ width: w, height: vp.height });
+        await page.waitForTimeout(150);
+        const heads = await page.locator('.bd-table th:visible').allInnerTexts();
+        const has = (n) => heads.includes(n);
+        if (w === 880 && (has('Type') || has('Feature') || has('Project'))) fail(`${tag} list ${w}px: Type, Feature and Project should be dropped (${heads})`);
+        if (w === 1100 && (has('Type') || has('Feature') || !has('Status'))) fail(`${tag} list ${w}px: Type and Feature should be dropped, Status kept (${heads})`);
+        if (w === 1600 && !(has('Type') && has('Feature') && has('Project'))) fail(`${tag} list ${w}px: every column should show when wide (${heads})`);
+        deviceWidth = w;
+        await noOverflow(page, `${tag} list ${w}px (engine squeeze)`);
+        const chip = await page.locator('.bd-table .tm-featchip:visible').count();
+        if (has('Feature') && chip) fail(`${tag} list ${w}px: the feature chip shows while the Feature column does`);
+        if (!has('Feature') && await page.locator('.bd-table .tm-featchip').count() === 0) console.log(`note ${tag} list ${w}px: no task in a feature here, chip not exercised`);
+      }
+      await page.setViewportSize(vp);
+      deviceWidth = vp.width;
+      await page.waitForTimeout(100);
+      await page.locator('.bd-table tbody tr[id^="task-"]').first().locator('td.muted').click({ position: { x: 4, y: 4 } });
+      await page.getByRole('dialog').waitFor({ timeout: 5000 }).catch(() => fail(`${tag}: a tap on a table row (not the ID) did not open the task window`));
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 3000 }).catch(() => undefined);
+    }
+    // The same table on a feature page, at phone width: a tap on the row's status text, not the ID, opens the task window.
+    {
+      const vp = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 800 });
+      deviceWidth = 390;
+      await page.getByRole('tab', { name: 'Features', exact: true }).click();
+      await page.locator('.ft-li, .ft .empty, .ft h1').first().waitFor();
+      await page.waitForTimeout(800);
+      const first = page.locator('.ft-li').first();
+      if (await first.count()) {
+        await first.click();
+        const row = page.locator('.ft .bd-table tbody tr[id^="task-"]').first();
+        await row.waitFor({ timeout: 4000 }).catch(() => undefined);
+        if (await row.count()) {
+          await noOverflow(page, `${tag} feature page 390px`);
+          await row.locator('td.muted').click({ position: { x: 4, y: 4 } });
+          await page.getByRole('dialog').waitFor({ timeout: 5000 }).catch(() => fail(`${tag}: a tap on a feature page row at 390px did not open the task window`));
+          await page.keyboard.press('Escape');
+          await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 3000 }).catch(() => undefined);
+        } else console.log(`note ${tag}: the first feature has no task rows, phone row tap not exercised`);
+      } else console.log(`note ${tag}: no feature in the seed, phone row tap not exercised`);
+      await page.setViewportSize(vp);
+      deviceWidth = vp.width;
+      await page.getByRole('tab', { name: 'Tasks', exact: true }).click();
+    }
     await toBoard(page);
     await go(page, /^Live/);
 
@@ -441,7 +492,7 @@ async function run() {
       if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
       if (!/^(Agent|Actions): /.test(await card.locator('.bd-where').innerText())) fail(`${tag}: running card does not say where it runs`);
-      if (await card.locator('button:not(.ttitle), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
+      if (await card.locator('button:not(.ttitle):not(.rn-pen), .pill, p').count()) fail(`${tag}: a card shows more than the title and chips (buttons, pills or sentences)`);
       await noOverflow(page, `${tag} running task`);
       await contrast(page, `${tag} running task`);
       await page.screenshot({ path: `${shots}${file}-tasks-running.png`, fullPage: p.name === 'phone' });
