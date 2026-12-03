@@ -24,7 +24,6 @@ export interface FeatureForHost {
   branch: string;
   headSha: string | null;
   state: 'open' | 'going_out' | 'live' | 'closed';
-  solo: boolean;
   /** Tasks merged into the feature branch right now. */
   mergedTasks: number;
   /** Does any task in it change something visual (needs a preview)? */
@@ -34,12 +33,10 @@ export interface FeatureForHost {
 }
 
 /**
- * The feature as a version the host rules understand. A solo feature is a task of one and has no version of its own (its task
- * already is one). Listed from the first merged task on; pre-warmed only from the second (`noPrewarm`), because with one task
- * the task's own version shows the same code. Opening it in the switcher always works.
+ * The feature as a version the host rules understand. Every feature has a version of its own (OP #696), even with one task. Listed from the first merged task on; pre-warmed only from the second (`noPrewarm`). Opening it in the switcher always works.
  */
 export function featureVersion(f: FeatureForHost): VersionTask | null {
-  if (f.solo || f.mergedTasks < 1) return null;
+  if (f.mergedTasks < 1) return null;
   const ended = f.state === 'live' || f.state === 'closed';
   return {
     taskId: featureSlotId(f.id), number: featureVersionNumber(f.number), title: f.title, branch: f.branch, headSha: f.headSha,
