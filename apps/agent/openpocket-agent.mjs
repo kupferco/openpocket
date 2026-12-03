@@ -18,12 +18,12 @@ import { connect } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync, copyFileSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { homedir, platform, arch, uptime, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, delimiter, dirname, join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.1';
+export const VERSION = '1.9.2';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -330,10 +330,15 @@ const loadConfig = () => (existsSync(CONFIG) ? JSON.parse(readFileSync(CONFIG, '
 function saveConfig(c) { mkdirSync(HOME, { recursive: true }); writeFileSync(CONFIG, JSON.stringify(c, null, 2)); try { chmodSync(CONFIG, 0o600); } catch { /* windows */ } }
 
 // ---- talking to OpenPocket -------------------------------------------------------------------------------------------
+// After a sleep the TCP connection is dead and fetch can hang for minutes: every call is time-bounded (the /next long poll lasts 25 s).
+export const CALL_TIMEOUT_MS = 30_000;
+export const POLL_TIMEOUT_MS = 35_000;
+export const callTimeout = (path) => (path === '/next' ? POLL_TIMEOUT_MS : CALL_TIMEOUT_MS);
+export const withTimeout = (signal, ms) => { const t = AbortSignal.timeout(ms); return signal ? AbortSignal.any([signal, t]) : t; };
 class Api {
   constructor(url, credential) { this.url = url.replace(/\/$/, ''); this.credential = credential; }
   async call(path, { method = 'GET', body, signal, text } = {}) {
-    const res = await fetch(`${this.url}/runner${path}`, { method, signal, headers: { ...(this.credential ? { Authorization: `Bearer ${this.credential}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(`${this.url}/runner${path}`, { method, signal: withTimeout(signal, callTimeout(path)), headers: { ...(this.credential ? { Authorization: `Bearer ${this.credential}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     if (res.status === 204) return null;
     if (!res.ok) { const e = new Error(`${method} ${path}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`); e.status = res.status; throw e; }
     return text ? res.text() : res.json();
@@ -692,6 +697,37 @@ export function runSeed(command, env, dir, logFile, secretValues = []) {
 }
 
 const RETRY_MS = 120_000;
+// ---- staying awake and sleep (findings of diagnosis #703) ----
+export const AWAKE_PID_FILE = join(HOME, 'caffeinate.pid');
+// `-w <pid>`: the hold ends with the agent, even after a crash. `-s` only works on power, the lid still sleeps a laptop.
+export const awakeCommand = (os, agentPid) => (os === 'darwin' ? ['caffeinate', ['-i', '-m', '-s', '-w', String(agentPid)]] : os === 'linux' ? ['systemd-inhibit', ['--what=idle:sleep', '--who=OpenPocket agent', '--why=Keeping the machine available', 'sleep', 'infinity']] : null);
+export const parseOnBattery = (pmsetBatt) => (/Now drawing from 'Battery Power'/i.test(pmsetBatt) ? true : /Now drawing from 'AC Power'/i.test(pmsetBatt) ? false : null);
+export const parseLidClosed = (ioreg) => (/"AppleClamshellState"\s*=\s*Yes/i.test(ioreg) ? true : /"AppleClamshellState"\s*=\s*No/i.test(ioreg) ? false : null);
+export const SLEEP_WARNING = 'This Mac will sleep when the lid closes or on battery.';
+// A plain warning for the machine card; null when nothing is known to put the machine to sleep.
+export const sleepWarning = (os, { onBattery, lidClosed }) => (os === 'darwin' && (onBattery || lidClosed) ? SLEEP_WARNING : null);
+// A timer that fires much later than planned means the machine was asleep.
+export const WAKE_DRIFT_MS = 30_000;
+export const wokeUp = (lastTick, now, intervalMs) => now - lastTick - intervalMs > WAKE_DRIFT_MS;
+// A caffeinate left behind by an agent that died without cleaning up (older agents ran it without -w).
+export function killStaleAwake(pidFile = AWAKE_PID_FILE, kill = (pid) => process.kill(pid, 'SIGTERM'), isCaffeinate = (pid) => { try { return /caffeinate|systemd-inhibit/.test(execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' })); } catch { return false; } }) {
+  try {
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    rmSync(pidFile, { force: true });
+    if (Number.isInteger(pid) && pid > 1 && isCaffeinate(pid)) { kill(pid); return pid; }
+  } catch { /* none */ }
+  return null;
+}
+// Coding worktrees and run folders nobody has used for a while (a follow-up makes the worktree again from the pushed branch).
+export const WORKTREE_KEEP_DAYS = 7;
+export const RUN_KEEP_DAYS = 14;
+export const staleEntries = (entries, now, days, busy = new Set()) => entries.filter((e) => !busy.has(e.path) && now - e.mtimeMs > days * 86_400_000).map((e) => e.path);
+// A coding session is its own process group: stopping it takes bash, npm test and node with it, not only the top process.
+export function stopTreeOnAbort(proc, signal, kill = killTree) {
+  const stop = () => kill(proc);
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+  proc.once?.('close', () => signal.removeEventListener('abort', stop));
+}
 const killTree = (proc) => { if (!proc?.pid) return; try { process.kill(-proc.pid, 'SIGTERM'); } catch { try { proc.kill(); } catch { /* gone */ } } };
 
 class PreviewSlots {
@@ -912,6 +948,8 @@ class Agent {
     this.awakeProc = null; // caffeinate / systemd-inhibit holding the machine awake
     this.awakeWhy = null;
     this.awake = { state: 'off', reason: null };
+    this.sleepFacts = {};
+    this.pullAbort = null; // ends the waiting /next call, e.g. after a wake from sleep
     this.grant = null;
     this.previews = new Map(); // taskId -> { proc, port, state, reason, lastUse }
     this.localDb = new LocalPostgres({ machine: cfg.name }); // OP #679: one throwaway Postgres per machine for previews
@@ -948,6 +986,7 @@ class Agent {
     this.capacity = hb.capacity ?? this.capacity;
     if (hb.settings) { this.settings = hb.settings; try { writeFileSync(SETTINGS, JSON.stringify(hb.settings)); } catch { /* read-only home */ } }
     this.disabled = !!hb.disabled;
+    this.readSleepFacts();
     this.syncAwake();
     this.syncPower();
     for (const id of hb.stop ?? []) this.jobs.get(id)?.abort('stopped from OpenPocket');
@@ -968,14 +1007,16 @@ class Agent {
     this.awakeWhy = why;
     if (!why) { this.awake = { state: 'off', reason: null }; return; }
     const os = platform();
-    const cmd = os === 'darwin' ? ['caffeinate', ['-i', '-m', '-s']] : os === 'linux' ? ['systemd-inhibit', ['--what=idle:sleep', '--who=OpenPocket agent', '--why=Keeping the machine available', 'sleep', 'infinity']] : null;
+    const cmd = awakeCommand(os, process.pid);
     if (!cmd) { this.awake = { state: 'unsupported', reason: `staying awake is only done on macOS and Linux (this is ${os}).` }; return; }
     try {
       const proc = spawn(cmd[0], cmd[1], { stdio: 'ignore' });
       proc.on('error', (err) => { if (this.awakeProc === proc) { this.awakeProc = null; this.awakeWhy = null; this.awake = { state: 'unsupported', reason: `${cmd[0]} is not available (${err.code ?? err.message}).` }; } });
       proc.on('exit', () => { if (this.awakeProc === proc) { this.awakeProc = null; this.awakeWhy = null; } });
+      proc.unref();
       this.awakeProc = proc;
-      this.awake = why === 'keep' ? { state: 'on', reason: null } : { state: 'off', reason: null };
+      if (proc.pid) { try { mkdirSync(HOME, { recursive: true }); writeFileSync(AWAKE_PID_FILE, String(proc.pid)); } catch { /* read-only home */ } }
+      this.awake = { state: why === 'keep' ? 'on' : 'off', reason: null, ...this.sleepFacts };
       // The screen may sleep: when only keep-available holds the machine and nothing runs, turn the display off.
       if (why === 'keep' && os === 'darwin' && this.jobs.size === 0) execFile('pmset', ['displaysleepnow'], () => {});
     } catch (err) { this.awake = { state: 'unsupported', reason: String(err.message).slice(0, 150) }; }
@@ -997,7 +1038,16 @@ class Agent {
       });
     });
   }
-  releaseAwake() { if (this.awakeProc) { try { this.awakeProc.kill(); } catch { /* gone */ } this.awakeProc = null; } }
+  releaseAwake() { if (this.awakeProc) { try { this.awakeProc.kill(); } catch { /* gone */ } this.awakeProc = null; rmSync(AWAKE_PID_FILE, { force: true }); } }
+  // Power source and lid, read each heartbeat on a Mac; the card shows the plain warning.
+  readSleepFacts() {
+    if (platform() !== 'darwin') return;
+    execFile('pmset', ['-g', 'batt'], (e1, batt) => execFile('ioreg', ['-r', '-k', 'AppleClamshellState', '-d', '4'], (e2, io) => {
+      const onBattery = e1 ? null : parseOnBattery(String(batt)), lidClosed = e2 ? null : parseLidClosed(String(io));
+      this.sleepFacts = { onBattery, lidClosed, warning: sleepWarning('darwin', { onBattery, lidClosed }) };
+      this.awake = { ...this.awake, ...this.sleepFacts };
+    }));
+  }
 
   // ---- Cloudflare Tunnel: installed and run by the agent itself ----
   async cloudflared() {
@@ -1229,9 +1279,13 @@ class Agent {
     while (!this.stopped) {
       if (this.disabled || this.jobs.size >= this.capacity) { await sleep(3000); continue; }
       try {
-        const r = await this.api.call('/next');
+        this.pullAbort = new AbortController();
+        const r = await this.api.call('/next', { signal: this.pullAbort.signal });
+        this.pullAbort = null;
+        // The hold is taken the moment a job arrives, before anything is awaited (runJob does it first thing).
         if (r?.job) void this.runJob(r.job);
       } catch (err) {
+        this.pullAbort = null;
         if (err.status === 401) { log('The credential was refused. Pair again from the Machines page.'); process.exit(1); }
         log('pull:', err.message);
         await sleep(5000);
@@ -1242,6 +1296,8 @@ class Agent {
   async loop() {
     log(`OpenPocket agent ${VERSION} for ${this.cfg.name} at ${this.cfg.url}`);
     // After a restart: reapply "Keep available" from the last known settings right away, before the network is even up.
+    const stale = killStaleAwake();
+    if (stale) log(`Stopped a leftover keep-awake process (${stale}) from an earlier start.`);
     this.syncAwake();
     this.salvageAfterRestart().catch((err) => log('salvage:', err.message));
     const beat = async () => { try { await this.heartbeat(); } catch (err) { log('heartbeat:', err.message); } };
@@ -1250,6 +1306,16 @@ class Agent {
     setInterval(() => { this.localDb.idleStop(this.slots.localDbInUse()).then((stopped) => { if (stopped) log('The preview Postgres server was idle for 2 hours and is stopped.'); }).catch(() => undefined); }, 5 * 60 * 1000).unref();
     await beat();
     setInterval(beat, 15000);
+    // Wake detection: a 5 s timer that fires 30 s or more late means the machine slept. The connections are dead, so drop
+    // the waiting call, beat at once and renew every lease before the server gives the run away.
+    let lastTick = Date.now();
+    setInterval(() => {
+      const now = Date.now();
+      if (wokeUp(lastTick, now, 5000)) { log('The machine woke from sleep: reconnecting.'); this.afterWake(beat); }
+      lastTick = now;
+    }, 5000).unref();
+    setInterval(() => { this.cleanOld().catch((err) => log('cleanup:', err.message)); }, 6 * 3600 * 1000).unref();
+    setTimeout(() => { this.cleanOld().catch((err) => log('cleanup:', err.message)); }, 60_000).unref();
     const update = async () => {
       if (this.jobs.size > 0 || !process.env.OPENPOCKET_SERVICE) return;
       try { const v = await selfUpdate(this.cfg.url); if (v) { log(`Updated to ${v} from ${this.cfg.url}; restarting.`); process.exit(0); } } catch (err) { log('update check:', err.message); }
@@ -1259,6 +1325,31 @@ class Agent {
     await this.pull();
   }
 
+  afterWake(beat) {
+    this.pullAbort?.abort();
+    void beat();
+    for (const state of this.jobs.values()) state.renewNow?.();
+  }
+
+  // Removes coding worktrees (with their node_modules copy) and run folders nobody used for a while. Never a running job's.
+  async cleanOld(now = Date.now()) {
+    const entries = (dir) => { try { return readdirSync(dir).map((n) => { const path = join(dir, n); return { path, mtimeMs: statSync(path).mtimeMs }; }); } catch { return []; } };
+    const busyDirs = new Set(), busyRuns = new Set([...this.jobs.keys()].map((id) => join(RUNS, String(id))));
+    busyRuns.add(CURRENT);
+    for (const j of this.jobs.values()) busyDirs.add(j.dir);
+    const repos = entries(join(HOME, 'work'));
+    for (const repo of repos) {
+      for (const dir of staleEntries(entries(repo.path), now, WORKTREE_KEEP_DAYS, busyDirs)) {
+        const mirror = join(HOME, 'mirrors', `${basename(repo.path)}.git`);
+        if (existsSync(mirror)) await this.git(mirror, ['worktree', 'remove', '--force', dir]).catch(() => null);
+        rmSync(dir, { recursive: true, force: true });
+        log(`Removed the old worktree ${dir}.`);
+      }
+    }
+    for (const run of staleEntries(entries(RUNS), now, RUN_KEEP_DAYS, busyRuns)) rmSync(run, { recursive: true, force: true });
+    for (const m of entries(join(HOME, 'mirrors')).map((e) => basename(e.path)).filter((n) => n.endsWith('.git'))) await this.git(join(HOME, 'mirrors', m), ['worktree', 'prune']).catch(() => null);
+  }
+
   // ---- one job ----
   async runJob(job) {
     const p = job.payload;
@@ -1266,7 +1357,7 @@ class Agent {
     const ac = new AbortController();
     const logFile = join(RUNS, String(job.id), 'run.log');
     const runLog = new RunLog(logFile, (b) => this.api.call(`/jobs/${job.id}/log`, { method: 'POST', body: b }));
-    const state = { taskId: job.taskId, title: p.title, repo: p.repo, branch: p.branch, startedAt: new Date().toISOString(), phase: 'prepare', logFile, abort: (why) => { state.why = why; runLog.line(`Stopping: ${why}`); ac.abort(); } };
+    const state = { taskId: job.taskId, title: p.title, repo: p.repo, branch: p.branch, startedAt: new Date().toISOString(), phase: 'prepare', logFile, abort: (why) => { state.why = why; runLog.line(`Stopping: ${why}`); ac.abort(); }, renewNow: () => renewOnce() };
     const phase = (name, title) => { state.phase = name; runLog.setPhase(name, title); this.writeCurrent(); };
     this.jobs.set(job.id, state);
     this.writeCurrent();
@@ -1277,14 +1368,14 @@ class Agent {
     // Said at once, so the task shows the run before the workspace is ready.
     await post('progress', { kind: 'start', runId: String(job.id), description: `Run started on ${this.cfg.name}` });
     let pushed = false;
-    const renew = setInterval(() => {
-      this.api.call(`/jobs/${job.id}/renew`, { method: 'POST', body: { pushed } }).then((r) => { if (r?.cancel) state.abort('stopped from OpenPocket'); }, (err) => { if (err.status === 409) state.abort('the lease is gone'); });
-    }, renewEvery(job.leaseSeconds));
+    const renewOnce = () => { this.api.call(`/jobs/${job.id}/renew`, { method: 'POST', body: { pushed } }).then((r) => { if (r?.cancel) state.abort('stopped from OpenPocket'); }, (err) => { if (err.status === 409) state.abort('the lease is gone'); }); };
+    const renew = setInterval(renewOnce, renewEvery(job.leaseSeconds));
     const result = { outcome: 'failure', summary: '', finalAnswer: '', syncStatus: '', syncNote: '', syncRisky: false, syncFiles: [], pushError: '' };
     let usage = null, grokUsage = null, claudeRun = null;
     try {
       phase('prepare', 'Get the code');
       const w = await this.prepareWorkspace(job, ac.signal, runLog, () => phase('install', 'Install dependencies'));
+      state.dir = w.dir;
       void this.startPreview(job.taskId, w.dir);
       const onProgress = (e) => post('progress', { runId: String(job.id), ...e });
       let run = null;
@@ -1431,7 +1522,8 @@ class Agent {
     // Subscription: the login on this machine, so a stray API key in the environment must not be used. Key mode only when chosen.
     const env = { ...process.env };
     if (this.authMode() !== 'api_key') delete env.ANTHROPIC_API_KEY;
-    const proc = spawn(process.env.CLAUDE_BIN || 'claude', claudeArgs(prompt, tools, job.payload), { cwd: w.dir, env, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const proc = spawn(process.env.CLAUDE_BIN || 'claude', claudeArgs(prompt, tools, job.payload), { cwd: w.dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    stopTreeOnAbort(proc, signal);
     return new Promise((resolve, reject) => {
       let buf = '', final = { ok: false, text: '', usage: null }, err = '';
       proc.stdout.on('data', (d) => {
@@ -1463,7 +1555,8 @@ class Agent {
     writeFileSync(cfgFile, JSON.stringify({ $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { edit: 'allow', bash: 'allow', webfetch: job.payload.webTools ? 'allow' : 'deny' } }));
     const prompt = buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict);
     runLog?.line(`Grok session started (${model}, through opencode)`);
-    const proc = spawn(process.env.OPENCODE_BIN || 'opencode', ['run', '--model', `xai/${model}`, '--format', 'json', prompt], { cwd: w.dir, env: { ...process.env, OPENCODE_CONFIG: cfgFile }, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const proc = spawn(process.env.OPENCODE_BIN || 'opencode', ['run', '--model', `xai/${model}`, '--format', 'json', prompt], { cwd: w.dir, env: { ...process.env, OPENCODE_CONFIG: cfgFile }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    stopTreeOnAbort(proc, signal);
     return new Promise((resolve) => {
       let buf = '', err = '';
       proc.stdout.on('data', (d) => {
