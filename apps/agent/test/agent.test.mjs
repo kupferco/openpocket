@@ -676,3 +676,42 @@ test('OP #686 the switcher finds a version by its ref (any case), its number or 
   assert.equal(find('OP-999'), undefined);
   assert.equal(find(''), undefined);
 });
+
+// OP #697: the push step compares the worktree with GitHub's copy of the branch, not with where the run started.
+function pushFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'op697-'));
+  const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x', ...args], { cwd, encoding: 'utf8' }).trim();
+  const remote = join(root, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  const dir = join(root, 'work');
+  execFileSync('git', ['clone', '-q', remote, dir]);
+  writeFileSync(join(dir, 'a.txt'), 'a'); g(dir, 'add', '-A'); g(dir, 'commit', '-qm', 'one'); g(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  g(dir, 'checkout', '-q', '-b', 'feat/x'); writeFileSync(join(dir, 'b.txt'), 'b'); g(dir, 'add', '-A'); g(dir, 'commit', '-qm', 'two'); g(dir, 'push', '-q', 'origin', 'feat/x');
+  return { dir, remote, g, start: g(dir, 'rev-parse', 'HEAD') };
+}
+const pushJob = { payload: { taskId: 697, branch: 'feat/x' } };
+const pushAgent = () => new Agent({ url: 'http://x', credential: 'opm_x', machineId: 1, name: 'm' });
+
+test('OP #697: a merge-only run is pushed', async () => {
+  const f = pushFixture();
+  f.g(f.dir, 'checkout', '-q', 'main'); writeFileSync(join(f.dir, 'c.txt'), 'c'); f.g(f.dir, 'add', '-A'); f.g(f.dir, 'commit', '-qm', 'main moves'); f.g(f.dir, 'push', '-q', 'origin', 'main');
+  f.g(f.dir, 'checkout', '-q', 'feat/x'); f.g(f.dir, 'merge', '--no-ff', '-m', 'merge main', 'main');
+  const r = await pushAgent().push(pushJob, { dir: f.dir, startBranchHead: f.start });
+  assert.deepEqual(r, { pushed: true, error: '' });
+  assert.equal(execFileSync('git', ['--git-dir', f.remote, 'rev-parse', 'feat/x'], { encoding: 'utf8' }).trim(), f.g(f.dir, 'rev-parse', 'HEAD'));
+});
+
+test('OP #697: a run with nothing new does not push and says nothing failed', async () => {
+  const f = pushFixture();
+  const r = await pushAgent().push(pushJob, { dir: f.dir, startBranchHead: f.start });
+  assert.deepEqual(r, { pushed: false, error: '' });
+});
+
+test('OP #697: a failed push comes back as an error with git\'s reason', async () => {
+  const f = pushFixture();
+  writeFileSync(join(f.dir, 'd.txt'), 'd'); f.g(f.dir, 'add', '-A'); f.g(f.dir, 'commit', '-qm', 'three');
+  writeFileSync(join(f.remote, 'hooks', 'pre-receive'), '#!/bin/sh\necho "remote: Permission denied (403)" >&2\nexit 1\n', { mode: 0o755 });
+  const r = await pushAgent().push(pushJob, { dir: f.dir, startBranchHead: f.start });
+  assert.equal(r.pushed, false);
+  assert.match(r.error, /403|rejected|denied/i);
+});

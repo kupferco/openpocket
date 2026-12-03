@@ -1955,7 +1955,7 @@ async function applyReport(task: Task, report: RunReport): Promise<void> {
   }
 
   if (!report.pushed) {
-    const why = report.outcome === 'success' ? 'Claude finished without changing anything.' : 'The coding run failed.';
+    const why = report.outcome === 'success' ? 'Claude finished without changing anything. Nothing to push.' : 'The coding run failed.';
     const detail = report.summary ? `\n\n${report.summary}` : final && report.outcome === 'success' ? `\n\n${final.slice(0, 1500)}` : '';
     // A follow-up that changed nothing after a failure: if the same failure comes back, sending it back again won't help.
     if (report.outcome === 'success' && task.failure) await updateTask(task.id, { failure: { ...task.failure, noChange: true } });
