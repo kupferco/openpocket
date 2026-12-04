@@ -140,7 +140,7 @@ Answer: Yes. One system, per person. No instance-wide key or notification topic:
 Context: Plan #481 Q4 decided against an invite allow-list.
 Assumed: Do not link Sign up (leave `APP_URL` for last) and add one instance switch `signups_open`, default off, that you flip when ready. No per-person list.
 Type: business
-Answer: _open_
+Answer: Keep it simple: no flag and no `signups_open` switch. The Sign up button simply has no link until the owner is ready (leave `APP_URL` for last). Nothing links to the signup page, so strangers can't find it.
 
 ### Q5. Is there already a GitHub App from the OP-481 testing that can be edited, or do we create a new one?
 Context: An App can have only one callback and setup address; editing an existing one would break whatever uses it now.
