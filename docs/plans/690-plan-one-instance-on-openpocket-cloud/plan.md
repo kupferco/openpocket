@@ -164,7 +164,7 @@ Answer: Domain mapping (simple, DNS only). Switch to a load balancer only if the
 Context: Single mode refuses a database with other users, on purpose.
 Assumed: Yes. That is why nobody is invited until the switch has been live and calm for a week.
 Type: business
-Answer: _open_
+Answer: Yes, acceptable. Rollback after the first outside sign-up means restoring the backup and losing what happened since. Nobody is invited until the switch has been live and calm for a week; early sign-ups don't matter.
 
 ### Q9. What are the first per-user limits?
 Context: Needed before sign-ups open; numbers are easy to change later.
