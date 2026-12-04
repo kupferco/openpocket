@@ -159,4 +159,4 @@ Answer: Yes, same as tasks: features archive automatically 7 days after Live or 
 Context: rules first, then the shared engine, then the Features list. Rules and engine are invisible; the list is the one visual task.
 Assumed: Yes, three tasks.
 Type: business
-Answer: _open_
+Answer: Yes, three tasks: (1) pure list rules, (2) shared table engine with row types (Tasks unchanged), (3) Features list on the engine.
