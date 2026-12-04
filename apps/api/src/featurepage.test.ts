@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deleteGate, emptyFeatures, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type GoingOutFacts, type QueueFeature } from './featurepage.js';
+import { deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type GoingOutFacts, type QueueFeature } from './featurepage.js';
 
 const facts = (o: Partial<GoingOutFacts> = {}): GoingOutFacts => ({ state: 'open', prodState: null, requested: false, ahead: null, startedAt: null, now: Date.parse('2026-01-01T09:35:00Z'), failure: null, runUrl: 'https://gh/run/1', pendingChecks: [], ...o });
 
@@ -66,17 +66,6 @@ test('go first: warning lists shared files, or says the files differ', () => {
 test('frontOfQueue is one millisecond before the earliest ask', () => {
   assert.equal(frontOfQueue(['2026-01-01T09:00:00.500Z', null], 0).toISOString(), '2026-01-01T09:00:00.499Z');
   assert.equal(frontOfQueue([], 5).getTime(), 5);
-});
-
-test('the empty-features view lists exactly the empty open features, solo or not', () => {
-  const l = [
-    { id: 1, state: 'open', tasksTotal: 0 },
-    { id: 2, state: 'open', tasksTotal: 1 },
-    { id: 3, state: 'open', tasksTotal: 0 },
-    { id: 4, state: 'live', tasksTotal: 0 },
-    { id: 5, state: 'open', tasksTotal: 2 },
-  ];
-  assert.deepEqual(emptyFeatures(l).map((f) => f.id), [1, 3]);
 });
 
 test('featureapi lists every feature: no solo filter is left', async () => {

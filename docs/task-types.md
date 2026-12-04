@@ -103,7 +103,7 @@ how sure, numbered fixes with size and risk, the full document) and four buttons
 **Ask more** (a follow-up on the same branch), **Close** and **Merge findings** (keeps the document on main; goes Live at once, never deploys).
 `task_status` and `task_details` list the summary, confidence and fixes; the spoken line is "Diagnosis ready for #n: ... I'm fairly sure. Say 'fix it' to turn it into a task."
 
-**Turning it into a task.** `turn_diagnosis_into_task` (MCP; web `POST /tasks/:id/diagnosis/fix-task`) makes one change task in the Backlog from the picked fixes
+**Turning it into a task.** `turn_diagnosis_into_task` (MCP; web `POST /tasks/:id/diagnosis/fix-task`) makes one change task, not started (Needs action), from the picked fixes
 (`start: true` starts it). Its brief names the findings file and carries the root cause and the fixes. Pressing twice makes one task (it claims `plan_spawned`).
 Autopilot never calls it. `GET /tasks/:id/diagnosis` reads the findings.
 

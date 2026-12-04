@@ -2,10 +2,10 @@
 // board agree on what is in each group.
 import { isArchived } from './status.js';
 
-export type TaskGroup = 'needs_action' | 'in_progress' | 'deploying' | 'awaiting' | 'backlog' | 'paused' | 'live';
-export const TASK_GROUPS: TaskGroup[] = ['needs_action', 'in_progress', 'deploying', 'awaiting', 'backlog', 'paused', 'live'];
+export type TaskGroup = 'needs_action' | 'in_progress' | 'deploying' | 'awaiting' | 'paused' | 'live';
+export const TASK_GROUPS: TaskGroup[] = ['needs_action', 'in_progress', 'deploying', 'awaiting', 'paused', 'live'];
 export const GROUP_LABEL: Record<TaskGroup, string> = {
-  needs_action: 'Needs action', in_progress: 'In progress', deploying: 'Going live', awaiting: 'Awaiting', backlog: 'Backlog', paused: 'Paused', live: 'Live',
+  needs_action: 'Needs action', in_progress: 'In progress', deploying: 'Going live', awaiting: 'Awaiting', paused: 'Paused', live: 'Live',
 };
 
 export interface GroupInput {
@@ -27,7 +27,7 @@ export function groupOf(t: GroupInput, now = Date.now()): TaskGroup | null {
   switch (t.status.key) {
     case 'closed': case 'done': return null;
     case 'awaiting': return 'awaiting';
-    case 'backlog': return 'backlog';
+    case 'backlog': return 'needs_action'; // not started: waits for the owner
     case 'working': return waiting ? 'needs_action' : 'in_progress';
     case 'paused': return 'paused';
     case 'live': case 'staging': return waiting ? 'needs_action' : 'live';
