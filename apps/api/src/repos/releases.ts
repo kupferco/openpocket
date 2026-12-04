@@ -80,6 +80,19 @@ export async function listReleases(projectId: number): Promise<Release[]> {
   return rows.map(rel);
 }
 
+/** Tasks per feature in one grouped query: the ones still in play (not closed, not archived) and how many of those are in the feature. */
+export async function countReleaseTasks(releaseIds: number[]): Promise<Map<number, { total: number; in: number }>> {
+  const out = new Map<number, { total: number; in: number }>();
+  if (!releaseIds.length) return out;
+  const { rows } = await pool.query(
+    `SELECT rt.release_id, count(*) AS total, count(*) FILTER (WHERE rt.state = 'in_feature') AS in_feature
+       FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
+      WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
+      GROUP BY rt.release_id`, [releaseIds]);
+  for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature) });
+  return out;
+}
+
 export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {
   const { rows } = await q.query('SELECT * FROM release_tasks WHERE release_id = $1 ORDER BY position, id', [releaseId]);
   return rows.map(rt);
@@ -217,8 +230,16 @@ export async function openTaskPullsOnDefaultBranch(): Promise<number[]> {
 export async function openTasksWithoutRelease(): Promise<number[]> {
   const { rows } = await pool.query(
     `SELECT t.id FROM tasks t
-      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.release_id IS NULL
+      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.archive_override IS DISTINCT FROM 'archived' AND t.release_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.task_id = t.id)
       ORDER BY t.id`);
   return rows.map((r: Row) => Number(r.id));
+}
+
+/** Tasks recorded as merged whose feature is still open (OP #730): the candidates for "merged only into the release branch". */
+export async function mergedTasksInOpenFeatures(): Promise<{ taskId: number; releaseId: number }[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id AS task_id, r.id AS release_id FROM tasks t JOIN releases r ON r.id = t.release_id
+      WHERE t.state = 'merged' AND r.state = 'open' ORDER BY t.id`);
+  return rows.map((x: Row) => ({ taskId: Number(x.task_id), releaseId: Number(x.release_id) }));
 }

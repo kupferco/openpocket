@@ -134,6 +134,9 @@ test('a closed or archived task is gone; nothing else is', () => {
   assert.equal(taskIsGone({ state: 'closed' }), true);
   assert.equal(taskIsGone({ state: 'pr_open', archiveOverride: 'archived' }), true);
   assert.equal(taskIsGone({ state: 'pr_open', archiveOverride: 'active' }), false);
+  // OP #730: merged tasks stay in their feature as done, archived or not.
+  assert.equal(taskIsGone({ state: 'merged', archiveOverride: 'archived' }), false);
+  assert.equal(taskIsGone({ state: 'pr_open', archiveOverride: 'archived' }, 'in_feature'), false);
   assert.equal(taskIsGone({ state: 'pr_open' }), false);
 });
 

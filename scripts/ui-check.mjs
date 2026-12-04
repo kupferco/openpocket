@@ -457,9 +457,14 @@ async function run() {
       await page.setViewportSize({ width: 390, height: 800 });
       deviceWidth = 390;
       await page.getByRole('tab', { name: 'Features', exact: true }).click();
-      await page.locator('.ft-li, .ft .empty, .ft h1').first().waitFor();
+      await page.locator('.ft .bd-table, .ft .empty, .ft h1').first().waitFor();
       await page.waitForTimeout(800);
-      const first = page.locator('.ft-li').first();
+      // Features list on the shared table (OP #713): chips Building / Deploying / Live, the Active / Backlog / Archive switch, search and refresh.
+      for (const n of ['Building', 'Deploying', 'Live']) if (await page.locator('.ft .bd-filters .bd-f', { hasText: n }).count() !== 1) fail(`${tag}: Features list has no ${n} chip`);
+      if (await page.locator('.ft .bd-seg button', { hasText: 'Archive' }).count() !== 1) fail(`${tag}: Features list has no Archive switch`);
+      if (await page.getByRole('button', { name: 'Refresh now' }).count() < 1) fail(`${tag}: Features list has no refresh button`);
+      await noOverflow(page, `${tag} features list 390px`);
+      const first = page.locator('.ft .bd-table tbody tr[id^="feature-"]').first();
       if (await first.count()) {
         await first.click();
         const row = page.locator('.ft .bd-table tbody tr[id^="task-"]').first();

@@ -170,8 +170,12 @@ export function previousStage(r: Rules, current: string): string | null {
   return i > 0 ? p[i - 1]! : null;
 }
 
-/** OP #707: a closed or archived task is gone. It never counts as waiting, never blocks Next or Delete and is not in "N of M tasks in". */
-export const taskIsGone = (t: { state: string; archiveOverride?: string | null }): boolean => t.state === 'closed' || t.archiveOverride === 'archived';
+/**
+ * OP #707, OP #730: a closed or archived task that never merged is gone: it never counts as waiting, never blocks Next or Delete and is not in
+ * "N of M tasks in". A merged task (state merged, or merged into the feature) stays in its feature as done, archived or not.
+ */
+export const taskIsGone = (t: { state: string; archiveOverride?: string | null }, rt?: ReleaseTaskState): boolean =>
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && rt !== 'in_feature';
 
 /** Next is held while tasks wait for a decision. Rejected, taken-out and gone (closed, archived) tasks never block it. */
 export function nextHeldBy(tasks: { state: ReleaseTaskState; gone?: boolean }[]): string | null {

@@ -95,7 +95,7 @@ import { keyError, tailLog, taskDetailsFull } from './details.js';
 import { DONE_BRIEF, RERUN_BRIEF, stuckAfterDone, buildManual, buildAgentManual, detectMissingSecrets, parseAgentManual, ownerCommands, parseMarker, type ManualReport } from './manual.js';
 import { diagnosisRules, diagnosisHeader, diagnosisFolderFor, parseFindings, diagnosisBrief, fixTaskBrief, type Findings, type SuggestedFix } from './diagnosis.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
-import { taskHref } from './taskrules.js';
+import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
@@ -1457,7 +1457,9 @@ export async function refresh(taskId: number): Promise<Status> {
   let prChecks: 'passed' | 'running' | 'failed' | null = null;
   let state: TaskState = task.state;
   // A batch's merge is not Live: only a successful prod deploy of the batch's commit makes it so.
-  if (pr?.merged) state = 'merged';
+  // Live means merged into the default branch. A PR merged into a feature's release branch leaves the task where it was: In feature (OP #730).
+  if (pr && mergedIntoOtherBranch(pr, project.defaultBranch)) { /* the feature carries it; the state is not touched */ }
+  else if (pr && mergedIntoDefault(pr, project.defaultBranch)) state = 'merged';
   else if (pr?.state === 'closed') state = 'closed';
   else if (state === 'stopped') {
     // Stays stopped until a follow-up starts it again (a stopped run whose
@@ -3642,6 +3644,7 @@ export async function archiveClosedTasks(): Promise<number[]> {
     try {
       const project = await getProject(t.projectId);
       const pr = project && t.prNumber ? await github.findPull(repoOf(project), t.branch) : null;
+      if (pr && project && mergedIntoOtherBranch(pr, project.defaultBranch)) continue; // merged into its feature: not a closed task
       if (pr?.merged) {
         await updateTask(t.id, { state: 'merged' });
         await refresh(t.id);
@@ -3829,6 +3832,16 @@ const settleLast = new Map<number, number>();
 // Lists call this first: merged-not-live and queued-for-prod tasks are read from GitHub like task_status
 // does, so the board never shows Deploying for something that is already live. True = re-list.
 export const settleProdTasks = (tasks: Task[]): Promise<boolean> => settleProd(tasks, refresh, settleLast);
+
+// The background sweep does what `GET /tasks` used to do inline (OP #731): clear run flags GitHub contradicts and read
+// merged-not-live tasks from GitHub, so reading the board never waits on GitHub. Returns how many tasks it looked at.
+export async function settleProdSweep(): Promise<number> {
+  if (config.isPreview) return 0;
+  const tasks = await listTasks({ activeOnly: true, limit: 500 });
+  for (const t of tasks.filter((x) => x.runActive)) await reconcileRun(t.id).catch(() => false);
+  await settleProdTasks(tasks);
+  return tasks.length;
+}
 
 // Returns a short reason when no run was matched (stored in the event log, shown by task_status); nothing when it settled.
 export async function reconcileProd(task: Task, project: Project): Promise<string | void> {
