@@ -208,7 +208,7 @@ Answer: Yes, with lower numbers than assumed: warn at 15 minutes, hard stop at 3
 Context: About 20% of commits are merge-main or re-run commits, each starting a run. The prod path already updates branches just before going out.
 Assumed: Yes, for unapproved tasks and for the feature branch until its final full run.
 Type: technical
-Answer: Yes. Don't catch up with main before it's needed. Stop merging main into unapproved tasks and into the feature branch until the final full run; do one merge at the end (and only earlier if there is a real conflict).
+Answer: Yes, and stricter: no merging main into task or feature branches at all. Only features merge into main. Main is pulled into a branch only to resolve a real conflict.
 
 ### Q12. Does this overlap another open plan, OP-656 or OP-700, in a way you want decided differently?
 Context: Strategy 3 repeats OP-656's "split checks by stage" rule and OP-700's "do not duplicate checks across stages". I found no contradiction, only that the build must not happen twice.
