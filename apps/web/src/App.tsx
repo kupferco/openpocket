@@ -22,7 +22,7 @@ import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
-import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
+import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
 import { CRITERIA, TASK_SCOPES, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
@@ -2470,7 +2470,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const active = scope === 'active';
   // Board only in Active; the other three are lists, with the Board tab disabled (nothing jumps).
   const liveChip = active && stageFilter === 'live';
-  const asBoard = active && !liveChip && mode === 'board';
+  const asBoard = boardAllowed(phone, active, liveChip, mode);
   const sv = scopeView(scope);
   const activeRows = inScope.filter((t) => BOARD_STAGES.some((s) => matchesView(t, s.key, t0)));
   const ordered = sortNeedsActionFirst(sortStable(active ? (liveChip ? inScope : activeRows).filter((t) => stageFilter === 'all' || matchesView(t, stageFilter, t0)) : inScope.filter((t) => matchesView(t, sv!, t0)), dir));
@@ -2585,7 +2585,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       <UsageBanner />
       <div className="tm tm-board">
         <div className="bd-bar">
-          <div className="bd-views" role="tablist" aria-label="View" data-tour="views">
+          {!phone && <div className="bd-views" role="tablist" aria-label="View" data-tour="views">
             {(['list', 'board'] as const).map((m) => {
               const off = m === 'board' && !(active && !liveChip);
               const on = m === 'board' ? asBoard : !asBoard;
@@ -2594,7 +2594,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                   className={`${on ? 'on ' : ''}${off ? 'dis' : ''}`} onClick={() => { if (!off) setMode(m); }}>{m === 'board' ? 'Board' : 'List'}</button>
               );
             })}
-          </div>
+          </div>}
           <div className="bd-seg" role="group" aria-label="Show">
             {TASK_SCOPES.map((s) => (
               <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.key === 'stale' ? `${s.label} (${inScope.filter(stale).length})` : s.label}</button>
