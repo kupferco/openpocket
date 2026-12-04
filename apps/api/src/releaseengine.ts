@@ -11,7 +11,7 @@ import {
   releaseOfTask, removeTaskFromRelease, setReleaseTaskState, updateRelease, type Release,
 } from './repos/releases.js';
 import { getLayeredSettings } from './repos/settings.js';
-import { getTask, type Task } from './repos/tasks.js';
+import { getTask, getTasksByIds, type Task } from './repos/tasks.js';
 import {
   STAGING_BRANCH, backBlocker, catchUpMessage, effectiveRules, nextForStaging, prodBlocker, qaBlocker, stageAnnouncement, stagingBlocker,
   stagingPullTitle, stagingRevertTitle, type FeatureStageEvent, type StageEventKind,
@@ -227,9 +227,8 @@ export async function joinAtCreation(releaseId: number, taskId: number, userId: 
 
 /** The feature's task rows, each marked `gone` when its task is closed or archived (OP #707). Gone tasks never count as waiting. */
 export async function markGone<T extends { taskId: number }>(rts: T[]): Promise<(T & { gone: boolean })[]> {
-  const out: (T & { gone: boolean })[] = [];
-  for (const rt of rts) { const t = await getTask(rt.taskId); out.push({ ...rt, gone: t ? taskIsGone(t, (rt as { state?: string }).state as never) : true }); }
-  return out;
+  const by = new Map((await getTasksByIds(rts.map((rt) => rt.taskId))).map((t) => [t.id, t]));
+  return rts.map((rt) => { const t = by.get(rt.taskId); return { ...rt, gone: t ? taskIsGone(t, (rt as { state?: string }).state as never) : true }; });
 }
 
 /**

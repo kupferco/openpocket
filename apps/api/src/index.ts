@@ -49,7 +49,7 @@ import { sketchRoutes } from './routes/sketch.js';
 import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
-import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns } from './service.js';
+import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
 import { reconcileFeatures, healFeatureMergedTasks } from './reconcilefeatures.js';
 import { syncAllUntracked } from './untrackedwire.js';
@@ -194,6 +194,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['stale checks', reconcileStaleChecks],
     ['run flags', reconcileRunFlags],
     ['transient retries', retryTransientRuns],
+    ['settle prod', settleProdSweep],
     ['tasks', () => sweepOnce({
       list: () => listTasks({ activeOnly: true, limit: 200 }),
       refresh,
