@@ -190,7 +190,7 @@ Answer: Yes. Docs, plan and review tasks: 60 turns and 30 minutes. Code changes:
 Context: Opus is the likeliest single reason for a fast-draining week, and the machine setting wins over the project and the default today.
 Assumed: Yes. Sonnet everywhere; a "hard task" switch on the task picks Opus for that task only; the machine's model setting stays but shows a warning when it is Opus.
 Type: business
-Answer: _open_
+Answer: No, for now. Stay on Sonnet everywhere. No "hard task" Opus switch until the owner can give model choice proper time.
 
 ### Q9. Do you want to run ccusage on the Mac for your own Claude Code sessions?
 Context: OpenPocket cannot see your own sessions or voice mode, which may be most of the week. ccusage reads the local session files and costs nothing.
