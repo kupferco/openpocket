@@ -175,7 +175,8 @@ export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }
 // "Approve into feature" and "Reject" are offered only when the task has finished building and waits for the owner's review: the
 // existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
 // no "Waiting for you". Screens and the server read these two; nothing else decides it.
-export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready';
+// Plans and diagnoses have no preview or checks to wait for: their own review stages (OP #714) count as ready for review.
+export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready' || t.statusKey === 'plan' || t.statusKey === 'diagnosis';
 
 export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
 export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {
@@ -275,3 +276,27 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
   }
   return changed ? `?${q.toString()}` : null;
 }
+
+// ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
+/** The one name of the category (the owner may rename it here). */
+export const STALE_LABEL = 'Stale';
+export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+/**
+ * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
+ * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ */
+export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+
+/**
+ * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)
+ * only puts the task In feature. An unknown base reads as the default branch, as before.
+ */
+export const mergedIntoDefault = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && (!pr.base || pr.base === defaultBranch);
+export const mergedIntoOtherBranch = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && !!pr.base && pr.base !== defaultBranch;
+
+/** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
+export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
+  t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));

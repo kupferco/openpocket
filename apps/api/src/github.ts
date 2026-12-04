@@ -1,3 +1,4 @@
+import { mainMergeBlocker } from './mainlock.js';
 import { firstChangedRange } from './deeplink.js';
 import { config } from './config.js';
 import { assertWriteAllowed, isWrite } from './writeguard.js';
@@ -113,11 +114,13 @@ export interface PullRequest {
   headSha: string;
   title: string;
   mergeSha: string | null;
+  // The branch it merges (or merged) into; a feature's release branch is not the default branch (OP #730).
+  base?: string;
 }
 
 export async function findPull(repo: Repo, branch: string, strict = false): Promise<PullRequest | null> {
   const { status, body } = await gh<
-    { number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string } }[]
+    { number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string }; base?: { ref: string } }[]
   >(`/repos/${repo.owner}/${repo.name}/pulls?state=all&head=${repo.owner}:${encodeURIComponent(branch)}&per_page=1`);
   if (strict && status !== 200 && status !== 404) throw new Error(`GitHub answered ${status} when looking up the pull request for ${branch}`);
   const pr = status === 200 ? body[0] : undefined;
@@ -131,6 +134,7 @@ export async function findPull(repo: Repo, branch: string, strict = false): Prom
     headSha: pr.head.sha,
     title: pr.title,
     mergeSha: pr.merged_at ? pr.merge_commit_sha ?? null : null,
+    ...(pr.base?.ref ? { base: pr.base.ref } : {}),
   };
 }
 
@@ -151,12 +155,12 @@ export async function pullsFromBranch(repo: Repo, branch: string): Promise<PullI
 export async function findTaskPull(repo: Repo, branch: string, prNumber: number | null): Promise<PullRequest | null> {
   const byHead = await findPull(repo, branch, true);
   if (byHead || !prNumber) return byHead;
-  const { status, body } = await gh<{ number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string } }>(
+  const { status, body } = await gh<{ number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string }; base?: { ref: string } }>(
     `/repos/${repo.owner}/${repo.name}/pulls/${prNumber}`,
   );
   if (status === 404) return null;
   if (status !== 200) throw new Error(`GitHub answered ${status} when looking up pull request #${prNumber}`);
-  return { number: body.number, url: body.html_url, state: body.state, merged: body.merged_at !== null, draft: body.draft, headSha: body.head.sha, title: body.title, mergeSha: body.merged_at ? body.merge_commit_sha ?? null : null };
+  return { number: body.number, url: body.html_url, state: body.state, merged: body.merged_at !== null, draft: body.draft, headSha: body.head.sha, title: body.title, mergeSha: body.merged_at ? body.merge_commit_sha ?? null : null, ...(body.base?.ref ? { base: body.base.ref } : {}) };
 }
 
 // True when the pull request can't be merged because of conflicts. GitHub
@@ -425,16 +429,6 @@ export async function productionNeedsApproval(repo: Repo): Promise<boolean | nul
   return hasRequiredReviewers(body?.protection_rules);
 }
 
-// Squash merge, for a pull request that only adds a document (plan or diagnosis): one tidy commit on main.
-export async function squashMergePull(repo: Repo, number: number, commitTitle: string, commitBody?: string): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
-  const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
-    method: 'PUT',
-    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),
-  });
-  const message = body?.message ?? `GitHub answered ${status}`;
-  return { ok: status === 200, message, sha: body?.sha, conflict: (status === 405 || status === 409) && /conflict|not mergeable/i.test(message) };
-}
-
 // A merge commit, not a squash: the same commits may already be on the
 // staging branch, and keeping them lets main merge back into staging cleanly.
 export async function mergePull(
@@ -443,6 +437,13 @@ export async function mergePull(
   commitTitle: string,
   commitBody?: string,
 ): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
+  // OP #714: the main lock. A pull request into the default branch merges only from a feature's release branch.
+  const pr = await gh<{ base?: { ref?: string; repo?: { default_branch?: string } }; head?: { ref?: string } }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`);
+  const def = pr.body?.base?.repo?.default_branch;
+  if (pr.status === 200 && def && pr.body.base?.ref && pr.body.head?.ref) {
+    const blocked = mainMergeBlocker({ base: pr.body.base.ref, head: pr.body.head.ref }, def);
+    if (blocked) return { ok: false, message: blocked };
+  }
   const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
     method: 'PUT',
     body: JSON.stringify({ merge_method: 'merge', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),

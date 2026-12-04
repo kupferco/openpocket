@@ -858,7 +858,7 @@ export interface TaskPatch {
   lastNote?: string;
   notifiedAt?: Date;
   runActive?: boolean;
-  deploySha?: string;
+  deploySha?: string | null;
   prodState?: ProdState | null;
   prodRunUrl?: string | null;
   prodStateAt?: Date | null;

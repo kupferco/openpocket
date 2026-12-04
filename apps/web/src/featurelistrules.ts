@@ -71,7 +71,7 @@ export const featureRowsFor = <F extends FeatureListInput>(chip: string, rows: F
 
 /** Counts for the switch: Backlog is always 0. */
 export const featureScopeCounts = (rows: FeatureListInput[], now = Date.now()): Record<Scope, number> =>
-  ({ active: featuresInScope('active', rows, now).length, backlog: 0, archive: featuresInScope('archive', rows, now).length });
+  ({ active: featuresInScope('active', rows, now).length, backlog: 0, archive: featuresInScope('archive', rows, now).length, stale: 0 });
 
 /** The chip the list opens on: the first chip with something in it, else the first chip. */
 export const defaultFeatureChip = (rows: FeatureListInput[], now = Date.now()): string =>
