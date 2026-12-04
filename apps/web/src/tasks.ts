@@ -8,8 +8,8 @@ export type { NeedsGroup } from '../../api/src/taskrules';
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
 // The board's columns, in order (task 540). Live is a stage chip. The Tasks table switch is Active / Stale (OP #738): Archive belongs to
-// features, Backlog is not a Tasks scope. 'all' is not a view: it is the unfiltered state a link to a task uses.
-export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'stale';
+// features, Backlog is a feature-only state (OP #733). 'all' is not a view: it is the unfiltered state a link to a task uses.
+export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'live' | 'all' | 'stale';
 /** The Tasks table's switch (OP #738). Features have their own (`FeatureScope`). */
 export type Scope = 'active' | 'stale';
 
@@ -29,9 +29,9 @@ export const BOARD_STAGES: { key: View; label: string; hint: string }[] = [
 ];
 export const VIEWS: { key: View; label: string }[] = [
   ...BOARD_STAGES.map(({ key, label }) => ({ key, label })),
-  { key: 'backlog', label: 'Backlog' },
   { key: 'live', label: 'Live' },
 ];
+// The Features table has the full switch (Backlog is a feature's status, `featureIsBacklog`); the Tasks board has no Backlog (OP #733).
 export const SCOPES: { key: Scope; label: string }[] = [
   { key: 'active', label: 'Active' }, { key: 'stale', label: STALE_LABEL },
 ];
@@ -73,7 +73,7 @@ export function viewOf(t: Task, now = Date.now()): View | null {
   switch (k) {
     case 'closed': case 'done': return null;
     case 'awaiting': return 'awaiting';
-    case 'backlog': return 'backlog';
+    case 'backlog': return 'waiting'; // not started: Needs action
     case 'working': {
       if (t.status.waiting !== null) return 'waiting';
       // The stage comes from the activity the status already carries (status.ts), no second engine.
@@ -270,7 +270,7 @@ export function blockerLines(tasks: Task[]): string[] {
   return [...by.values()].map((b) => `${b.project} previews blocked: add ${b.secrets.join(', ')}, affects ${b.ids.sort((x, y) => x - y).join(', ')}`);
 }
 
-export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'to_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task' | 'approve_feature';
+export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task' | 'approve_feature';
 
 export const ACTION_LABEL: Record<ActionKey, string> = {
   deploy_prod: 'Approve',
@@ -291,7 +291,6 @@ export const ACTION_LABEL: Record<ActionKey, string> = {
   edit_deps: 'Change what it waits for',
   start_backlog: 'Start',
   edit_backlog: 'Edit',
-  to_backlog: 'Move to backlog',
   approve_schema: 'Approve database change',
   run_after: 'Run after…',
   unschedule: 'Remove schedule',
@@ -436,8 +435,7 @@ export function actionsFor(t: Task): ActionKey[] {
   if (running && !archived(t)) keys.push('mark_live_anyway');
   if (archived(t)) return [...keys, 'unarchive'];
   // Any stage can be filed away (failed ones too) while nothing is running or queued.
-  const out: ActionKey[] = canBacklog(t) ? [...keys, 'to_backlog'] : keys;
-  return canArchive(t) ? [...out, 'archive'] : out;
+  return canArchive(t) ? [...keys, 'archive'] : keys;
 }
 
 // Nothing is running on it and it has a branch: it can be told to run after other tasks (mirrors schedule.ts).
@@ -499,12 +497,6 @@ export function deployBlockers(all: Task[], task: Task, now = Date.now()): numbe
 
 export function canArchive(t: Task): boolean {
   return !t.runActive && !t.followups?.length && t.status.key !== 'working' && t.status.key !== 'deploying' && t.state !== 'queued' && t.state !== 'working';
-}
-
-// Nothing is running on it and it has work to keep: it can be parked in the Backlog (mirrors schedule.ts).
-export function canBacklog(t: Task): boolean {
-  return ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'failed', 'stopped', 'no_changes'].includes(t.state)
-    && canArchive(t) && !archived(t);
 }
 
 export const mergedNotLive = (t: Task): boolean => t.state === 'merged' && t.prodState !== 'live';

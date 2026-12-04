@@ -64,7 +64,7 @@ test('needsGroup KNOWN BUG: a non-blocking step still sends a preview task to Do
 const st = (key: string, waiting: string | null = null): TaskStatus => ({ key, waiting } as unknown as TaskStatus);
 const boardCases: [string, string, string | null, string][] = [
   ['closed', 'closed', null, 'Closed'], ['done', 'done', null, 'Closed'],
-  ['awaiting', 'awaiting', null, 'Awaiting'], ['backlog', 'backlog', null, 'Backlog'], ['paused', 'paused', null, 'Paused'],
+  ['awaiting', 'awaiting', null, 'Awaiting'], ['not started', 'backlog', null, 'Needs action'], ['paused', 'paused', null, 'Paused'],
   ['working, nothing waited on', 'working', null, 'In progress'], ['working, waiting for owner', 'working', 'Answer', 'Needs action'],
   ['live', 'live', null, 'Live'], ['live, something waiting', 'live', 'Approve', 'Needs action'],
   ['staging', 'staging', null, 'Live'], ['staging, waiting', 'staging', 'Try it', 'Needs action'],

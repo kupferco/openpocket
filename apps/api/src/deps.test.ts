@@ -56,7 +56,7 @@ test('a backlog task is its own status and keeps its dependencies for later', ()
     dependsOn: [live],
   });
   assert.equal(s.key, 'backlog');
-  assert.equal(s.stage, 'Backlog');
+  assert.equal(s.stage, 'Not started');
   assert.match(s.reason ?? '', /#47 \(live\)/);
 });
 

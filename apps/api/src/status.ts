@@ -94,7 +94,7 @@ export interface StatusInput {
   planTotal?: number | null;
 }
 
-export type Stage = 'In progress' | 'Preview' | 'Review' | 'Staging' | 'Live' | 'Failed' | 'Needs you' | 'Paused' | 'Closed' | 'Queued to go live' | 'Going live' | 'Awaiting' | 'Backlog';
+export type Stage = 'In progress' | 'Preview' | 'Review' | 'Staging' | 'Live' | 'Failed' | 'Needs you' | 'Paused' | 'Closed' | 'Queued to go live' | 'Going live' | 'Awaiting' | 'Not started';
 
 // What is happening right now, as a short chip next to the stage. null = nothing in particular.
 export type ActivityKey = 'agent' | 'followup' | 'checks' | 'preview' | 'prod' | 'github' | 'database' | 'fix' | 'computer';
@@ -146,7 +146,7 @@ export const LABEL: Record<StatusKey, string> = {
   queued_prod: 'Queued to go live',
   deploying: 'Going live',
   awaiting: 'Awaiting',
-  backlog: 'Backlog',
+  backlog: 'Not started',
   blocked: 'Needs attention',
   nopreview: 'No preview yet',
   plan: 'Plan ready',
@@ -163,7 +163,7 @@ const firstLine = (s: string | null, max = 140): string | null => {
 const STAGE: Record<StatusKey, Stage> = {
   working: 'In progress', ready: 'Preview', fixing: 'Failed', diagnose: 'Failed', redeploy: 'Failed', nothing: 'Closed', findings: 'Preview',
   done: 'Closed', staging: 'Staging', live: 'Live', paused: 'Paused', closed: 'Closed', manual: 'Needs you', queued_prod: 'Queued to go live', deploying: 'Going live',
-  awaiting: 'Awaiting', backlog: 'Backlog', blocked: 'Needs you',
+  awaiting: 'Awaiting', backlog: 'Not started', blocked: 'Needs you',
   nopreview: 'Needs you', plan: 'Needs you', push: 'Needs you', diagnosis: 'Needs you',
 };
 
@@ -536,12 +536,12 @@ export function markLiveBlocker(t: { state: string; prodState: string | null }):
 
 // The board group a task sits in. One rule for the web tabs and the MCP listing: In progress is only a live run
 // or running checks; Awaiting, Backlog and Queued/Deploying for prod have their own groups; owner action is Needs action.
-export type BoardGroup = 'Needs action' | 'In progress' | 'Going live' | 'Awaiting' | 'Backlog' | 'Paused' | 'Live' | 'Closed';
+export type BoardGroup = 'Needs action' | 'In progress' | 'Going live' | 'Awaiting' | 'Paused' | 'Live' | 'Closed';
 export function boardGroup(s: TaskStatus): BoardGroup {
   switch (s.key) {
     case 'closed': case 'done': return 'Closed';
     case 'awaiting': return 'Awaiting';
-    case 'backlog': return 'Backlog';
+    case 'backlog': return 'Needs action'; // not started: the owner starts it
     case 'paused': return 'Paused';
     case 'working': return s.waiting === null ? 'In progress' : 'Needs action';
     case 'live': case 'staging': return s.waiting !== null ? 'Needs action' : 'Live';
@@ -554,7 +554,7 @@ export function boardGroup(s: TaskStatus): BoardGroup {
 // --- Card chips (task 540): the one place that decides what a board card or list row shows besides its title. ---
 // A card shows only where it runs, the ticket type and link chips. No stage chip (the column says it), no status
 // sentence, and risk only when the owner has to decide. Rule: no link, no chip. The type chip is not a link.
-export type BoardStage = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live';
+export type BoardStage = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'live';
 
 export interface CardChip {
   key: 'where' | 'type' | 'flag' | 'preview' | 'review' | 'risk';
@@ -602,7 +602,7 @@ export function cardChips(i: ChipInput): CardChip[] {
   if (i.kindLabel) out.push({ key: 'type', label: i.kindLabel, href: null });
   if (i.previewUrl) out.push({ key: 'preview', label: 'Preview', href: i.previewUrl });
   const review = i.reviewUrl || i.prUrl;
-  if (review && s !== 'coding' && s !== 'awaiting' && s !== 'backlog') out.push({ key: 'review', label: 'Review', href: review });
+  if (review && s !== 'coding' && s !== 'awaiting') out.push({ key: 'review', label: 'Review', href: review });
   for (const f of i.flags ?? []) if (f !== i.kindLabel) out.push({ key: 'flag', label: f, href: null });
   // The scored risk shows when the owner has to decide on it; every other card still shows its level.
   const risk = i.risk ?? i.riskLevel ?? null;
