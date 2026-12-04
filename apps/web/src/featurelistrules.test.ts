@@ -48,7 +48,7 @@ test('feature list rules: scopes: Active, Archive, and an always empty Backlog',
   assert.equal(featuresInScope('active', rows, NOW).length, 1);
   assert.equal(featuresInScope('archive', rows, NOW).length, 1);
   assert.equal(featuresInScope('backlog', rows, NOW).length, 0);
-  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 1 });
+  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 1, stale: 0 });
 });
 test('feature list rules: counts add up: every active feature is in exactly one chip', () => {
   const rows = [f(), f({ state: 'going_out' }), f({ state: 'live' }), f({ stage: 'ready_for_qa' })];
