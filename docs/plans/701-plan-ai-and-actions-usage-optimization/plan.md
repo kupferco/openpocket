@@ -184,7 +184,7 @@ Answer: Yes. Merge the gate, tests and secret scan into fewer jobs, and cancel o
 Context: Today every step allows 300 turns and 120 minutes. A lower cap stops a runaway early, but a hard task stops early too.
 Assumed: Docs, plan and review tasks 60 turns and 30 minutes; code changes 150 and 60; big steps and diagnosis keep 300 and 120. A stop at the cap is a visible, resumable pause, not a failure.
 Type: business
-Answer: _open_
+Answer: Yes. Docs, plan and review tasks: 60 turns and 30 minutes. Code changes: 150 turns and 60 minutes. Big steps and diagnosis keep 300 and 120. A stop at the cap is a visible, resumable pause, not a failure.
 
 ### Q8. Should Opus be limited to tasks you mark as hard?
 Context: Opus is the likeliest single reason for a fast-draining week, and the machine setting wins over the project and the default today.
