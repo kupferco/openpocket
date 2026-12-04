@@ -141,7 +141,7 @@ Answer: Yes, a one-task feature is listed like any other feature, showing "1 tas
 Context: this plan only changes the Features list, not the page inside a feature.
 Assumed: Yes, unchanged.
 Type: technical
-Answer: _open_
+Answer: Yes, the feature page's own chips stay as they are. Only the Features list changes.
 
 ### Q8. Which columns should the Features table have?
 Context: more columns means more squeezing on phones.
