@@ -196,7 +196,7 @@ Answer: No, for now. Stay on Sonnet everywhere. No "hard task" Opus switch until
 Context: OpenPocket cannot see your own sessions or voice mode, which may be most of the week. ccusage reads the local session files and costs nothing.
 Assumed: Yes, you run it weekly and, if useful, type the result into the weekly figure. OpenPocket builds nothing for it.
 Type: business
-Answer: _open_
+Answer: Yes, use ccusage, but as a check against OpenPocket's own recorded usage, not a manual weekly chore. There is OpenPocket usage and usage outside OpenPocket (e.g. Claude Code on the Mac); the user only cares how much they have left in total, so the usage view should combine both, with ccusage covering the outside part and cross-checking the recorded numbers.
 
 ### Q10. Is a hard cancel on coding runs acceptable (warn at 45 minutes, stop at 90, or at 15 minutes without progress)?
 Context: This stops a stuck or runaway session before it uses the week. A real long task could be cut.
