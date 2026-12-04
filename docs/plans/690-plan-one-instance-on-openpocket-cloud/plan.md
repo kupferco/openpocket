@@ -146,7 +146,7 @@ Answer: Keep it simple: no flag and no `signups_open` switch. The Sign up button
 Context: An App can have only one callback and setup address; editing an existing one would break whatever uses it now.
 Assumed: Create a new App from the manifest. Delete any test App afterwards.
 Type: technical
-Answer: No new App. A GitHub App called "Open Pocket Cloud" already exists and is meant for this instance. Reuse and edit it (callback and webhook addresses point to the new domain) instead of creating one from the manifest.
+Answer: No new App. Reuse the existing GitHub App "Open Pocket Cloud" (already linked to several of the owner's repos) and edit it: rename it to just "OpenPocket" since it is the product's one App, and point its callback and webhook addresses to the new domain.
 
 ### Q6. Should the app live on `app.openpocket.cloud` with the root kept for the landing page?
 Context: The zone also serves previews (`op.`, `f<N>--op.`), so the app address must be one level, reserved against project codes.
