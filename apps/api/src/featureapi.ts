@@ -17,7 +17,7 @@ import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
-import { deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
+import { approveButton, checksStateOf, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type ChecksState, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
@@ -59,7 +59,7 @@ export interface FeatureDetail extends FeatureView {
   /** The finished board rows of these tasks (same shape as `GET /tasks`, without the plan), so the page needs no other request. */
   rows: Record<string, unknown>[];
   events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
-  next: { label: string; held: string | null } | null;
+  next: { label: string; held: string | null; button?: ApproveButton } | null;
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
   queueNote: string | null;
   runsWith: RunsWith;
@@ -141,6 +141,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       return { runUrl: shown?.url ?? null, pending: active.map((x) => x.name) };
     } catch { return { runUrl: null, pending: [] }; }
   };
+  /** The checks of an open feature's branch head, for the Approve button (OP #740). */
+  const branchChecks = async (r: Release, project: Project): Promise<{ state: ChecksState; url: string | null }> => {
+    if (r.state !== 'open' || !r.headSha) return { state: 'none', url: null };
+    try { return checksStateOf((await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, r.headSha)) ?? null); } catch { return { state: 'none', url: null }; }
+  };
   /** The runs to stop or re-run for a feature: its head (checks) or its merge commit (deploy). */
   const runsOf = async (r: Release, sha: string | null) => {
     const project = (await getProject(r.projectId))!;
@@ -183,6 +188,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const queued = r.state === 'open' && r.goOutRequestedAt && busy;
     const ahead = r.state === 'open' && r.goOutRequestedAt && busy ? { id: busy.id, number: busy.number, title: busy.title } : null;
     const live = await githubFacts(r, project);
+    const bc = await branchChecks(r, project);
     const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
     const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
     const myPos = queue.rows.find((m) => m.mine)?.position ?? 0;
@@ -202,7 +208,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
-      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held } : null,
+      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, ...(nextId === 'live' ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: bc.state, checksUrl: bc.url }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,

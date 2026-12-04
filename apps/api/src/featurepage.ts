@@ -164,3 +164,40 @@ export function frontOfQueue(asked: (string | null)[], now: number): Date {
   const times = asked.map((a) => (a ? Date.parse(a) : NaN)).filter((n) => Number.isFinite(n));
   return new Date(times.length ? Math.min(...times) - 1 : now);
 }
+
+// OP #740: the Approve button looks ready only when the feature's checks passed. One rule, read by the API and drawn by the web.
+export type ChecksState = 'running' | 'passed' | 'failed' | 'none';
+
+export interface RunFact { status: string; conclusion: string | null; url: string | null }
+
+/** The feature branch's checks from its GitHub runs: any failure wins, then anything unfinished, else passed; no runs = none. */
+export function checksStateOf(runs: RunFact[] | null): { state: ChecksState; url: string | null } {
+  if (!runs || runs.length === 0) return { state: 'none', url: null };
+  const bad = runs.find((r) => r.status === 'completed' && r.conclusion !== null && !['success', 'skipped', 'neutral'].includes(r.conclusion));
+  if (bad) return { state: 'failed', url: bad.url };
+  const active = runs.find((r) => r.status !== 'completed');
+  if (active) return { state: 'running', url: active.url };
+  return { state: 'passed', url: runs[0]!.url };
+}
+
+export interface ApproveButton {
+  label: string;
+  /** primary = plain blue, quiet = approve ahead (queued until checks pass), none = disabled. */
+  look: 'primary' | 'quiet' | 'disabled';
+  disabled: boolean;
+  /** The checks next to the button: running, passed, failed (or none reported). */
+  checks: ChecksState;
+  checksText: string | null;
+  checksUrl: string | null;
+  /** Red note under the button, only when the checks failed. */
+  note: string | null;
+}
+
+/** `held` is the existing "tasks still waiting" message: the button stays as it is today for that case. */
+export function approveButton(f: { label: string; held: string | null; checks: ChecksState; checksUrl: string | null }): ApproveButton {
+  const base = { checks: f.checks, checksUrl: f.checksUrl, note: null as string | null };
+  if (f.held) return { ...base, label: f.label, look: 'disabled', disabled: true, checksText: null };
+  if (f.checks === 'failed') return { ...base, label: f.label, look: 'disabled', disabled: true, checksText: 'Checks failed', note: 'Checks failed' };
+  if (f.checks === 'running') return { ...base, label: 'Approve when checks pass', look: 'quiet', disabled: false, checksText: 'Checks running' };
+  return { ...base, label: f.label, look: 'primary', disabled: false, checksText: f.checks === 'passed' ? 'Checks passed' : null };
+}
