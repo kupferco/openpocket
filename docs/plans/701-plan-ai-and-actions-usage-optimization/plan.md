@@ -214,4 +214,4 @@ Answer: Yes, and stricter: no merging main into task or feature branches at all.
 Context: Strategy 3 repeats OP-656's "split checks by stage" rule and OP-700's "do not duplicate checks across stages". I found no contradiction, only that the build must not happen twice.
 Assumed: No. OP-656 owns the stages; this plan only measures and removes repeats around them.
 Type: technical
-Answer: _open_
+Answer: No overlap with another open plan. Check optimization is built in this plan's tasks (Q2); OP-656 is already live.
