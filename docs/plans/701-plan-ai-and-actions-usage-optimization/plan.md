@@ -148,7 +148,7 @@ Tasks 1, 2, 4, 5 are backend; 3 is visual; 6 and 7 change `.github/` and are kep
 Context: I cannot read the database or your plan limits, so the Claude side is a pattern, not a measure. Two figures settle it: the weekly window now, and this month's tokens by model on the Usage page.
 Assumed: Yes, you paste the week percentage (and what was used by voice vs coding if known) and the "By model this month" lines, and I treat the Claude leaks as unconfirmed until then.
 Type: business
-Answer: _open_
+Answer: No manual pasting. Automate it: run commands (for example ccusage on the Mac) to read the usage automatically, instead of the owner typing numbers. Treat the Claude leaks as unconfirmed until the automatic numbers exist.
 
 ### Q2. Should the "check each stage once" rule be built inside OP-656's tasks, not here?
 Context: OP-656 changes where the task PR points, so checks that run per stage must follow it. Building it twice would conflict.
