@@ -64,7 +64,8 @@ export const FEATURE_LIST_COLUMNS: ColumnKey[] = ['featureTitle', 'project', 'st
 
 export const ROW_TYPES: Record<RowType, { chips: TableChip[]; columns: ColumnKey[]; squeeze: { low: readonly string[]; mid: readonly string[] } }> = {
   task: { chips: LIST_CHIPS, columns: listColumns({ selecting: false, showStage: false }), squeeze: SQUEEZE },
-  feature: { chips: FEATURE_LIST_CHIPS, columns: FEATURE_LIST_COLUMNS, squeeze: { low: [], mid: ['c-proj'] } },
+  // A getter: featurelistrules imports this file too, so its chips must be read when asked, not while this module loads.
+  feature: { get chips() { return FEATURE_LIST_CHIPS; }, columns: FEATURE_LIST_COLUMNS, squeeze: { low: [], mid: ['c-proj'] } },
 };
 
 /** A feature row as the table reads it. */
