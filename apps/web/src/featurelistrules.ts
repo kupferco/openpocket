@@ -1,8 +1,7 @@
 // The Features list rules (OP #711, part 1 of plan #700). Pure: no screen reads these yet.
-// Chips are Building, Deploying and Live; the Active / Backlog / Archive switch is the Tasks page's (`Scope`).
+// Chips are Building, Deploying and Live; the Active / Backlog / Archive switch is `FeatureScope`.
 // A feature is in exactly one chip, so the counts add up. A one-task feature is not special-cased: it is
 // a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
-import { SCOPES, type Scope } from './tasks';
 import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
 
 export type FeatureListStage = 'building' | 'deploying' | 'live';
@@ -11,8 +10,11 @@ export const FEATURE_LIST_CHIPS: TableChip[] = [
   { key: 'building', label: 'Building' }, { key: 'deploying', label: 'Deploying' }, { key: 'live', label: 'Live' },
 ];
 
-/** The Active / Backlog / Archive switch is the same one the Tasks page has. */
-export const FEATURE_LIST_SCOPES = SCOPES;
+/** The Features table's switch (OP #738): Active, Backlog, Archive. Stale is a category of tasks only. */
+export type FeatureScope = 'active' | 'backlog' | 'archive';
+export const FEATURE_LIST_SCOPES: { key: FeatureScope; label: string }[] = [
+  { key: 'active', label: 'Active' }, { key: 'backlog', label: 'Backlog' }, { key: 'archive', label: 'Archive' },
+];
 
 /** What the list reads from a feature (`FeatureView` fits). `updatedAt` and `archiveOverride` are optional until the API sends them. */
 export interface FeatureListInput {
@@ -54,7 +56,7 @@ export function featureListStage(f: FeatureListInput, now = Date.now()): Feature
 }
 
 /** Rows in a scope: Active = every non-archived live-or-open feature, Archive = archived ones, Backlog = none (features have no backlog). */
-export function featuresInScope<F extends FeatureListInput>(scope: Scope, rows: F[], now = Date.now()): F[] {
+export function featuresInScope<F extends FeatureListInput>(scope: FeatureScope, rows: F[], now = Date.now()): F[] {
   if (scope === 'backlog') return [];
   return rows.filter((f) => (scope === 'archive' ? featureArchived(f, now) : featureListStage(f, now) !== null));
 }
@@ -70,8 +72,8 @@ export const featureRowsFor = <F extends FeatureListInput>(chip: string, rows: F
   rowsFor(chip, featuresInScope('active', rows, now), keyOf(now));
 
 /** Counts for the switch: Backlog is always 0. */
-export const featureScopeCounts = (rows: FeatureListInput[], now = Date.now()): Record<Scope, number> =>
-  ({ active: featuresInScope('active', rows, now).length, backlog: 0, archive: featuresInScope('archive', rows, now).length, stale: 0 });
+export const featureScopeCounts = (rows: FeatureListInput[], now = Date.now()): Record<FeatureScope, number> =>
+  ({ active: featuresInScope('active', rows, now).length, backlog: 0, archive: featuresInScope('archive', rows, now).length });
 
 /** The chip the list opens on: the first chip with something in it, else the first chip. */
 export const defaultFeatureChip = (rows: FeatureListInput[], now = Date.now()): string =>

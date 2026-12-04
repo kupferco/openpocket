@@ -7,10 +7,11 @@ export type { NeedsGroup } from '../../api/src/taskrules';
 // OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
-// The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
-// Active / Backlog / Archive switch and always shown as a list. 'all' is not a view: it is the unfiltered state a link to a task uses.
-export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived' | 'stale';
-export type Scope = 'active' | 'backlog' | 'archive' | 'stale';
+// The board's columns, in order (task 540). Live is a stage chip. The Tasks table switch is Active / Stale (OP #738): Archive belongs to
+// features, Backlog is not a Tasks scope. 'all' is not a view: it is the unfiltered state a link to a task uses.
+export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'stale';
+/** The Tasks table's switch (OP #738). Features have their own (`FeatureScope`). */
+export type Scope = 'active' | 'stale';
 
 // The one definition of the "In feature" chip: the board stage, the Tasks table chip and the feature screen's task state (OP #634) all read it.
 export const IN_FEATURE_LABEL = 'In feature';
@@ -32,16 +33,16 @@ export const VIEWS: { key: View; label: string }[] = [
   { key: 'live', label: 'Live' },
 ];
 export const SCOPES: { key: Scope; label: string }[] = [
-  { key: 'active', label: 'Active' }, { key: 'backlog', label: 'Backlog' }, { key: 'archive', label: 'Archive' }, { key: 'stale', label: STALE_LABEL },
+  { key: 'active', label: 'Active' }, { key: 'stale', label: STALE_LABEL },
 ];
 // The view a scope shows; Active is every board column.
-export const scopeView = (s: Scope): View | null => (s === 'backlog' ? 'backlog' : s === 'archive' ? 'archived' : s === 'stale' ? 'stale' : null);
+export const scopeView = (s: Scope): View | null => (s === 'stale' ? 'stale' : null);
 // The stage chips of the Active list: every board column, then Live (a stage, not a scope), then All.
 export const STAGE_CHIPS: { key: View; label: string }[] = [...BOARD_STAGES.map(({ key, label }) => ({ key, label })), { key: 'live', label: 'Live' }];
 export const isBoardStage = (v: View): boolean => BOARD_STAGES.some((s) => s.key === v);
 
 export const titleCase = (v: string): string => v.replace(/[_-]+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
-export const viewLabel = (key: string): string => VIEWS.find((v) => v.key === key)?.label ?? (key === 'all' ? 'All tasks' : key === 'archived' ? 'Archived' : titleCase(key));
+export const viewLabel = (key: string): string => VIEWS.find((v) => v.key === key)?.label ?? (key === 'all' ? 'All tasks' : titleCase(key));
 // Machine-run steps (OP #528); an unknown one reads as its own name, title-cased.
 export const PHASE_LABEL: Record<string, string> = { wait: 'Wait for the machine', prepare: 'Get the code', install: 'Install dependencies', session: 'Run Claude Code', sync: 'Sync with main', push: 'Push the branch', preview: 'Build the preview', done: 'Finished' };
 export const phaseLabel = (phase: string): string => PHASE_LABEL[phase] ?? titleCase(phase);
@@ -155,7 +156,7 @@ const RISK_MIN = 0.35;
 const RISK_WORD = { low: 'Low', medium: 'Medium', high: 'High' } as const;
 export function chipsOf(t: Task, now = Date.now()): CardChip[] {
   const v = viewOf(t, now);
-  const stage: BoardStage | null = v && v !== 'all' && v !== 'archived' && v !== 'stale' ? v : t.state === 'merged' || archived(t, now) ? 'live' : null;
+  const stage: BoardStage | null = v && v !== 'all' && v !== 'stale' ? v : t.state === 'merged' || archived(t, now) ? 'live' : null;
   const f = facts(t);
   // Preview only when it is clickable: an app preview that is up for a visual task (never the PR's files, that is Review).
   const real = !!t.previewUrl && stage !== 'live';
@@ -177,11 +178,11 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
 // What approving says while checks or tests still run (never a ready-looking button).
 export const approveWhileRunning = (t: Task): string | null => (t.status.activity?.key === 'checks' ? 'Tests running, deploy waits' : null);
 
-// OP #730: Stale (closed or archived, never merged, in no feature) is its own category: the rule is taskrules.ts `isStale`; Archive holds the rest.
+// OP #730 / #738: Stale (closed or archived, never merged, in no feature) is the only place a finished task has in the table: the rule is taskrules.ts `isStale`.
+// A task in a feature shows with its feature; Archive is a category of features only.
 export const stale = (t: Task): boolean => isStale(t);
 export function matchesView(t: Task, view: View, now = Date.now()): boolean {
   if (view === 'stale') return stale(t);
-  if (view === 'archived') return archived(t, now) && !stale(t);
   if (archived(t, now)) return false;
   if (view === 'all') return true;
   return viewOf(t, now) === view;
@@ -204,7 +205,7 @@ export function sortStable(tasks: Task[], dir: 'desc' | 'asc'): Task[] {
 
 // Which group a task sits in; a change of group is what moves a card.
 export function groupKey(t: Task, now = Date.now()): string {
-  if (archived(t, now)) return 'archived';
+  if (archived(t, now)) return 'stale';
   return VIEWS.find((v) => matchesView(t, v.key, now))?.key ?? 'other';
 }
 
@@ -587,7 +588,6 @@ export function ago(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-export const ARCHIVE_NOTE = 'Tasks move here 7 days after going live or being closed.';
 
 // --- History: one row per round of work ---
 

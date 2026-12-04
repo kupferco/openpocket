@@ -6,8 +6,7 @@ import { emptyFeatures } from '../../api/src/featurepage';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
-import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
-import type { Scope } from './tasks';
+import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
@@ -436,7 +435,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [onlyEmpty, setOnlyEmpty] = useState(false);
-  const [scope, setScope] = useState<Scope>('active');
+  const [scope, setScope] = useState<FeatureScope>('active');
   const [chip, setChip] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
