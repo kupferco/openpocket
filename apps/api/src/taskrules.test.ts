@@ -121,3 +121,35 @@ test('screens never write the "Approve into feature" label themselves', () => {
     assert.ok(!/['">]Approve into feature['"<]/.test(src.replace(/Approve \$\{[^`]*into the feature/g, '')), `${file} hard-codes the label`);
   }
 });
+
+// ---- OP #730: Stale, and Live means merged into the default branch ----
+import { isStale, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature, STALE_LABEL } from './taskrules.js';
+
+test('stale: closed or archived, never merged, no feature', () => {
+  assert.equal(STALE_LABEL, 'Stale');
+  assert.equal(isStale({ state: 'closed', feature: null }), true);
+  assert.equal(isStale({ state: 'failed', archiveOverride: 'archived', feature: null }), true);
+});
+
+test('stale: merged tasks and tasks in a feature are never stale', () => {
+  assert.equal(isStale({ state: 'merged', archiveOverride: 'archived', feature: null }), false);
+  assert.equal(isStale({ state: 'closed', feature: { id: 1 } }), false);
+  assert.equal(isStale({ state: 'pr_open', archiveOverride: 'archived', feature: { id: 1 } }), false);
+  assert.equal(isStale({ state: 'pr_open', feature: null }), false); // open work is not stale
+});
+
+test('Live needs the default branch: a merge into a release branch is only In feature', () => {
+  assert.equal(mergedIntoDefault({ merged: true, base: 'main' }, 'main'), true);
+  assert.equal(mergedIntoDefault({ merged: true }, 'main'), true); // unknown base reads as before
+  assert.equal(mergedIntoDefault({ merged: true, base: 'release/69-x' }, 'main'), false);
+  assert.equal(mergedIntoOtherBranch({ merged: true, base: 'release/69-x' }, 'main'), true);
+  assert.equal(mergedIntoOtherBranch({ merged: false, base: 'release/69-x' }, 'main'), false);
+});
+
+test('a task wrongly recorded as merged (only merged into its open feature) is found; one that also reached main is not', () => {
+  const into = { merged: true, base: 'release/69-x' }; const main = { merged: true, base: 'main' };
+  assert.equal(wronglyMergedIntoFeature({ state: 'merged' }, { state: 'open' }, [into], 'main', 'release/69-x'), true);
+  assert.equal(wronglyMergedIntoFeature({ state: 'merged' }, { state: 'open' }, [into, main], 'main', 'release/69-x'), false);
+  assert.equal(wronglyMergedIntoFeature({ state: 'merged' }, { state: 'going_out' }, [into], 'main', 'release/69-x'), false);
+  assert.equal(wronglyMergedIntoFeature({ state: 'pr_open' }, { state: 'open' }, [into], 'main', 'release/69-x'), false);
+});

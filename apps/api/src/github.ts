@@ -114,11 +114,13 @@ export interface PullRequest {
   headSha: string;
   title: string;
   mergeSha: string | null;
+  // The branch it merges (or merged) into; a feature's release branch is not the default branch (OP #730).
+  base?: string;
 }
 
 export async function findPull(repo: Repo, branch: string, strict = false): Promise<PullRequest | null> {
   const { status, body } = await gh<
-    { number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string } }[]
+    { number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string }; base?: { ref: string } }[]
   >(`/repos/${repo.owner}/${repo.name}/pulls?state=all&head=${repo.owner}:${encodeURIComponent(branch)}&per_page=1`);
   if (strict && status !== 200 && status !== 404) throw new Error(`GitHub answered ${status} when looking up the pull request for ${branch}`);
   const pr = status === 200 ? body[0] : undefined;
@@ -132,6 +134,7 @@ export async function findPull(repo: Repo, branch: string, strict = false): Prom
     headSha: pr.head.sha,
     title: pr.title,
     mergeSha: pr.merged_at ? pr.merge_commit_sha ?? null : null,
+    ...(pr.base?.ref ? { base: pr.base.ref } : {}),
   };
 }
 
@@ -152,12 +155,12 @@ export async function pullsFromBranch(repo: Repo, branch: string): Promise<PullI
 export async function findTaskPull(repo: Repo, branch: string, prNumber: number | null): Promise<PullRequest | null> {
   const byHead = await findPull(repo, branch, true);
   if (byHead || !prNumber) return byHead;
-  const { status, body } = await gh<{ number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string } }>(
+  const { status, body } = await gh<{ number: number; html_url: string; state: 'open' | 'closed'; merged_at: string | null; merge_commit_sha?: string | null; draft: boolean; title: string; head: { sha: string }; base?: { ref: string } }>(
     `/repos/${repo.owner}/${repo.name}/pulls/${prNumber}`,
   );
   if (status === 404) return null;
   if (status !== 200) throw new Error(`GitHub answered ${status} when looking up pull request #${prNumber}`);
-  return { number: body.number, url: body.html_url, state: body.state, merged: body.merged_at !== null, draft: body.draft, headSha: body.head.sha, title: body.title, mergeSha: body.merged_at ? body.merge_commit_sha ?? null : null };
+  return { number: body.number, url: body.html_url, state: body.state, merged: body.merged_at !== null, draft: body.draft, headSha: body.head.sha, title: body.title, mergeSha: body.merged_at ? body.merge_commit_sha ?? null : null, ...(body.base?.ref ? { base: body.base.ref } : {}) };
 }
 
 // True when the pull request can't be merged because of conflicts. GitHub

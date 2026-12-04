@@ -1,0 +1,85 @@
+// The Features list rules (OP #711, part 1 of plan #700). Pure: no screen reads these yet.
+// Chips are Building, Deploying and Live; the Active / Backlog / Archive switch is the Tasks page's (`Scope`).
+// A feature is in exactly one chip, so the counts add up. A one-task feature is not special-cased: it is
+// a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
+import { SCOPES, type Scope } from './tasks';
+import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
+
+export type FeatureListStage = 'building' | 'deploying' | 'live';
+
+export const FEATURE_LIST_CHIPS: TableChip[] = [
+  { key: 'building', label: 'Building' }, { key: 'deploying', label: 'Deploying' }, { key: 'live', label: 'Live' },
+];
+
+/** The Active / Backlog / Archive switch is the same one the Tasks page has. */
+export const FEATURE_LIST_SCOPES = SCOPES;
+
+/** What the list reads from a feature (`FeatureView` fits). `updatedAt` and `archiveOverride` are optional until the API sends them. */
+export interface FeatureListInput {
+  state: string; stage: string; going?: boolean; prodState?: string | null;
+  createdAt: string; updatedAt?: string | null; archiveOverride?: 'archived' | 'active' | null;
+}
+
+export const FEATURE_ARCHIVE_MS = 7 * 86_400_000;
+export const FEATURE_ARCHIVE_NOTE = 'Features move here 7 days after going live or being closed.';
+
+/** Stages past Building: on staging, waiting for or past QA. They are on their way out, so Deploying. */
+const DEPLOY_STAGES = ['on_staging', 'ready_for_qa', 'qa_approved'];
+const DEPLOY_PROD = ['checking', 'deploying', 'approval', 'schema'];
+
+/**
+ * By hand when chosen; otherwise a Live or Closed feature untouched for more than 7 days (same rule as tasks).
+ * A closed feature with no recent time is archived too: closed is finished.
+ */
+export function featureArchived(f: FeatureListInput, now = Date.now()): boolean {
+  if (f.archiveOverride === 'archived') return true;
+  if (f.archiveOverride === 'active') return false;
+  if (f.state !== 'live' && f.state !== 'closed') return false;
+  const at = Date.parse(f.updatedAt ?? f.createdAt);
+  return Number.isNaN(at) ? false : now - at > FEATURE_ARCHIVE_MS;
+}
+
+/**
+ * The one chip a non-archived feature sits in, or null for a closed feature (it is only ever in Archive).
+ * Deploying holds the feature going out and every feature waiting to go out (checks on the branch, staging, QA).
+ */
+export function featureListStage(f: FeatureListInput, now = Date.now()): FeatureListStage | null {
+  if (featureArchived(f, now)) return null;
+  if (f.state === 'closed') return null;
+  if (f.state === 'live') return 'live';
+  if (f.state === 'going_out' || f.going) return 'deploying';
+  if (f.prodState && DEPLOY_PROD.includes(f.prodState)) return 'deploying';
+  if (DEPLOY_STAGES.includes(f.stage)) return 'deploying';
+  return 'building';
+}
+
+/** Rows in a scope: Active = every non-archived live-or-open feature, Archive = archived ones, Backlog = none (features have no backlog). */
+export function featuresInScope<F extends FeatureListInput>(scope: Scope, rows: F[], now = Date.now()): F[] {
+  if (scope === 'backlog') return [];
+  return rows.filter((f) => (scope === 'archive' ? featureArchived(f, now) : featureListStage(f, now) !== null));
+}
+
+const keyOf = (now: number) => (f: FeatureListInput): string => featureListStage(f, now) ?? '';
+
+/** Chip counts over the Active scope. */
+export const featureChipCounts = <F extends FeatureListInput>(rows: F[], now = Date.now()) =>
+  chipCounts(FEATURE_LIST_CHIPS, featuresInScope('active', rows, now), keyOf(now));
+
+/** Rows one chip shows (Active scope). */
+export const featureRowsFor = <F extends FeatureListInput>(chip: string, rows: F[], now = Date.now()): F[] =>
+  rowsFor(chip, featuresInScope('active', rows, now), keyOf(now));
+
+/** Counts for the switch: Backlog is always 0. */
+export const featureScopeCounts = (rows: FeatureListInput[], now = Date.now()): Record<Scope, number> =>
+  ({ active: featuresInScope('active', rows, now).length, backlog: 0, archive: featuresInScope('archive', rows, now).length, stale: 0 });
+
+/** The chip the list opens on: the first chip with something in it, else the first chip. */
+export const defaultFeatureChip = (rows: FeatureListInput[], now = Date.now()): string =>
+  featureChipCounts(rows, now).find((c) => c.count > 0)?.key ?? 'building';
+
+/** Progress words: "N of M tasks", "1 task", "No tasks yet". */
+export function featureProgressLabel(tasksIn: number, tasksTotal: number): string {
+  if (tasksTotal === 0) return 'No tasks yet';
+  if (tasksTotal === 1) return '1 task';
+  return `${tasksIn} of ${tasksTotal} tasks`;
+}

@@ -20,11 +20,11 @@ import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
-import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
+import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -2412,7 +2412,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     task: (t) => commit(upsertTask(latest.current ?? [], t)),
     open: () => void load(),
   });
-  useVisiblePoll(() => void load());
+  useVisiblePoll(() => void load(), pollInterval(tasks));
   useEffect(() => setShown(PAGE), [scope, mode, stageFilter, project, kind, search, dir]);
   // A selection belongs to what is on screen: changing it clears the ticks.
   useEffect(() => setSelected([]), [scope, stageFilter, project, kind, search]);
@@ -2597,7 +2597,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           </div>
           <div className="bd-seg" role="group" aria-label="Show">
             {SCOPES.map((s) => (
-              <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.label}</button>
+              <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.key === 'stale' ? `${s.label} (${inScope.filter(stale).length})` : s.label}</button>
             ))}
           </div>
         </div>
@@ -2621,6 +2621,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       {held > 0 && !actionError && (
         <Toast action={<Btn onClick={() => latest.current && reconcile(latest.current, true)}>Tap to refresh</Btn>}>{held} update{held === 1 ? '' : 's'} waiting</Toast>
       )}
+      {scope === 'stale' && <p className="muted archive-note">{STALE_NOTE}</p>}
       {scope === 'archive' && <p className="muted archive-note">{ARCHIVE_NOTE}</p>}
       {scope === 'archive' && (
         <p className="muted archive-note">Every round of work for these tasks is in <button type="button" className="linkbtn" onClick={openAdminHistory}>History in Admin</button>.</p>
@@ -2638,7 +2639,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           {active && !liveChip && <button type="button" className="action primary" disabled={bulkBusy} onClick={() => void bulk('deploy')}>Approve selected</button>}
           {active && !liveChip && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('send-back')}>Send back to update</button>}
           {active && !liveChip && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('to-backlog')}>Move to backlog</button>}
-          {scope !== 'archive' && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('archive')}>Archive</button>}
+          {scope !== 'archive' && scope !== 'stale' && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('archive')}>Archive</button>}
           {active && !liveChip && picked.length > 1 && <button type="button" className="action" disabled={bulkBusy} onClick={() => void chain()}>Chain in this order</button>}
           <button type="button" className="linkbtn" onClick={() => setSelected([])}>Clear</button>
         </div>

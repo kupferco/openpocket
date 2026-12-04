@@ -2,15 +2,15 @@ import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, isStale, STALE_LABEL, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
 // OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
 
 // The board's eight columns, in order (task 540). Backlog and Archive are not columns (Live is a stage chip): they are reached by the
 // Active / Backlog / Archive switch and always shown as a list. 'all' is not a view: it is the unfiltered state a link to a task uses.
-export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived';
-export type Scope = 'active' | 'backlog' | 'archive';
+export type View = 'waiting' | 'infeature' | 'coding' | 'checking' | 'previewing' | 'staging' | 'deploying' | 'awaiting' | 'paused' | 'backlog' | 'live' | 'all' | 'archived' | 'stale';
+export type Scope = 'active' | 'backlog' | 'archive' | 'stale';
 
 // The one definition of the "In feature" chip: the board stage, the Tasks table chip and the feature screen's task state (OP #634) all read it.
 export const IN_FEATURE_LABEL = 'In feature';
@@ -32,10 +32,10 @@ export const VIEWS: { key: View; label: string }[] = [
   { key: 'live', label: 'Live' },
 ];
 export const SCOPES: { key: Scope; label: string }[] = [
-  { key: 'active', label: 'Active' }, { key: 'backlog', label: 'Backlog' }, { key: 'archive', label: 'Archive' },
+  { key: 'active', label: 'Active' }, { key: 'backlog', label: 'Backlog' }, { key: 'archive', label: 'Archive' }, { key: 'stale', label: STALE_LABEL },
 ];
 // The view a scope shows; Active is every board column.
-export const scopeView = (s: Scope): View | null => (s === 'backlog' ? 'backlog' : s === 'archive' ? 'archived' : null);
+export const scopeView = (s: Scope): View | null => (s === 'backlog' ? 'backlog' : s === 'archive' ? 'archived' : s === 'stale' ? 'stale' : null);
 // The stage chips of the Active list: every board column, then Live (a stage, not a scope), then All.
 export const STAGE_CHIPS: { key: View; label: string }[] = [...BOARD_STAGES.map(({ key, label }) => ({ key, label })), { key: 'live', label: 'Live' }];
 export const isBoardStage = (v: View): boolean => BOARD_STAGES.some((s) => s.key === v);
@@ -47,6 +47,7 @@ export const PHASE_LABEL: Record<string, string> = { wait: 'Wait for the machine
 export const phaseLabel = (phase: string): string => PHASE_LABEL[phase] ?? titleCase(phase);
 export const kindLabel = (k: string): string => (KIND_LABEL as Record<string, string>)[k] ?? titleCase(k);
 
+export const STALE_NOTE = `${STALE_LABEL}: closed or archived without ever being merged, and in no feature. Nothing happens to these. Open one to revive it (Unarchive, or send a follow-up), or leave it here.`;
 const ARCHIVE_MS = 7 * 86_400_000;
 
 // By hand when chosen; otherwise Closed at once, Live or Nothing changed for more than a week. Paused tasks stay until continued, closed or archived.
@@ -113,7 +114,7 @@ export function sinceShort(iso: string, now = Date.now()): string {
 // The stage bucket only: "Needs action", "Coding", "Checking", ... (no detail).
 export function stageName(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
-  return featureStage(t.feature, archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed');
+  return featureStage(t.feature, stale(t) ? STALE_LABEL : archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed');
 }
 
 // The status detail, without the stage word: what the owner must do, or what runs and for how long
@@ -154,7 +155,7 @@ const RISK_MIN = 0.35;
 const RISK_WORD = { low: 'Low', medium: 'Medium', high: 'High' } as const;
 export function chipsOf(t: Task, now = Date.now()): CardChip[] {
   const v = viewOf(t, now);
-  const stage: BoardStage | null = v && v !== 'all' && v !== 'archived' ? v : t.state === 'merged' || archived(t, now) ? 'live' : null;
+  const stage: BoardStage | null = v && v !== 'all' && v !== 'archived' && v !== 'stale' ? v : t.state === 'merged' || archived(t, now) ? 'live' : null;
   const f = facts(t);
   // Preview only when it is clickable: an app preview that is up for a visual task (never the PR's files, that is Review).
   const real = !!t.previewUrl && stage !== 'live';
@@ -176,8 +177,11 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
 // What approving says while checks or tests still run (never a ready-looking button).
 export const approveWhileRunning = (t: Task): string | null => (t.status.activity?.key === 'checks' ? 'Tests running, deploy waits' : null);
 
+// OP #730: Stale (closed or archived, never merged, in no feature) is its own category: the rule is taskrules.ts `isStale`; Archive holds the rest.
+export const stale = (t: Task): boolean => isStale(t);
 export function matchesView(t: Task, view: View, now = Date.now()): boolean {
-  if (view === 'archived') return archived(t, now);
+  if (view === 'stale') return stale(t);
+  if (view === 'archived') return archived(t, now) && !stale(t);
   if (archived(t, now)) return false;
   if (view === 'all') return true;
   return viewOf(t, now) === view;
