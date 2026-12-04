@@ -80,6 +80,19 @@ export async function listReleases(projectId: number): Promise<Release[]> {
   return rows.map(rel);
 }
 
+/** Tasks per feature in one grouped query: the ones still in play (not closed, not archived) and how many of those are in the feature. */
+export async function countReleaseTasks(releaseIds: number[]): Promise<Map<number, { total: number; in: number }>> {
+  const out = new Map<number, { total: number; in: number }>();
+  if (!releaseIds.length) return out;
+  const { rows } = await pool.query(
+    `SELECT rt.release_id, count(*) AS total, count(*) FILTER (WHERE rt.state = 'in_feature') AS in_feature
+       FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
+      WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
+      GROUP BY rt.release_id`, [releaseIds]);
+  for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature) });
+  return out;
+}
+
 export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {
   const { rows } = await q.query('SELECT * FROM release_tasks WHERE release_id = $1 ORDER BY position, id', [releaseId]);
   return rows.map(rt);

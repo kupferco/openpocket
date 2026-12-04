@@ -3827,6 +3827,16 @@ const settleLast = new Map<number, number>();
 // does, so the board never shows Deploying for something that is already live. True = re-list.
 export const settleProdTasks = (tasks: Task[]): Promise<boolean> => settleProd(tasks, refresh, settleLast);
 
+// The background sweep does what `GET /tasks` used to do inline (OP #731): clear run flags GitHub contradicts and read
+// merged-not-live tasks from GitHub, so reading the board never waits on GitHub. Returns how many tasks it looked at.
+export async function settleProdSweep(): Promise<number> {
+  if (config.isPreview) return 0;
+  const tasks = await listTasks({ activeOnly: true, limit: 500 });
+  for (const t of tasks.filter((x) => x.runActive)) await reconcileRun(t.id).catch(() => false);
+  await settleProdTasks(tasks);
+  return tasks.length;
+}
+
 // Returns a short reason when no run was matched (stored in the event log, shown by task_status); nothing when it settled.
 export async function reconcileProd(task: Task, project: Project): Promise<string | void> {
   // The owner has a step to do (tapping Done starts it again by itself). Only a successful run, such
