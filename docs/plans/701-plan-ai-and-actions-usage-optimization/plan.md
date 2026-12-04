@@ -160,7 +160,7 @@ Answer: No. Do not leave it in OP-656, which is already live and closed. Smart c
 Context: OpenPocket cannot read the weekly window, so the pace warnings need your number or a guess.
 Assumed: Yes. A small "weekly usage %" box, optional, with a warning at 60, 80 and 95% of it; no automatic block.
 Type: business
-Answer: _open_
+Answer: No weekly-percentage box. Instead a usage table showing the usage, filled in automatically (not typed by hand). No automatic block.
 
 ### Q4. Should plan answers be committed only when you tap "Done answering"?
 Context: Each answer now commits and starts Actions (about 3 to 5 minutes each by estimate) and may start another Claude round. Batching saves both, but the file on the branch lags behind.
