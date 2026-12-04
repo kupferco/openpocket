@@ -129,7 +129,7 @@ Answer: Yes, one engine with row types, built in two steps so Tasks never change
 Context: OP-661 is rewriting the same files right now, so building in parallel would conflict.
 Assumed: Yes, start after OP-661 merges.
 Type: technical
-Answer: _open_
+Answer: Yes, start now. OP-661 (shared task table engine) is already merged and live in "Sort out the board issues".
 
 ### Q6. Should a one-task feature look exactly like any other feature in the list?
 Context: OP-656 says yes, with a "1 task" count and a quiet name when it matches the task. Plan #674 hid them.
