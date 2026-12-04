@@ -6,8 +6,10 @@ import type { Member } from './approvals.js';
 import { can, type Action, type Role } from './permissions.js';
 import { principalFor, roleOnProject } from './orgs.js';
 import { getProject, listProjects, type Project } from './repos/projects.js';
-import { getTask, listTasks, type Task } from './repos/tasks.js';
-import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getTasksByIds, listTasks, type Task } from './repos/tasks.js';
+import { taskExtras } from './taskextras.js';
+import { attachWaits } from './waits.js';
+import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
 import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
@@ -55,6 +57,8 @@ export interface FeatureDetail extends FeatureView {
   rules: { useStaging: boolean; requireQa: boolean; checksMode: ChecksMode };
   path: { id: string; label: string; note: string; current: boolean; done: boolean }[];
   tasks: FeatureTaskView[];
+  /** The finished board rows of these tasks (same shape as `GET /tasks`, without the plan), so the page needs no other request. */
+  rows: Record<string, unknown>[];
   events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
   next: { label: string; held: string | null } | null;
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
@@ -106,11 +110,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
-  const view = async (r: Release, projectName: string, code: string | null): Promise<FeatureView> => {
-    const tasks = (await engine.markGone(await listReleaseTasks(r.id))).filter((x) => !x.gone);
+  const view = async (r: Release, projectName: string, code: string | null, counts?: { total: number; in: number }): Promise<FeatureView> => {
+    const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0 };
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      tasksIn: tasks.filter((t) => t.state === 'in_feature').length, tasksTotal: tasks.length, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, taskCount: tasks.length }).allowed,
+      tasksIn: c.in, tasksTotal: c.total, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, taskCount: c.total }).allowed,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
   };
@@ -150,10 +154,17 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const project = (await getProject(r.projectId))!;
     const fs = await engine.featureSettings(r.projectId);
     const rts = await listReleaseTasks(r.id);
-    const openRts = await engine.markGone(rts);
     const tasks: FeatureTaskView[] = [];
+    // One query for every task of the feature, and one more for what they wait on (no per-task round trips).
+    const full = await getTasksByIds(rts.map((x) => x.taskId));
+    const byId = new Map(full.map((t) => [t.id, t]));
+    const openRts = rts.map((x) => { const t = byId.get(x.taskId); return { ...x, gone: t ? taskIsGone(t) : true }; });
+    const need = [...new Set(full.flatMap((t) => [...(t.dependsOn ?? []).map((d) => d.taskId), ...(t.deployAfter?.ids ?? []), ...(t.sendAfter?.ids ?? [])]))].filter((i) => !byId.has(i));
+    const waited = attachWaits(full, await getTasksByIds(need));
+    const extras = await taskExtras(full);
+    const rows = waited.map(({ plan: _plan, ...rest }) => ({ ...rest, ...(extras.get(rest.id) ?? {}) }) as Record<string, unknown>);
     for (const rt of rts) {
-      const t = await getTask(rt.taskId);
+      const t = byId.get(rt.taskId);
       if (!t) continue;
       const open = r.state === 'open';
       tasks.push({
@@ -190,7 +201,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
-      tasks,
+      tasks, rows,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
       next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
@@ -222,7 +233,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     list: async (projectId?: number): Promise<FeatureView[]> => {
       const projects = projectId ? [await sc.requireProject(projectId)] : await listProjects(userId, orgId);
       const out: FeatureView[] = [];
-      for (const p of projects) for (const r of await listReleases(p.id)) out.push(await view(r, p.name, p.code));
+      for (const p of projects) {
+        const rs = await listReleases(p.id);
+        const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
+        for (const r of rs) out.push(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0 }));
+      }
       return out;
     },
     get: detail,
