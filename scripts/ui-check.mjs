@@ -111,7 +111,7 @@ const toLiveChip = async (page) => {
 const resetStage = async (page) => {
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('openpocket_tasks_view:')) { const v = JSON.parse(localStorage.getItem(k) || '{}'); delete v.stage; localStorage.setItem(k, JSON.stringify(v)); } });
   await page.reload();
-  await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
+  await page.getByRole('group', { name: 'Show' }).waitFor();
 };
 // The Live chip is a list: Board and the phone's stage tabs need the default stage view back.
 const leaveLive = async (page) => {
@@ -121,6 +121,8 @@ const leaveLive = async (page) => {
 };
 const toBoard = async (page) => {
   await leaveLive(page);
+  // OP #737: on a phone there is no Board and no switch; the plain list stays.
+  if (!(await page.getByRole('tab', { name: 'Board', exact: true }).count())) return;
   await page.getByRole('tab', { name: 'Board', exact: true }).click();
 };
 const go = async (page, re) => {
@@ -227,19 +229,20 @@ async function run() {
 
     // Tasks, collapsed. Show everything so long titles and all pills are covered.
     // Board and List are underlined tabs, Active / Backlog / Archive a segmented switch on the same line (Live is a stage chip, not a switch).
-    await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Show' }).waitFor();
+    if (!desktop && await page.getByRole('tablist', { name: 'View' }).count()) fail(`${tag}: no List/Board switch on a phone`);
     for (const l of ['Active', 'Backlog', 'Archive']) {
       if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: l, exact: true }).count() !== 1) fail(`${tag}: missing switch ${l}`);
     }
     if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Live', exact: true }).count() !== 0) fail(`${tag}: Live is still in the top switch`);
     if (await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Live/ }).count() !== 1) fail(`${tag}: Live is not a stage chip`);
-    {
+    if (desktop) {
       const bt = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
       const sw = await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).boundingBox();
       if (Math.abs((bt.y + bt.height / 2) - (sw.y + sw.height / 2)) > 20) fail(`${tag}: Board/List tabs and the Active/Backlog/Archive switch are not on one line`);
     }
     // List is first and the default; Board is second.
-    {
+    if (desktop) {
       const views = await page.getByRole('tablist', { name: 'View' }).getByRole('tab').allInnerTexts();
       if (views.join() !== 'List,Board') fail(`${tag}: view tabs are ${views}, want List,Board`);
       if ((await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be the default view`);
@@ -399,13 +402,13 @@ async function run() {
     }
     await page.evaluate(() => window.scrollTo(0, 0));
     // Live: a list, the Board tab greyed and disabled but still in place.
-    const boardBefore = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
+    const boardBefore = desktop ? await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox() : null;
     await go(page, /^Live/);
     await page.locator(TASKS_SEL).first().waitFor();
-    if (!(await page.getByRole('tab', { name: 'Board', exact: true }).isDisabled())) fail(`${tag}: Board must be disabled in Live`);
-    if ((await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be selected in Live`);
-    const boardAfter = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
-    if (Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1) fail(`${tag}: the tabs jumped when Live was selected`);
+    if (desktop && !(await page.getByRole('tab', { name: 'Board', exact: true }).isDisabled())) fail(`${tag}: Board must be disabled in Live`);
+    if (desktop && (await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be selected in Live`);
+    const boardAfter = desktop ? await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox() : null;
+    if (desktop && Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1) fail(`${tag}: the tabs jumped when Live was selected`);
     await noOverflow(page, `${tag} tasks collapsed`);
     await contrast(page, `${tag} tasks collapsed`);
     await page.screenshot({ path: `${shots}${file}-tasks-collapsed.png` });
@@ -417,7 +420,7 @@ async function run() {
     await contrast(page, `${tag} archive view`);
     await page.screenshot({ path: `${shots}${file}-tasks-archived.png` });
     await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-    await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Show' }).waitFor();
     // The list: a table on desktop, compact rows on a phone, with the stage filter row.
     await leaveLive(page);
     await page.getByRole('tab', { name: 'List', exact: true }).click();

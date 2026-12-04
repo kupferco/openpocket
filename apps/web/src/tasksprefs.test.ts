@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prefsKey, readPrefs } from './tasksprefs.ts';
+import { boardAllowed, prefsKey, readPrefs } from './tasksprefs.ts';
 
 const scopes = ['active', 'backlog', 'archive'] as const;
 const stages = ['waiting', 'working', 'live'] as const;
@@ -30,4 +30,12 @@ test('the saved project comes back only if it still exists', async () => {
 });
 test('an old saved Live scope becomes Active with the Live chip', () => {
   assert.deepEqual(readPrefs(JSON.stringify({ mode: 'list', scope: 'live', stage: 'all' }), scopes, stages), { mode: 'list', scope: 'active', stage: 'live' });
+});
+
+test('a phone never shows the Board, whatever was saved; desktop keeps it', () => {
+  assert.equal(boardAllowed(true, true, false, 'board'), false);
+  assert.equal(boardAllowed(false, true, false, 'board'), true);
+  assert.equal(boardAllowed(false, true, false, 'list'), false);
+  assert.equal(boardAllowed(false, false, false, 'board'), false);
+  assert.equal(boardAllowed(false, true, true, 'board'), false);
 });
