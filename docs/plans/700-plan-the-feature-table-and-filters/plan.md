@@ -135,7 +135,7 @@ Answer: Yes, start now. OP-661 (shared task table engine) is already merged and 
 Context: OP-656 says yes, with a "1 task" count and a quiet name when it matches the task. Plan #674 hid them.
 Assumed: Yes, listed like any other, with "1 task". This replaces the old hide rule of plan #674.
 Type: business
-Answer: _open_
+Answer: Yes, a one-task feature is listed like any other feature, showing "1 task".
 
 ### Q7. Is it fine to leave the feature page's own chips (Needs action, Coding, Checking...) from plan #674 as they are?
 Context: this plan only changes the Features list, not the page inside a feature.
