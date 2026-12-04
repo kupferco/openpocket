@@ -81,15 +81,16 @@ export async function listReleases(projectId: number): Promise<Release[]> {
 }
 
 /** Tasks per feature in one grouped query: the ones still in play (not closed, not archived) and how many of those are in the feature. */
-export async function countReleaseTasks(releaseIds: number[]): Promise<Map<number, { total: number; in: number }>> {
-  const out = new Map<number, { total: number; in: number }>();
+export async function countReleaseTasks(releaseIds: number[]): Promise<Map<number, { total: number; in: number; notStarted: number }>> {
+  const out = new Map<number, { total: number; in: number; notStarted: number }>();
   if (!releaseIds.length) return out;
   const { rows } = await pool.query(
-    `SELECT rt.release_id, count(*) AS total, count(*) FILTER (WHERE rt.state = 'in_feature') AS in_feature
+    `SELECT rt.release_id, count(*) AS total, count(*) FILTER (WHERE rt.state = 'in_feature') AS in_feature,
+            count(*) FILTER (WHERE t.state = 'backlog') AS not_started
        FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
       WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
       GROUP BY rt.release_id`, [releaseIds]);
-  for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature) });
+  for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature), notStarted: Number(r.not_started) });
   return out;
 }
 

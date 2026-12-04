@@ -41,7 +41,7 @@ export interface FeatureTaskView {
 }
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
-  tasksIn: number; tasksTotal: number; going: boolean; prodState: string | null; createdAt: string;
+  tasksIn: number; tasksTotal: number; /** Tasks that have not started (taskrules `featureIsBacklog`). */ notStarted: number; going: boolean; prodState: string | null; createdAt: string;
   /** True when the feature is empty and open, so Delete works (OP #704). */
   deletable: boolean;
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
@@ -110,11 +110,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
-  const view = async (r: Release, projectName: string, code: string | null, counts?: { total: number; in: number }): Promise<FeatureView> => {
-    const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0 };
+  const view = async (r: Release, projectName: string, code: string | null, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
+    const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      tasksIn: c.in, tasksTotal: c.total, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, taskCount: c.total }).allowed,
+      tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, deletable: deleteGate({ state: r.state, taskCount: c.total }).allowed,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
     };
   };
@@ -236,7 +236,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        for (const r of rs) out.push(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0 }));
+        for (const r of rs) out.push(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 }));
       }
       return out;
     },

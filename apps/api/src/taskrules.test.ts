@@ -153,3 +153,18 @@ test('a task wrongly recorded as merged (only merged into its open feature) is f
   assert.equal(wronglyMergedIntoFeature({ state: 'merged' }, { state: 'going_out' }, [into], 'main', 'release/69-x'), false);
   assert.equal(wronglyMergedIntoFeature({ state: 'pr_open' }, { state: 'open' }, [into], 'main', 'release/69-x'), false);
 });
+
+test('OP #733: a feature is Backlog only when it has tasks and none has started', async () => {
+  const { featureIsBacklog } = await import('./taskrules.js');
+  assert.equal(featureIsBacklog({ tasksTotal: 2, notStarted: 2 }), true);
+  assert.equal(featureIsBacklog({ tasksTotal: 1, notStarted: 1 }), true);
+  assert.equal(featureIsBacklog({ tasksTotal: 2, notStarted: 1 }), false);
+  assert.equal(featureIsBacklog({ tasksTotal: 2, notStarted: 0 }), false);
+  assert.equal(featureIsBacklog({ tasksTotal: 0, notStarted: 0 }), false, 'an empty feature is not Backlog');
+});
+
+test('OP #733: a not-started task sits in Needs action, there is no Backlog group', async () => {
+  const { groupOf, TASK_GROUPS } = await import('./taskgroups.js');
+  assert.ok(!(TASK_GROUPS as string[]).includes('backlog'));
+  assert.equal(groupOf({ status: { key: 'backlog', waiting: null } as never, updatedAt: new Date().toISOString() }), 'needs_action');
+});

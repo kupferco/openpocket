@@ -492,7 +492,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
             {onlyEmpty && <span className="ft-sub">Features with no tasks. Delete removes the feature; nothing else changes.</span>}
           </div>
           {rows.length === 0
-            ? <p className="ft-sub">{onlyEmpty ? 'No empty features.' : scope === 'backlog' ? 'Features have no backlog.' : 'No features here.'}</p>
+            ? <p className="ft-sub">{onlyEmpty ? 'No empty features.' : scope === 'backlog' ? 'No feature is waiting to start.' : 'No features here.'}</p>
             : <TaskTable columns={ROW_TYPES.feature.columns} rows={rows} onOpen={() => undefined} onOpenFeatureRow={onOpen} />}
           {onlyEmpty && shown.filter((f) => f.deletable).map((f) => (
             <div key={f.id} className="ft-row"><span>{f.ref} {f.title}</span><Btn danger onClick={() => void api.featureDelete(f.id).then((r) => { onMessage(r.text); void load(); }, (e: Error) => setErr(e.message))}>Delete</Btn></div>

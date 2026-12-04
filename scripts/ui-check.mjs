@@ -100,8 +100,8 @@ const openAdmin = async (page, section) => {
   else await page.locator('.tm-sidelist').getByRole('button', { name: section, exact: true }).click();
 };
 // Board stages (task 540): the desktop board shows every column at once; a phone shows one, chosen by its tab.
-// Backlog is a scope of the Active / Backlog / Archive switch; Live is a stage chip of the Active list.
-const STAGE_NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live'];
+// Live is a stage chip of the Active list.
+const STAGE_NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live'];
 const toLiveChip = async (page) => {
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
   await page.getByRole('tab', { name: 'List', exact: true }).click();
@@ -125,7 +125,6 @@ const toBoard = async (page) => {
 };
 const go = async (page, re) => {
   const name = STAGE_NAMES.find((n) => re.test(n)) ?? 'Needs action';
-  if (name === 'Backlog') { await page.getByRole('button', { name, exact: true }).click(); return; }
   if (name === 'Live') { await toLiveChip(page); return; }
   // Live (a list) left the board, so stage names are reached from the board again.
   await toBoard(page);
@@ -226,9 +225,9 @@ async function run() {
     }
 
     // Tasks, collapsed. Show everything so long titles and all pills are covered.
-    // Board and List are underlined tabs, Active / Backlog / Archive a segmented switch on the same line (Live is a stage chip, not a switch).
+    // Board and List are underlined tabs, Active / Archive a segmented switch on the same line (Live is a stage chip, not a switch).
     await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
-    for (const l of ['Active', 'Backlog', 'Archive']) {
+    for (const l of ['Active', 'Archive']) {
       if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: l, exact: true }).count() !== 1) fail(`${tag}: missing switch ${l}`);
     }
     if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Live', exact: true }).count() !== 0) fail(`${tag}: Live is still in the top switch`);
@@ -236,7 +235,7 @@ async function run() {
     {
       const bt = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
       const sw = await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).boundingBox();
-      if (Math.abs((bt.y + bt.height / 2) - (sw.y + sw.height / 2)) > 20) fail(`${tag}: Board/List tabs and the Active/Backlog/Archive switch are not on one line`);
+      if (Math.abs((bt.y + bt.height / 2) - (sw.y + sw.height / 2)) > 20) fail(`${tag}: Board/List tabs and the Active/Archive switch are not on one line`);
     }
     // List is first and the default; Board is second.
     {
@@ -1014,7 +1013,7 @@ async function behaviour(page, name) {
     if (await picked() !== 'true') fail(`${name}: stage filter not kept after Admin and back`);
     // Backlog, Live and Archive and back: the Active choice comes back unchanged.
     const show = page.getByRole('group', { name: 'Show' });
-    for (const other of ['Backlog', 'Archive']) {
+    for (const other of ['Archive']) {
       await show.getByRole('button', { name: other, exact: true }).click();
       await show.getByRole('button', { name: 'Active', exact: true }).click();
       await pills.waitFor();
@@ -1031,7 +1030,7 @@ async function behaviour(page, name) {
     await pills.waitFor();
     if (await livePicked() !== 'true') fail(`${name}: Live chip not kept after Admin and back`);
     await pills.getByRole('button', { name: /^Needs action/ }).click();
-    console.log(`ok   ${name}: stage filter kept after reload, Admin and Backlog/Archive; Live chip kept`);
+    console.log(`ok   ${name}: stage filter kept after reload, Admin and Archive; Live chip kept`);
   }
 
   // Theme: the top bar button switches light and dark, Admin > AI and keys shows the choice.
