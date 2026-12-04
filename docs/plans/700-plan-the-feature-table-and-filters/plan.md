@@ -111,7 +111,7 @@ Answer: Chips: Building, Deploying, Live. Plus the same Active / Backlog / Archi
 Context: the default chip decides what you see first.
 Assumed: Needs action when it has features, otherwise Building.
 Type: business
-Answer: _open_
+Answer: The first chip that has something in it (for the owner, Building).
 
 ### Q3. Is "Awaiting" a feature chip, or only for tasks?
 Context: a feature has no waiting stage of its own, so a feature whose task waits would show as Building.
