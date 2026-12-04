@@ -147,7 +147,7 @@ Answer: Yes, the feature page's own chips stay as they are. Only the Features li
 Context: more columns means more squeezing on phones.
 Assumed: Feature, Project, Stage, Progress, Updated, Links. Status and Where are not shown in the list.
 Type: business
-Answer: _open_
+Answer: Yes. Features list columns: Feature, Project, Stage, Progress, Updated, Links.
 
 ### Q9. When does a feature go to Archived?
 Context: tasks archive 7 days after Live or Closed, or by hand.
