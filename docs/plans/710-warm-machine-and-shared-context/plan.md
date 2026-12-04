@@ -293,7 +293,7 @@ Answer: Yes, now, not later. Build signed agent updates so a compromised OpenPoc
 Context: The check level table needs numbers; too low runs the full suite too often, too high lets a risky change through the light pass (the full run before staging or prod still happens).
 Assumed: Light when 5 files or fewer and 150 lines or fewer, none in shared config, lockfile, types or the database; settings you can change per project.
 Type: business
-Answer: _open_
+Answer: Yes. A change is small (light checks) when it is 5 files or fewer and 150 lines or fewer, none in shared config, lockfile, types or the database. Settings changeable per project.
 
 ### Q8. Is the document you meant by "OP-F2 Run jobs on your own machine" plan #480, and should this plan's workflow task wait for the OP-701 workflow tasks?
 Context: I found no plan with that title; #480 matches in content. OP-701 changes the same workflow files and the "check each stage once" rule; building both at once would give conflicting edits.
