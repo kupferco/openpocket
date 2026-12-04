@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 describe('main lock (OP #714)', () => {
   it('allows main only from a release branch', () => {
     assert.equal(mainMergeBlocker({ base: 'main', head: 'release/12-x' }, 'main'), null);
-    assert.match(mainMergeBlocker({ base: 'main', head: 'feat/plan' }, 'main'), /only a feature/);
+    assert.match(mainMergeBlocker({ base: 'main', head: 'feat/plan' }, 'main') ?? '', /only a feature/);
     assert.equal(mainMergeBlocker({ base: 'release/12-x', head: 'feat/plan' }, 'main'), null);
   });
   it('plans and diagnoses are ready for review and need no checks', () => {
