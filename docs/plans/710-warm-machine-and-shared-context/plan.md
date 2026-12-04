@@ -323,4 +323,4 @@ Answer: Yes. 2 slots per project, 20 GB in total per machine, least recently use
 Context: The soft (compact) and hard (go fresh) limits in `session_soft_tokens` and `session_hard_tokens` are guesses until real numbers exist. Cloud resume needs a session cache that may be unreliable and is a workflow change.
 Assumed: Start at 120,000 and 170,000 context tokens, tune from `run_usage` after two weeks. Build the owner's-machine path first; build cloud resume only if the machine path shows the saving (Q2).
 Type: technical
-Answer: _open_
+Answer: Yes, the basic option. Own machines only, a simple size warning at 120,000 and 170,000 context tokens (tune later from usage data), and no cloud resume unless the machine path proves a saving.
