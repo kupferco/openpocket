@@ -170,7 +170,7 @@ Answer: Yes, acceptable. Rollback after the first outside sign-up means restorin
 Context: Needed before sign-ups open; numbers are easy to change later.
 Assumed: 2 concurrent runs, 20 tasks a day, 5 projects, 2 warm preview slots per user; sign-up rate limit 10 per hour per address; you can override per org.
 Type: business
-Answer: _open_
+Answer: Yes. First per-user limits: 2 concurrent runs, 20 tasks a day (a safety cap against runaway loops, not a goal), 5 projects, 2 warm preview slots per user; sign-up rate limit 10 per hour per address; overridable per org.
 
 ### Q10. Should the legal pages be reviewed by a lawyer before the public opens, or is your own read enough for the first invited people?
 Context: The text is a plain-language draft.
