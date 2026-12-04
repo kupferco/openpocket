@@ -123,7 +123,7 @@ Answer: _open_
 Context: this keeps click, touch and squeeze the same in both. The two-component option is safer in the short term but drifts.
 Assumed: Yes, one engine with row types, built in two steps so Tasks never changes.
 Type: technical
-Answer: _open_
+Answer: Yes, one engine with row types, built in two steps so Tasks never changes. The owner wants the feature table and the task table to be the same engine, because today they are quite different.
 
 ### Q5. Should the feature table wait for OP-661 (the shared table engine) to merge?
 Context: OP-661 is rewriting the same files right now, so building in parallel would conflict.
