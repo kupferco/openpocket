@@ -134,7 +134,7 @@ Answer: Yes. After the owner claims the account with GitHub, the web password lo
 Context: Multi mode takes an AI key per user and notifies per user. Your own runs currently use your Claude subscription token and your ntfy topic.
 Assumed: Your user gets the same things as a per-user setting (your own key or token and your ntfy topic), set once after the claim; the instance-level values are removed. The rule that forbids subscription tokens for other users stays.
 Type: business
-Answer: _open_
+Answer: Yes. One system, per person. No instance-wide key or notification topic: each user sets their own coding key/token and their own ntfy notification topic once after signing in with GitHub, and the instance-level values are removed. The rule that forbids subscription tokens for other users stays.
 
 ### Q4. How do we keep strangers out until you say ready?
 Context: Plan #481 Q4 decided against an invite allow-list.
