@@ -636,6 +636,14 @@ export async function getTask(id: number, userId?: number, orgId?: number): Prom
   return rows[0] ? map(rows[0]) : null;
 }
 
+/** Several tasks in one query (no per-task round trip), in the order of `ids`. Missing ones are left out. */
+export async function getTasksByIds(ids: number[]): Promise<Task[]> {
+  if (!ids.length) return [];
+  const { rows } = await pool.query<Row>(`${select} WHERE t.id = ANY($1::bigint[])`, [ids]);
+  const by = new Map(rows.map((r) => [Number(r.id), map(r)]));
+  return ids.flatMap((id) => { const t = by.get(id); return t ? [t] : []; });
+}
+
 export async function findTaskByBranch(owner: string, repo: string, branch: string): Promise<Task | null> {
   const { rows } = await pool.query<Row>(
     `${select} WHERE p.repo_owner = $1 AND p.repo_name = $2 AND t.branch = $3
@@ -850,7 +858,7 @@ export interface TaskPatch {
   lastNote?: string;
   notifiedAt?: Date;
   runActive?: boolean;
-  deploySha?: string;
+  deploySha?: string | null;
   prodState?: ProdState | null;
   prodRunUrl?: string | null;
   prodStateAt?: Date | null;

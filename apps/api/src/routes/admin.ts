@@ -937,11 +937,8 @@ admin.get('/tasks', async (req, res) => {
   const projectId = req.query.project ? Number(req.query.project) : undefined;
   // The Tasks page filters, searches and pages these itself. The plan can be
   // long and the list doesn't show it.
-  let tasks = await sc.tasks.list({ projectId, limit: 500 });
-  // A run flag GitHub contradicts is cleared first, so a finished task is not shown as In progress.
-  const stale = await Promise.all(tasks.filter((t) => t.runActive).map((t) => sc.svc.reconcileRun(t.id).catch(() => false)));
-  const settled = await sc.svc.settleProdTasks(tasks);
-  if (stale.some(Boolean) || settled) tasks = await sc.tasks.list({ projectId, limit: 500 });
+  // Reading never waits on GitHub: stale run flags and merged-not-live tasks are settled by the background sweep.
+  const tasks = await sc.tasks.list({ projectId, limit: 500 });
   const extras = await taskExtras(tasks);
   const out = [];
   for (const { plan: _plan, ...rest } of attachWaits(tasks)) out.push({ ...rest, ...(extras.get(rest.id) ?? {}) });

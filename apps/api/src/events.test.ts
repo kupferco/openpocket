@@ -54,6 +54,13 @@ test('catalogue: every event type is documented and unique', () => {
 });
 
 // ---- normalisers, one per event type ----
+test('normalise: a PR merged into a release branch is not pr.merged (OP #730)', () => {
+  const ev = normaliseGithub('pull_request', { action: 'closed', repository, pull_request: { number: 9, merged: true, base: { ref: 'release/69-x' }, head: { ref: 'feat/x' } } }, 'd2', NOW);
+  assert.equal(ev?.type, 'pr.changed');
+  const main = normaliseGithub('pull_request', { action: 'closed', repository, pull_request: { number: 9, merged: true, base: { ref: 'main' }, head: { ref: 'feat/x' } } }, 'd3', NOW);
+  assert.equal(main?.type, 'pr.merged');
+});
+
 test('normalise: pull_request closed+merged is pr.merged with the merge sha', () => {
   const ev = normaliseGithub('pull_request', { action: 'closed', repository, pull_request: { number: 9, merged: true, merge_commit_sha: 'mmm1111', head: { ref: 'feat/x' } } }, 'd1', NOW);
   assert.equal(ev?.type, 'pr.merged');

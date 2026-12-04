@@ -325,7 +325,7 @@ export interface Machine {
   // Claude model for runs on it (OP #536); null follows the project (Sonnet unless the project picked Opus).
   model?: 'sonnet' | 'opus' | null;
   // What the agent last reported about staying awake: on / off, and why not if it can't.
-  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null } | null;
+  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null; warning?: string | null; onBattery?: boolean | null; lidClosed?: boolean | null } | null;
   power: { state: string; reason: string | null } | null;
   lastRestart: { bootAt: string | null; agentStartedAt: string | null; service: string | null } | null;
   ownerName: string | null; paired: boolean; lastSeenAt: string | null; agentVersion: string | null;
@@ -426,7 +426,7 @@ const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(pat
 export const api = {
   // Features (OP #558).
   features: (projectId?: number) => call<import('../../api/src/featureapi').FeatureView[]>(`/features${projectId ? `?projectId=${projectId}` : ''}`),
-  feature: (id: number) => call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`),
+  feature: async (id: number) => { const d = await call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`); for (const t of d.rows as unknown as Task[]) rememberRef(t.id, t.ref); return d; },
   featureCandidates: (projectId: number) => call<{ taskId: number; ref: string; title: string }[]>(`/features/candidates?projectId=${projectId}`),
   createFeature: (projectId: number, title: string, taskIds: number[] = []) => call<Txt & { id: number }>('/features', { method: 'POST', body: JSON.stringify({ projectId, title, taskIds }) }),
   featureAddTask: (id: number, taskId: number) => post(`/features/${id}/tasks`, { taskId }),

@@ -56,7 +56,7 @@ export interface MachineView {
   load: Record<string, unknown> | null;
   // The Cloudflare Tunnel the agent reports for live previews (OP #513).
   tunnel: TunnelReport | null;
-  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null } | null;
+  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null; warning: string | null; onBattery: boolean | null; lidClosed: boolean | null } | null;
   power: { state: string; reason: string | null } | null;
   // When the machine and the agent last started, and how the agent starts (launchd, launchdaemon, systemd or by hand).
   lastRestart: { bootAt: string | null; agentStartedAt: string | null; service: string | null } | null;
@@ -84,9 +84,10 @@ function restartOf(load: Record<string, unknown> | null): MachineView['lastResta
   return { bootAt: s(load.bootAt), agentStartedAt: s(load.startedAt), service: typeof load.service === 'string' ? load.service.slice(0, 20) : null };
 }
 function awakeOf(load: Record<string, unknown> | null): MachineView['awake'] {
-  const a = load?.awake as { state?: unknown; reason?: unknown } | undefined;
+  const a = load?.awake as { state?: unknown; reason?: unknown; warning?: unknown; onBattery?: unknown; lidClosed?: unknown } | undefined;
   if (!a || (a.state !== 'on' && a.state !== 'off' && a.state !== 'unsupported')) return null;
-  return { state: a.state, reason: typeof a.reason === 'string' ? a.reason.slice(0, 200) : null };
+  const b = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+  return { state: a.state, reason: typeof a.reason === 'string' ? a.reason.slice(0, 200) : null, warning: typeof a.warning === 'string' ? a.warning.slice(0, 200) : null, onBattery: b(a.onBattery), lidClosed: b(a.lidClosed) };
 }
 
 const toMachine = (r: Row): Machine => ({

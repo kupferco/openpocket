@@ -909,7 +909,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Close a task (a finished plan or diagnosis is merged)',
       description:
-        'For a PLANNING or DIAGNOSIS task that has finished (run done, checks passed): squash-merges its pull request into main (it only adds a document, so nothing deploys) and marks the task done. ' +
+        'For a PLANNING or DIAGNOSIS task that has finished (run done, checks passed): merges its pull request into the release branch of its feature (never main; the document reaches main when the feature does, nothing deploys now) and marks the task done. ' +
         'If plan questions are still open it refuses and says how many; ask the owner, then call again with confirm_open: true to merge with the assumed defaults. ' +
         'For every other task: close a task for good without merging it: its pull request is closed, a running session is stopped first, ' +
         'queued follow-ups are dropped, the task\'s preview is deleted (closing the PR does that) and the task is marked Closed. ' +

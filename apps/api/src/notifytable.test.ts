@@ -71,7 +71,7 @@ const TABLE: Record<string, Row> = {
   "service.ts: 'Done'": { cls: 'result', push: 'always', quiet: true },
   "service.ts: 'Autopilot gave up' / `Autopilot gave up: ${v.why}`": owner,
   "service.ts: 'Plan added' / 'The plan is on main.'": { cls: 'result', push: 'always', quiet: true },
-  "service.ts: task.taskType === 'planning' ? 'Plan added' : 'Findings added' / `The ${what} is on main.`": { cls: 'result', push: 'always', quiet: true },
+  "service.ts: task.taskType === 'planning' ? 'Plan added' : 'Findings added' / `The ${what} is in ${featureLabel": { cls: 'result', push: 'always', quiet: true },
   "service.ts: review ? 'Ready to review' : first ? 'Preview ready' : 'Preview updated' / review ? 'It is ready t": { cls: 'mixed', push: 'conditional' },
   "service.ts: 'Needs approving in GitHub' / 'The production deploy is waiting for your approval.'": owner,
   "service.ts: 'Live in production' / 'It is live in production.'": { cls: 'result', push: 'always', setting: 'live' },
