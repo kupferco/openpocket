@@ -154,7 +154,7 @@ Answer: No manual pasting. Automate it: run commands (for example ccusage on the
 Context: OP-656 changes where the task PR points, so checks that run per stage must follow it. Building it twice would conflict.
 Assumed: Yes. This plan only lists it (strategy 3); OP-656's build carries it. My task 6 handles the other workflow savings and waits for it.
 Type: technical
-Answer: Yes. The "check each stage once" rule is built inside OP-656's tasks. This plan only lists it (strategy 3).
+Answer: No. Do not leave it in OP-656, which is already live and closed. Smart checks are built in this plan's own tasks: on every commit, run only the right checks for what changed, never overkill checks.
 
 ### Q3. Is a weekly figure you type in enough, because Anthropic does not expose the real one?
 Context: OpenPocket cannot read the weekly window, so the pace warnings need your number or a guess.
