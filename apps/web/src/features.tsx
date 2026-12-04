@@ -16,6 +16,7 @@ import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import { RenameTitle, renameApi } from './RenameTitle';
+import { useViewParams } from './viewstate';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -431,14 +432,21 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
 
 /** The Features tab (OP #713, part 3 of plan #700): the shared table with the Features row type. Chips Building, Deploying, Live with counts,
  *  the Tasks page's Active / Backlog / Archive switch, search, refresh, and the project filter from the top bar. */
+const FEATURE_LIST_VIEW = { scope: FEATURE_LIST_SCOPES.map((x) => x.key as string), chip: ['', 'building', 'deploying', 'live'], q: 'text' } as const;
+
 export function FeaturesList({ project, projects, onOpen, newFeature, onMessage }: { project: number; projects: Project[]; onOpen: (id: number) => void; newFeature: number; onMessage: (m: string) => void }) {
   const [items, setItems] = useState<FeatureView[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [onlyEmpty, setOnlyEmpty] = useState(false);
-  const [scope, setScope] = useState<Scope>('active');
-  const [chip, setChip] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  // Scope, stage chip and search survive a refresh: address first, then this browser (viewstate.ts).
+  const [fl, setFl] = useViewParams('f', FEATURE_LIST_VIEW, { scope: 'active', chip: '', q: '' }, 'openpocket_list:features');
+  const scope = fl.scope as Scope;
+  const chip = fl.chip || null;
+  const search = fl.q;
+  const setScope = (v: Scope) => setFl({ scope: v });
+  const setChip = (v: string) => setFl({ chip: v });
+  const setSearch = (v: string) => setFl({ q: v });
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const tick = useTick();
