@@ -176,4 +176,4 @@ Answer: Yes. First per-user limits: 2 concurrent runs, 20 tasks a day (a safety 
 Context: The text is a plain-language draft.
 Assumed: Your own read is enough for invited people; a lawyer reviews before any paid plan.
 Type: business
-Answer: _open_
+Answer: The owner's own read is enough for the first invited people. A lawyer reviews before any paid plan.
