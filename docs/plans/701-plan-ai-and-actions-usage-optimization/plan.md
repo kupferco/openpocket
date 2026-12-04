@@ -202,7 +202,7 @@ Answer: Yes, use ccusage, but as a check against OpenPocket's own recorded usage
 Context: This stops a stuck or runaway session before it uses the week. A real long task could be cut.
 Assumed: Warn at 45 and stop at 90 minutes, stop at 15 minutes without a progress event, all per project settings you can raise.
 Type: business
-Answer: _open_
+Answer: Yes, with lower numbers than assumed: warn at 15 minutes, hard stop at 30 minutes, and stop after 10 minutes without a progress event. All adjustable per project.
 
 ### Q11. Should OpenPocket stop merging main into task and feature branches unless there is a conflict?
 Context: About 20% of commits are merge-main or re-run commits, each starting a run. The prod path already updates branches just before going out.
