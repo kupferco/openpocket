@@ -153,7 +153,7 @@ Answer: Yes. Features list columns: Feature, Project, Stage, Progress, Updated, 
 Context: tasks archive 7 days after Live or Closed, or by hand.
 Assumed: The same: 7 days after Live or Closed, or by hand.
 Type: business
-Answer: _open_
+Answer: Yes, same as tasks: features archive automatically 7 days after Live or Closed, or by hand.
 
 ### Q10. Is three bigger tasks the right split?
 Context: rules first, then the shared engine, then the Features list. Rules and engine are invisible; the list is the one visual task.
