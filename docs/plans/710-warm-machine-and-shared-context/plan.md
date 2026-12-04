@@ -275,7 +275,7 @@ Answer: Yes. The project memory lives in the project repo (`.openpocket/memory.m
 Context: The preview host (plans #475, #590) already has worktrees, a shared dependency cache and eviction rules. Two managers would compete for the same disk and install the same dependencies twice.
 Assumed: Yes, one manager with `kind: task | preview`, built as task 1, reusing `previewhost.ts` eviction.
 Type: technical
-Answer: _open_
+Answer: Yes. One slot manager with `kind: task | preview` and one shared disk budget, reusing `previewhost.ts` eviction. Built as task 1.
 
 ### Q5. How strict should a machine of a colleague be by default?
 Context: A colleague's machine runs an AI session with their login and shell. Tool profile `restricted` limits commands but may stop some tasks that need to run tools.
