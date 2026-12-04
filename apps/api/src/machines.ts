@@ -14,6 +14,7 @@ import { isRunModel, type RunModel } from './models.js';
 import { assignmentFor, isHeld, recordOpens, recordSlots, retrySlot, slotsOf, stopSlot, type PreviewAssignment } from './previewslots.js';
 import { fixedHost, projectLabel } from './previewaddress.js';
 import { clampHostSlots } from './previewhost.js';
+import { checkSlotSettings, parseWarmReport, slotSettings, warmState, type SlotSettings, type WarmReport } from './slots.js';
 export { retryable } from './machinerelease.js';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -45,6 +46,9 @@ export interface MachineView {
   servesPreviews: boolean;
   previewProjects: number[];
   previewMaxSlots: number;
+  // Warm slots (OP #720): the limits it keeps (code defaults when never set) and what it holds per project, as it reported.
+  slots: SlotSettings;
+  warm: Record<string, WarmReport>;
   previewSlots: { taskId: number; projectId: number; state: string; reason: string | null; sha: string | null; number: number; title: string; projectName: string; lastRequestAt: number | null; stopped: boolean }[];
   // The fixed address of each served project (null without the preview domain), for the Machines page.
   previewAddresses: { projectId: number; url: string }[];
@@ -66,7 +70,7 @@ export interface MachineView {
 
 interface Row {
   id: string; name: string; kind: MachineKind; disabled: boolean; capacity: number; auth_mode: 'subscription' | 'api_key'; allow_app: boolean;
-  allow_simulator: boolean; allow_browser: boolean; keep_available: boolean; auto_restart: boolean; model: string | null; allowed_projects: string[]; serves_previews: boolean; preview_projects: string[]; preview_max_slots: number | null; owner_user_id: string | null; owner_name: string | null;
+  allow_simulator: boolean; allow_browser: boolean; keep_available: boolean; auto_restart: boolean; model: string | null; allowed_projects: string[]; serves_previews: boolean; preview_projects: string[]; preview_max_slots: number | null; slots_per_project: number | null; slot_disk_gb: number | null; slot_idle_days: number | null; owner_user_id: string | null; owner_name: string | null;
   credential_hash: string | null; last_seen_at: Date | null; agent_version: string | null; load: Record<string, unknown> | null; running: string;
 }
 
@@ -89,7 +93,8 @@ function awakeOf(load: Record<string, unknown> | null): MachineView['awake'] {
   return { state: a.state, reason: typeof a.reason === 'string' ? a.reason.slice(0, 200) : null };
 }
 
-const toMachine = (r: Row): Machine => ({
+const toMachine = (r: Row, warm?: Machine['warm']): Machine => ({
+  ...(warm ? { warm } : {}),
   id: Number(r.id), name: r.name, kind: r.kind, disabled: r.disabled, capacity: r.capacity, allowedProjects: (r.allowed_projects ?? []).map(Number),
   lastSeenAt: r.last_seen_at ? r.last_seen_at.getTime() : null, running: Number(r.running), authMode: r.auth_mode,
   model: isRunModel(r.model) ? r.model : null,
@@ -98,7 +103,7 @@ const toView = (r: Row, now: number, runs: CurrentRun[] = [], slots: MachineView
   ...{ id: Number(r.id), name: r.name, kind: r.kind, disabled: r.disabled, capacity: r.capacity, running: Number(r.running) },
   status: machineStatus(toMachine(r), now), authMode: r.auth_mode, allowApp: r.allow_app, allowSimulator: r.allow_simulator, allowBrowser: r.allow_browser, keepAvailable: !!r.keep_available, autoRestart: !!r.auto_restart,
   model: isRunModel(r.model) ? r.model : null,
-  allowedProjects: (r.allowed_projects ?? []).map(Number), servesPreviews: !!r.serves_previews, previewProjects: (r.preview_projects ?? []).map(Number), previewMaxSlots: clampHostSlots(r.preview_max_slots), previewSlots: slots, previewAddresses: addresses, ownerUserId: r.owner_user_id ? Number(r.owner_user_id) : null, ownerName: r.owner_name,
+  allowedProjects: (r.allowed_projects ?? []).map(Number), servesPreviews: !!r.serves_previews, previewProjects: (r.preview_projects ?? []).map(Number), previewMaxSlots: clampHostSlots(r.preview_max_slots), slots: slotSettings({ perProject: r.slots_per_project ?? undefined, diskGb: r.slot_disk_gb ?? undefined, idleDays: r.slot_idle_days ?? undefined }), warm: parseWarmReport(r.load?.warm), previewSlots: slots, previewAddresses: addresses, ownerUserId: r.owner_user_id ? Number(r.owner_user_id) : null, ownerName: r.owner_name,
   paired: r.kind === 'github_actions' || !!r.credential_hash, lastSeenAt: r.last_seen_at?.toISOString() ?? null, agentVersion: r.agent_version, load: r.load, tunnel: tunnelOf(r.load), awake: awakeOf(r.load), power: powerOf(r.load), lastRestart: restartOf(r.load),
   currentRuns: runs,
 });
@@ -212,6 +217,10 @@ export interface MachinePatch {
   servesPreviews?: boolean;
   previewProjects?: number[];
   previewMaxSlots?: number;
+  // Warm slots (OP #720): per project, disk in GB for all slots, days idle before the least recently used is removed.
+  slotsPerProject?: number;
+  slotDiskGb?: number;
+  slotIdleDays?: number;
   // Required when allowedProjects gains a project: "this machine will see this code" (plan Q7).
   confirmSeesCode?: boolean;
 }
@@ -221,7 +230,7 @@ export async function updateMachine(userId: number, id: number, p: MachinePatch)
   const cur = (await pool.query<Row>(`${SELECT} WHERE r.id = $1 AND r.org_id = $2`, [id, orgId])).rows[0];
   if (!cur) throw new Error(`There is no machine ${id}.`);
   if (p.model !== undefined && p.model !== null && !isRunModel(p.model)) throw new Error('The model is sonnet, opus or follow the project.');
-  if (cur.kind === 'github_actions' && (p.name !== undefined || p.capacity !== undefined || p.allowedProjects !== undefined || p.servesPreviews || p.previewProjects !== undefined || p.previewMaxSlots !== undefined)) throw new Error('The GitHub Actions machine is built in; only disabling it is allowed.');
+  if (cur.kind === 'github_actions' && (p.name !== undefined || p.capacity !== undefined || p.allowedProjects !== undefined || p.servesPreviews || p.previewProjects !== undefined || p.previewMaxSlots !== undefined || p.slotsPerProject !== undefined || p.slotDiskGb !== undefined || p.slotIdleDays !== undefined)) throw new Error('The GitHub Actions machine is built in; only disabling it is allowed.');
   const sets: string[] = [];
   const vals: unknown[] = [];
   const set = (col: string, v: unknown): void => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
@@ -237,6 +246,15 @@ export async function updateMachine(userId: number, id: number, p: MachinePatch)
   if (p.model !== undefined) {
     set('model', p.model);
     await audit(orgId, userId, `Machine "${cur.name}" model: ${p.model ?? 'follow the project'}`);
+  }
+  if (p.slotsPerProject !== undefined || p.slotDiskGb !== undefined || p.slotIdleDays !== undefined) {
+    if (cur.kind !== 'local_agent') throw new Error('Only your own machines keep slots.');
+    const bad = checkSlotSettings({ perProject: p.slotsPerProject, diskGb: p.slotDiskGb, idleDays: p.slotIdleDays });
+    if (bad) throw new Error(bad);
+    if (p.slotsPerProject !== undefined) set('slots_per_project', p.slotsPerProject);
+    if (p.slotDiskGb !== undefined) set('slot_disk_gb', p.slotDiskGb);
+    if (p.slotIdleDays !== undefined) set('slot_idle_days', p.slotIdleDays);
+    await audit(orgId, userId, `Machine "${cur.name}" slots: ${[p.slotsPerProject !== undefined && `${p.slotsPerProject} per project`, p.slotDiskGb !== undefined && `${p.slotDiskGb} GB`, p.slotIdleDays !== undefined && `${p.slotIdleDays} days idle`].filter(Boolean).join(', ')}`);
   }
   if (p.servesPreviews !== undefined || p.previewProjects !== undefined || p.previewMaxSlots !== undefined) {
     if (cur.kind !== 'local_agent') throw new Error('Only your own machines can serve previews.');
@@ -324,9 +342,11 @@ export async function setProjectPlacement(userId: number, projectId: number, p: 
 // ---- placing a run ---------------------------------------------------------------------------------------------
 
 export async function loadMachines(projectId: number): Promise<Machine[]> {
-  const org = await pool.query<{ org_id: string }>('SELECT org_id FROM projects WHERE id = $1', [projectId]);
+  const org = await pool.query<{ org_id: string; repo: string }>(`SELECT org_id, repo_owner || '/' || repo_name AS repo FROM projects WHERE id = $1`, [projectId]);
   if (!org.rows[0]) return [];
-  return (await orgMachines(Number(org.rows[0].org_id))).map(toMachine);
+  // Placement wants to know which machine has a fresh slot of this project (OP #720).
+  const now = Date.now();
+  return (await orgMachines(Number(org.rows[0].org_id))).map((r) => toMachine(r, warmState(parseWarmReport(r.load?.warm)[org.rows[0]!.repo], now)));
 }
 
 // Where does this run go? Real instances only: preview and staging copies never reach real machines.
@@ -392,14 +412,14 @@ export interface BeatInfo {
   // OP #552: who opened which version through the proxy since the last heartbeat (at in ms, user id from the signed link).
   previewOpens?: { at: number; user: number | null; projectId: number; task: number | null }[];
 }
-export interface BeatResult { previews: PreviewAssignment | null; stop: number[]; capacity: number; settings: { allowApp: boolean; allowSimulator: boolean; allowBrowser: boolean; keepAvailable: boolean; autoRestart: boolean; authMode: string }; released: LostJob[] }
+export interface BeatResult { slots: SlotSettings; previews: PreviewAssignment | null; stop: number[]; capacity: number; settings: { allowApp: boolean; allowSimulator: boolean; allowBrowser: boolean; keepAvailable: boolean; autoRestart: boolean; authMode: string }; released: LostJob[] }
 
 export async function heartbeat(machineId: number, info: BeatInfo, now = Date.now()): Promise<BeatResult> {
-  const r = await pool.query<{ capacity: number; allow_app: boolean; allow_simulator: boolean; allow_browser: boolean; keep_available: boolean; auto_restart: boolean; auth_mode: string }>(
+  const r = await pool.query<{ capacity: number; allow_app: boolean; allow_simulator: boolean; allow_browser: boolean; keep_available: boolean; auto_restart: boolean; auth_mode: string; slots_per_project: number | null; slot_disk_gb: number | null; slot_idle_days: number | null }>(
     `UPDATE runners SET last_seen_at = now(), agent_version = COALESCE($2, agent_version), load = COALESCE($3::jsonb, load),
        reported_jobs = CASE WHEN $4::boolean THEN $5::bigint[] ELSE reported_jobs END, reported_at = CASE WHEN $4::boolean THEN now() ELSE reported_at END,
        agent_boot_id = COALESCE($6, agent_boot_id)
-     WHERE id = $1 RETURNING capacity, allow_app, allow_simulator, allow_browser, keep_available, auto_restart, auth_mode`,
+     WHERE id = $1 RETURNING capacity, allow_app, allow_simulator, allow_browser, keep_available, auto_restart, auth_mode, slots_per_project, slot_disk_gb, slot_idle_days`,
     [machineId, info.version?.slice(0, 40) ?? null, info.load ? JSON.stringify(info.load) : null, Array.isArray(info.jobs), info.jobs ?? null, info.bootId?.slice(0, 80) ?? null]);
   // The agent reports whether it runs on a subscription or a key (Q9); a mismatch with the setting is kept as reported.
   if (info.authMode === 'subscription' || info.authMode === 'api_key') await pool.query('UPDATE runners SET auth_mode = $2 WHERE id = $1', [machineId, info.authMode]);
@@ -408,7 +428,7 @@ export async function heartbeat(machineId: number, info: BeatInfo, now = Date.no
   // Preview host (OP #551): remember the agent's key and slot report, answer with what to start, stop and follow.
   const previews = await previewBeat(machineId, info, now);
   const stop = await pool.query<{ id: string }>(`SELECT id FROM runner_jobs WHERE runner_id = $1 AND cancel AND status IN ('queued','leased')`, [machineId]);
-  return { previews, stop: stop.rows.map((x) => Number(x.id)), capacity: s.capacity, settings: { allowApp: s.allow_app, allowSimulator: s.allow_simulator, allowBrowser: s.allow_browser, keepAvailable: s.keep_available, autoRestart: s.auto_restart, authMode: info.authMode ?? s.auth_mode }, released };
+  return { slots: slotSettings({ perProject: s.slots_per_project ?? undefined, diskGb: s.slot_disk_gb ?? undefined, idleDays: s.slot_idle_days ?? undefined }), previews, stop: stop.rows.map((x) => Number(x.id)), capacity: s.capacity, settings: { allowApp: s.allow_app, allowSimulator: s.allow_simulator, allowBrowser: s.allow_browser, keepAvailable: s.keep_available, autoRestart: s.auto_restart, authMode: info.authMode ?? s.auth_mode }, released };
 }
 
 async function previewBeat(machineId: number, info: BeatInfo, now: number): Promise<PreviewAssignment | null> {

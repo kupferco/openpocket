@@ -429,7 +429,7 @@ const machineBody = z.object({
   allowApp: z.boolean().optional(), allowSimulator: z.boolean().optional(), allowBrowser: z.boolean().optional(), keepAvailable: z.boolean().optional(), autoRestart: z.boolean().optional(),
   model: z.enum(['sonnet', 'opus']).nullable().optional(),
   allowedProjects: z.array(z.number().int()).optional(), confirmSeesCode: z.boolean().optional(),
-  servesPreviews: z.boolean().optional(), previewProjects: z.array(z.number().int()).optional(), previewMaxSlots: z.number().int().optional(),
+  servesPreviews: z.boolean().optional(), previewProjects: z.array(z.number().int()).optional(), previewMaxSlots: z.number().int().optional(), slotsPerProject: z.number().int().optional(), slotDiskGb: z.number().int().optional(), slotIdleDays: z.number().int().optional(),
 });
 // Preview-only secrets for a preview host (OP #551): write-only, names are all that is ever read back.
 admin.get('/projects/:id/preview-secrets', async (req, res) => { try { res.json({ names: await S(res).projects.previewSecretNames(Number(req.params.id)) }); } catch (err) { machineErr(res, err); } });

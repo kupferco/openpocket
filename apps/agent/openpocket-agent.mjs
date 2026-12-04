@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.1';
+export const VERSION = '1.10.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -166,6 +166,114 @@ export const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '__');
 export const workDir = (repo, taskId, home = HOME) => join(home, 'work', safeName(repo), String(taskId));
 export const gitEnv = (dir) => (dir.endsWith('.git') ? { ...process.env, GIT_DIR: dir } : process.env);
 export const mirrorDir = (repo, home = HOME) => join(home, 'mirrors', `${safeName(repo)}.git`);
+
+// ---- warm slots (OP #720, plan #710 part 1) -------------------------------------------------------------------------------
+// A slot is a long-lived worktree of the project's mirror: ~/.openpocket/slots/<repo>/<n>, one marker file <n>.json beside it.
+// A run takes a free slot, resets it, runs, and hands it back; dependencies are installed again only when the lockfile hash
+// changes. The rules below are the same as apps/api/src/slots.ts (a test runs both on the same cases); the agent is one file,
+// so it cannot import them.
+export const SLOT_DEFAULTS = { perProject: 2, diskGb: 20, idleDays: 7 };
+export const slotSettings = (raw) => {
+  const int = (v, min, max, d) => (Number.isInteger(v) && v >= min && v <= max ? v : d);
+  return { perProject: int(raw?.perProject, 1, 16, 2), diskGb: int(raw?.diskGb, 1, 2000, 20), idleDays: int(raw?.idleDays, 1, 90, 7) };
+};
+export const slotsRoot = (repo, home = HOME) => join(home, 'slots', safeName(repo));
+export const slotDir = (repo, n, home = HOME) => join(slotsRoot(repo, home), String(n));
+export const slotKey = (repo, n) => `${repo}#${n}`;
+
+export function readSlotMarkers(repo, home = HOME) {
+  const root = slotsRoot(repo, home);
+  if (!existsSync(root)) return [];
+  const out = [];
+  for (const f of readdirSync(root)) {
+    if (!/^\d+\.json$/.test(f)) continue;
+    try {
+      const m = JSON.parse(readFileSync(join(root, f), 'utf8'));
+      out.push({ repo, n: Number(f.slice(0, -5)), taskId: Number.isInteger(m.taskId) ? m.taskId : null, usedAt: Number(m.usedAt) || 0, installedFor: typeof m.installedFor === 'string' ? m.installedFor : null, depsOk: m.depsOk === true, clean: m.clean === true, bytes: Number(m.bytes) || 0 });
+    } catch { /* a half-written marker is a slot nobody remembers: evicted when idle */ }
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
+// A slots/<safe name> folder holds markers that say the real repo name; this reads it back (the folder name is lossy).
+export function unsafeRepo(folder, root) {
+  try {
+    for (const f of readdirSync(join(root, folder))) if (/^\d+\.json$/.test(f)) { const r = JSON.parse(readFileSync(join(root, folder, f), 'utf8')).repo; if (typeof r === 'string' && safeName(r) === folder) return r; }
+  } catch { /* none */ }
+  return folder;
+}
+export function writeSlotMarker(m, home = HOME) {
+  mkdirSync(slotsRoot(m.repo, home), { recursive: true });
+  const { repo, n, ...rest } = m;
+  writeFileSync(join(slotsRoot(repo, home), `${n}.json`), JSON.stringify({ ...rest, repo }));
+}
+
+// Which task slot does a run take? The one its task used last, else the least recently used free one, else a new one
+// (a run never waits for a slot).
+export function pickTaskSlot(slots, taskId) {
+  const mine = slots.find((x) => x.taskId === taskId && !x.busy);
+  if (mine) return { n: mine.n, reuse: true };
+  const free = slots.filter((x) => !x.busy).sort((a, b) => a.usedAt - b.usedAt || a.n - b.n)[0];
+  if (free) return { n: free.n, reuse: true };
+  return { n: slots.reduce((m, x) => Math.max(m, x.n), 0) + 1, reuse: false };
+}
+
+// What to remove, in order, for both kinds of slot (slots.ts chooseSlotEvictions): ended, idle, over the project's limit, then
+// least recently used while the machine is over its disk budget. A busy slot is never touched.
+export function chooseSlotEvictions(slots, s, now) {
+  const out = [];
+  const gone = new Set();
+  const key = (x) => `${x.kind}:${x.project}:${x.id}`;
+  const take = (x, why) => { out.push({ kind: x.kind, project: x.project, id: x.id, why }); gone.add(x); };
+  const lru = (a, b) => a.usedAt - b.usedAt || key(a).localeCompare(key(b));
+  const free = () => slots.filter((x) => !x.busy && !gone.has(x));
+  for (const x of free().filter((y) => y.ended).sort(lru)) take(x, 'ended');
+  for (const x of free().filter((y) => now - y.usedAt > s.idleDays * 86_400_000).sort(lru)) take(x, 'idle');
+  for (const p of new Set(slots.map((x) => x.project))) {
+    const mine = () => slots.filter((x) => x.project === p && x.kind === 'task' && !gone.has(x));
+    const over = mine().length - s.perProject;
+    if (over > 0) for (const x of mine().filter((y) => !y.busy).sort(lru).slice(0, over)) take(x, 'over_project_limit');
+  }
+  let total = slots.filter((x) => !gone.has(x)).reduce((n, x) => n + x.bytes, 0);
+  const budget = s.diskGb * 1024 ** 3;
+  for (const x of free().sort(lru)) { if (total <= budget) break; take(x, 'disk'); total -= x.bytes; }
+  return out;
+}
+
+// `.openpocket/project.json` "warm": { install?, keyFiles?, keepPaths? } (slots.ts parseWarmDeclaration). Invalid parts are ignored.
+export const AUTO_LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'];
+const safeRel = (v) => {
+  if (typeof v !== 'string') return null;
+  const t = v.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+  return t && t.length <= 200 && !t.startsWith('/') && !t.split('/').includes('..') && !/[\0\r\n*?[\]\\!]/.test(t) ? t : null;
+};
+export function parseWarmDeclaration(projectJson) {
+  const w = projectJson && typeof projectJson === 'object' ? projectJson.warm : null;
+  const o = w && typeof w === 'object' && !Array.isArray(w) ? w : {};
+  const list = (v) => (Array.isArray(v) ? [...new Set(v.map(safeRel).filter(Boolean))].slice(0, 20) : []);
+  const install = typeof o.install === 'string' && o.install.trim() && o.install.length <= 400 && !/[\0\r\n]/.test(o.install) ? o.install.trim() : null;
+  return { install, keyFiles: list(o.keyFiles), keepPaths: list(o.keepPaths) };
+}
+export function installCommandFor(d, lockfile) {
+  if (d.install) return d.install;
+  if (!lockfile) return null;
+  if (lockfile.endsWith('package-lock.json')) return 'npm ci --no-audit --no-fund';
+  if (lockfile.endsWith('pnpm-lock.yaml')) return 'pnpm install --frozen-lockfile';
+  if (lockfile.endsWith('yarn.lock')) return 'yarn install --frozen-lockfile';
+  return null;
+}
+export const needsInstall = (installedFor, nowHash) => nowHash !== null && installedFor !== nowHash;
+// The arguments of the safe clean: build output and stray files go, installed dependencies and declared paths stay.
+export const cleanArgs = (d, keepNodeModules = true) => ['clean', '-fdx', ...(keepNodeModules ? ['-e', 'node_modules'] : []), ...d.keepPaths.flatMap((k) => ['-e', k])];
+export function readDeclaration(dir) {
+  try { return parseWarmDeclaration(JSON.parse(readFileSync(join(dir, '.openpocket', 'project.json'), 'utf8'))); } catch { return parseWarmDeclaration(null); }
+}
+// The hash of what decides the install: the declared key files, else the first lockfile (npm, pnpm, yarn). Null: nothing to install.
+export function dependencyHash(dir, d) {
+  const names = d.keyFiles.length ? d.keyFiles : [AUTO_LOCKFILES.find((f) => existsSync(join(dir, f)))].filter(Boolean);
+  const present = names.filter((f) => existsSync(join(dir, f)));
+  if (!present.length) return d.install ? 'declared' : null;
+  return sha(present.map((f) => `${f}\0${readFileSync(join(dir, f)).toString('base64')}`).join('\n'));
+}
 
 // The command that starts a dev server on a port, from package.json scripts. Null: nothing to run.
 export function devCommand(pkg, port) {
@@ -916,6 +1024,9 @@ class Agent {
     this.previews = new Map(); // taskId -> { proc, port, state, reason, lastUse }
     this.localDb = new LocalPostgres({ machine: cfg.name }); // OP #679: one throwaway Postgres per machine for previews
     this.slots = new PreviewSlots(this); // preview host versions (OP #551)
+    this.busySlots = new Set(); // OP #720: task slots a run is in right now (slotKey)
+    this.slotSettings = { ...SLOT_DEFAULTS };
+    this.tidying = false;
     this.opens = []; // OP #552: who opened which version, sent with the next heartbeat
     this.stopped = false;
     this.startedAt = new Date().toISOString();
@@ -940,7 +1051,7 @@ class Agent {
     const previews = {};
     for (const [id, p] of this.previews) previews[id] = { state: p.state, reason: p.reason ?? null };
     const host = this.slots.active || this.slots.slots.size > 0;
-    const body = { ...(host ? { previewKey: previewKeys().publicKey, previewDigests: secretDigests() } : {}), version: VERSION, authMode: this.authMode(), wantTunnel: this.settings.allowApp, jobs: [...this.jobs.keys()], bootId: this.bootId, uptime: Math.round(process.uptime() * 10) / 10, load: { startedAt: this.startedAt, bootAt: new Date(Date.now() - uptime() * 1000).toISOString(), service: process.env.OPENPOCKET_SERVICE || null, power: this.power, running: this.jobs.size, capacity: this.capacity, platform: platform(), tunnel: this.tunnel, awake: this.awake, previews, capabilities: { postgres: this.localDb.available() }, ...(host ? { slots: this.slots.report() } : {}) } };
+    const body = { ...(host ? { previewKey: previewKeys().publicKey, previewDigests: secretDigests() } : {}), version: VERSION, authMode: this.authMode(), wantTunnel: this.settings.allowApp, jobs: [...this.jobs.keys()], bootId: this.bootId, uptime: Math.round(process.uptime() * 10) / 10, load: { startedAt: this.startedAt, bootAt: new Date(Date.now() - uptime() * 1000).toISOString(), service: process.env.OPENPOCKET_SERVICE || null, power: this.power, running: this.jobs.size, capacity: this.capacity, platform: platform(), tunnel: this.tunnel, awake: this.awake, previews, capabilities: { postgres: this.localDb.available() }, warm: this.warmReport(), ...(host ? { slots: this.slots.report() } : {}) } };
     const opens = this.opens.splice(0, 200);
     if (opens.length) body.previewOpens = opens;
     let hb;
@@ -948,6 +1059,7 @@ class Agent {
     this.capacity = hb.capacity ?? this.capacity;
     if (hb.settings) { this.settings = hb.settings; try { writeFileSync(SETTINGS, JSON.stringify(hb.settings)); } catch { /* read-only home */ } }
     this.disabled = !!hb.disabled;
+    if (hb.slots) this.slotSettings = slotSettings(hb.slots);
     this.syncAwake();
     this.syncPower();
     for (const id of hb.stop ?? []) this.jobs.get(id)?.abort('stopped from OpenPocket');
@@ -1243,7 +1355,9 @@ class Agent {
     log(`OpenPocket agent ${VERSION} for ${this.cfg.name} at ${this.cfg.url}`);
     // After a restart: reapply "Keep available" from the last known settings right away, before the network is even up.
     this.syncAwake();
-    this.salvageAfterRestart().catch((err) => log('salvage:', err.message));
+    // Salvage first (it reads the slots), then the old per-task folders go, then the slots are tidied.
+    this.salvageAfterRestart().catch((err) => log('salvage:', err.message)).then(() => this.removeLegacyWorktrees()).catch((err) => log('old worktrees:', err.message)).then(() => this.tidySlots()).catch((err) => log('slots:', err.message));
+    setInterval(() => { this.tidySlots().catch((err) => log('slots:', err.message)); }, 10 * 60 * 1000).unref();
     const beat = async () => { try { await this.heartbeat(); } catch (err) { log('heartbeat:', err.message); } };
     // OP #679: databases of versions that are gone are dropped; those of versions still here stay (a restart keeps the data).
     this.localDb.dropOrphans().then((gone) => { if (gone.length) log(`Dropped ${gone.length} preview database(s) of versions that no longer exist.`); }).catch((err) => log('preview databases:', err.message));
@@ -1281,10 +1395,11 @@ class Agent {
       this.api.call(`/jobs/${job.id}/renew`, { method: 'POST', body: { pushed } }).then((r) => { if (r?.cancel) state.abort('stopped from OpenPocket'); }, (err) => { if (err.status === 409) state.abort('the lease is gone'); });
     }, renewEvery(job.leaseSeconds));
     const result = { outcome: 'failure', summary: '', finalAnswer: '', syncStatus: '', syncNote: '', syncRisky: false, syncFiles: [], pushError: '' };
-    let usage = null, grokUsage = null, claudeRun = null;
+    let usage = null, grokUsage = null, claudeRun = null, workspace = null;
     try {
       phase('prepare', 'Get the code');
       const w = await this.prepareWorkspace(job, ac.signal, runLog, () => phase('install', 'Install dependencies'));
+      workspace = w;
       void this.startPreview(job.taskId, w.dir);
       const onProgress = (e) => post('progress', { runId: String(job.id), ...e });
       let run = null;
@@ -1336,6 +1451,7 @@ class Agent {
       ];
       await post('result', { ...result, pushed, usage: entries.length ? entries : undefined, runUrl: `${this.cfg.url}/?task=${job.taskId}` });
       this.jobs.delete(job.id);
+      if (workspace) { this.busySlots.delete(slotKey(workspace.slot.repo, workspace.slot.n)); this.tidySlots().catch((err) => log('slots:', err.message)); }
       this.writeCurrent();
       this.syncAwake();
     }
@@ -1369,15 +1485,41 @@ class Agent {
       await this.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     }
     await this.git(mirror, ['fetch', 'origin', '--prune']);
-    const dir = workDir(p.repo, job.taskId);
+    // OP #720: a warm slot, reused. The one this task used last, else a free one, else a new one.
+    const markers = readSlotMarkers(p.repo);
+    const pick = pickTaskSlot(markers.map((m) => ({ n: m.n, taskId: m.taskId, usedAt: m.usedAt, busy: this.slotBusy(m) })), job.taskId);
+    const dir = slotDir(p.repo, pick.n);
+    const key = slotKey(p.repo, pick.n);
+    this.busySlots.add(key);
+    try {
+      const marker = markers.find((m) => m.n === pick.n) ?? { repo: p.repo, n: pick.n, taskId: null, usedAt: 0, installedFor: null, depsOk: false, clean: false, bytes: 0 };
+      pick.prevTaskId = marker.taskId;
+      marker.taskId = job.taskId; marker.usedAt = Date.now(); marker.clean = false;
+      writeSlotMarker(marker);
+      return await this.fillSlot(job, signal, runLog, onInstall, { p, say, mirror, dir, marker, pick });
+    } catch (err) { this.busySlots.delete(key); throw err; }
+  }
+
+  async fillSlot(job, signal, runLog, onInstall, { p, say, mirror, dir, marker, pick }) {
+    if (existsSync(dir) && !(await checkoutIsValid(dir, (d, a) => this.git(d, a)))) { say(`Slot ${pick.n} is not a working checkout; making it again`); rmSync(dir, { recursive: true, force: true }); await this.git(mirror, ['worktree', 'prune']).catch(() => null); marker.installedFor = null; marker.depsOk = false; }
+    const baseRef = async () => (p.base && (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.base}`]).catch(() => '')) ? p.base : p.defaultBranch);
     const onBranch = (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.branch}`]).catch(() => '')) !== '';
     if (!existsSync(dir)) {
       mkdirSync(dirname(dir), { recursive: true });
-      const from = onBranch ? `origin/${p.branch}` : `origin/${p.base && (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.base}`]).catch(() => '')) ? p.base : p.defaultBranch}`;
-      await this.gitRetry(mirror, ['worktree', 'add', '--no-track', '-B', p.branch, dir, from]);
-    } else if (onBranch) {
+      await this.gitRetry(mirror, ['worktree', 'add', '--detach', dir, onBranch ? `origin/${p.branch}` : `origin/${await baseRef()}`]);
+    } else {
+      // Whatever the last run left behind: unfinished merges, stray files. Uncommitted work is committed first, never thrown away.
+      await this.cleanSlot({ ...marker, taskId: pick.prevTaskId ?? null });
+    }
+    // A branch that already exists here (an earlier run that did not push) is continued; else it starts from the base.
+    const localBranch = (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/heads/${p.branch}`]).catch(() => '')) !== '';
+    if (localBranch) {
+      await this.git(dir, ['checkout', '-f', p.branch]);
       // A follow-up continues from what the first run pushed.
-      await this.git(dir, ['merge', '--ff-only', `origin/${p.branch}`]).catch(() => null);
+      if (onBranch) await this.git(dir, ['merge', '--ff-only', `origin/${p.branch}`]).catch(() => null);
+    } else {
+      await this.gitRetry(mirror, ['worktree', 'prune']).catch(() => null);
+      await this.git(dir, ['checkout', '-f', '--no-track', '-B', p.branch, onBranch ? `origin/${p.branch}` : `origin/${await baseRef()}`]);
     }
     await this.git(dir, ['config', 'user.name']).catch(() => this.git(dir, ['config', 'user.name', 'OpenPocket']));
     await this.git(dir, ['config', 'user.email']).catch(() => this.git(dir, ['config', 'user.email', 'openpocket@users.noreply.github.com']));
@@ -1392,38 +1534,143 @@ class Agent {
     if (conflict) say(`Merging ${p.defaultBranch} conflicts; the session resolves it first`);
     const mergeStart = await this.git(dir, ['rev-parse', 'HEAD']);
     onInstall();
-    await this.installDeps(p.repo, dir, signal, say);
+    await this.installDeps(p.repo, dir, signal, say, marker);
     const runDir = join(HOME, 'runs', String(job.id));
     mkdirSync(runDir, { recursive: true });
     const briefFile = join(runDir, 'openpocket-brief.md');
     writeFileSync(briefFile, `${p.brief}\n`);
-    return { dir, mirror, runDir, briefFile, prFile: join(runDir, 'openpocket-pr.md'), startBranchHead, mergeStart, conflict };
+    return { dir, mirror, runDir, briefFile, prFile: join(runDir, 'openpocket-pr.md'), startBranchHead, mergeStart, conflict, slot: { repo: p.repo, n: pick.n } };
   }
 
-  // Warm dependency cache: node_modules is snapshotted per project and refreshed when the lockfile changes.
-  async installDeps(repo, dir, signal, say = () => {}) {
-    const lock = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'].map((f) => join(dir, f)).find(existsSync);
-    if (!lock || !existsSync(join(dir, 'package.json'))) return say('No lockfile: nothing to install');
-    if (existsSync(join(dir, 'node_modules'))) return say('Dependencies already installed in this worktree');
-    const cacheDir = join(HOME, 'cache', safeName(repo));
-    const stamp = join(cacheDir, 'lock.sha');
-    const snap = join(cacheDir, 'node_modules');
-    const want = sha(readFileSync(lock));
-    if (existsSync(stamp) && readFileSync(stamp, 'utf8') === want && existsSync(snap)) {
-      say('Copying the warm node_modules of this project (lockfile unchanged)');
+  // Dependencies stay in the slot. Install again only when the hash of the lockfile (or the declared key files) differs from the one
+  // they were installed for. npm, pnpm and yarn are automatic; any other stack declares `warm.install` in .openpocket/project.json.
+  async installDeps(repo, dir, signal, say = () => {}, marker = null) {
+    const decl = readDeclaration(dir);
+    const lock = AUTO_LOCKFILES.find((f) => existsSync(join(dir, f))) ?? null;
+    const auto = !decl.install && lock && existsSync(join(dir, 'package.json'));
+    const hash = auto || decl.install ? dependencyHash(dir, decl) : null;
+    const cmd = auto || decl.install ? installCommandFor(decl, lock) : null;
+    if (!cmd || hash === null) return say('No lockfile and nothing declared in .openpocket/project.json "warm": nothing to install');
+    const kept = marker?.installedFor ?? null;
+    const there = auto ? existsSync(join(dir, 'node_modules')) : true;
+    if (!needsInstall(kept, hash) && there) { if (marker) { marker.depsOk = true; writeSlotMarker(marker); } return say('Dependencies are current in this slot (lockfile unchanged)'); }
+    // The old per-project snapshot (before slots) seeds a slot once; it is never written again.
+    const snap = join(HOME, 'cache', safeName(repo), 'node_modules');
+    const stamp = join(HOME, 'cache', safeName(repo), 'lock.sha');
+    if (auto && !existsSync(join(dir, 'node_modules')) && existsSync(snap) && existsSync(stamp) && readFileSync(stamp, 'utf8') === sha(readFileSync(join(dir, lock)))) {
+      say('Seeding this slot from the old warm node_modules (lockfile unchanged)');
       await cp(snap, join(dir, 'node_modules'), { recursive: true, verbatimSymlinks: true });
-      return;
+    } else {
+      say(`$ ${cmd}`);
+      const out = await execFileP('sh', ['-c', cmd], { cwd: dir, signal, maxBuffer: 64 * 1024 * 1024 });
+      say(tailText(`${out.stdout}\n${out.stderr}`, 3000));
     }
-    const cmd = lock.endsWith('package-lock.json') ? ['npm', ['ci', '--no-audit', '--no-fund']] : lock.endsWith('pnpm-lock.yaml') ? ['pnpm', ['install', '--frozen-lockfile']] : ['yarn', ['install', '--frozen-lockfile']];
-    say(`$ ${cmd[0]} ${cmd[1].join(' ')}`);
-    const out = await execFileP(cmd[0], cmd[1], { cwd: dir, signal, maxBuffer: 64 * 1024 * 1024 });
-    say(tailText(`${out.stdout}\n${out.stderr}`, 3000));
-    rmSync(snap, { recursive: true, force: true });
-    mkdirSync(cacheDir, { recursive: true });
-    await cp(join(dir, 'node_modules'), snap, { recursive: true, verbatimSymlinks: true });
-    writeFileSync(stamp, want);
+    if (marker) { marker.installedFor = hash; marker.depsOk = true; writeSlotMarker(marker); }
   }
 
+  // ---- slots: hand-back, cleanup, eviction, report (OP #720) ----
+  slotBusy(m) {
+    if (this.busySlots.has(slotKey(m.repo, m.n))) return true;
+    // A dev server started for the task keeps its slot until it stops (the owner may still be looking at it).
+    const pv = m.taskId !== null ? this.previews.get(m.taskId) : null;
+    return !!(pv?.proc && pv.state !== 'down');
+  }
+  // Reset to a clean tree: finish or abort what was open, keep uncommitted work as a commit, drop stray files, keep installed dependencies.
+  async cleanSlot(m) {
+    const dir = slotDir(m.repo, m.n);
+    if (!existsSync(dir)) return;
+    for (const a of [['merge', '--abort'], ['rebase', '--abort'], ['cherry-pick', '--abort']]) await this.git(dir, a).catch(() => null);
+    const branch = await this.git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
+    if (branch && (await this.git(dir, ['status', '--porcelain']).catch(() => ''))) {
+      try { await this.git(dir, ['add', '-A']); await this.git(dir, ['commit', '-m', `OpenPocket${m.taskId ? ` #${m.taskId}` : ''}: uncommitted work`]); } catch { /* falls through to the reset below */ }
+    }
+    await this.git(dir, ['reset', '--hard']).catch(() => null);
+    await this.git(dir, cleanArgs(readDeclaration(dir))).catch(() => null);
+    // Detached: the branch is free for the next task, and what was committed stays on the branch in the mirror.
+    await this.git(dir, ['checkout', '-f', '--detach']).catch(() => null);
+  }
+  async removeSlot(repo, n) {
+    const dir = slotDir(repo, n);
+    const mirror = mirrorDir(repo);
+    if (existsSync(mirror)) await this.git(mirror, ['worktree', 'remove', '--force', dir]).catch(() => null);
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(slotsRoot(repo), `${n}.json`), { force: true });
+    if (existsSync(mirror)) await this.git(mirror, ['worktree', 'prune']).catch(() => null);
+  }
+  async dirBytes(dir) {
+    try { return Number((await execFileP('du', ['-sk', dir])).stdout.split(/\s/)[0]) * 1024 || 0; } catch { return 0; }
+  }
+  // Called when a run hands its slot back, at start and every 10 minutes: clean the free ones, then evict by the shared rules.
+  async tidySlots(now = Date.now()) {
+    if (this.tidying) return;
+    this.tidying = true;
+    try {
+      const root = join(HOME, 'slots');
+      if (!existsSync(root)) return;
+      const repos = new Set();
+      const all = [];
+      for (const f of readdirSync(root)) for (const m of readSlotMarkers(unsafeRepo(f, root))) { repos.add(m.repo); all.push(m); }
+      const managed = [];
+      for (const m of all) {
+        const busy = this.slotBusy(m);
+        if (!busy && (!m.clean || !m.bytes)) { if (!m.clean) await this.cleanSlot(m); m.clean = true; m.bytes = await this.dirBytes(slotDir(m.repo, m.n)); writeSlotMarker(m); }
+        managed.push({ kind: 'task', project: m.repo, id: String(m.n), busy, usedAt: m.usedAt, bytes: m.bytes });
+      }
+      // Preview worktrees count against the same disk budget; they are stopped and removed by the preview host's own rules.
+      const pv = join(HOME, 'preview');
+      if (existsSync(pv)) for (const r of readdirSync(pv)) { const d = join(pv, r); try { for (const v of readdirSync(d)) { if (v.endsWith('.log')) continue; managed.push({ kind: 'preview', project: r, id: v, busy: true, usedAt: now, bytes: await this.dirBytes(join(d, v)) }); } } catch { /* not a folder */ } }
+      for (const e of chooseSlotEvictions(managed, this.slotSettings, now)) {
+        if (e.kind !== 'task') continue;
+        const repo = all.find((m) => safeName(m.repo) === safeName(e.project))?.repo ?? e.project;
+        log(`Removing slot ${e.id} of ${repo} (${e.why})`);
+        await this.removeSlot(repo, Number(e.id));
+      }
+      // The old per-project snapshot is not needed once a slot has its own dependencies.
+      for (const r of repos) if (readSlotMarkers(r).some((m) => m.depsOk)) rmSync(join(HOME, 'cache', safeName(r)), { recursive: true, force: true });
+    } finally { this.tidying = false; }
+  }
+  // Per project: what the machine holds, for placement (slots.ts warmState).
+  warmReport() {
+    const out = {};
+    try {
+      const root = join(HOME, 'slots');
+      if (!existsSync(root)) return out;
+      for (const f of readdirSync(root)) {
+        const ms = readSlotMarkers(unsafeRepo(f, root));
+        if (!ms.length) continue;
+        const newest = [...ms].sort((a, b) => b.usedAt - a.usedAt)[0];
+        out[newest.repo] = { slots: ms.length, usedAt: newest.usedAt || null, depsOk: newest.depsOk, bytes: ms.reduce((n, x) => n + x.bytes, 0) };
+      }
+    } catch { /* a report is never worth a failed heartbeat */ }
+    return out;
+  }
+  // The folders `work/<repo>/<task>` of before slots: removed when nothing is lost (clean, everything pushed).
+  async removeLegacyWorktrees() {
+    const root = join(HOME, 'work');
+    if (!existsSync(root)) return;
+    for (const r of readdirSync(root)) {
+      const d = join(root, r);
+      let tasks = [];
+      try { tasks = readdirSync(d); } catch { continue; }
+      let left = tasks.length;
+      for (const t of tasks) {
+        const dir = join(d, t);
+        try {
+          const branch = await this.git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
+          const dirty = !!(await this.git(dir, ['status', '--porcelain']).catch(() => 'x'));
+          // Nothing is lost when some branch on GitHub already contains HEAD.
+          const onGithub = (await this.git(dir, ['branch', '-r', '--contains', 'HEAD']).catch(() => '')) !== '';
+          if (dirty || !onGithub) { log(`Old worktree ${dir} has work that is not pushed; kept.`); continue; }
+          const common = await this.git(dir, ['rev-parse', '--git-common-dir']).catch(() => '');
+          if (common) await this.git(resolvePath(dir, common), ['worktree', 'remove', '--force', dir]).catch(() => null);
+          rmSync(dir, { recursive: true, force: true });
+          if (common) await this.git(resolvePath(dir, common), ['worktree', 'prune']).catch(() => null);
+          left -= 1;
+        } catch (err) { log(`old worktree ${dir}:`, String(err.message).slice(0, 160)); }
+      }
+      if (left <= 0) rmSync(d, { recursive: true, force: true });
+    }
+  }
   // Claude Code headless with the machine's own login. Reports progress per tool call.
   runClaude(job, w, signal, onProgress, runLog = null) {
     const prompt = buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict);
@@ -1527,7 +1774,8 @@ class Agent {
     const saved = [];
     for (const r of prev.runs) {
       if (!r.repo || !r.branch || !r.taskId) continue;
-      const dir = workDir(r.repo, r.taskId);
+      const mk = readSlotMarkers(r.repo).find((m) => m.taskId === r.taskId);
+      const dir = mk ? slotDir(r.repo, mk.n) : workDir(r.repo, r.taskId);
       if (!existsSync(dir)) continue;
       try {
         if (await this.git(dir, ['status', '--porcelain']).catch(() => '')) { await this.git(dir, ['add', '-A']); await this.git(dir, ['commit', '-m', `OpenPocket #${r.taskId}: uncommitted work`]); }

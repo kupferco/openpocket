@@ -1427,6 +1427,10 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_label TEXT;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS serves_previews BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_projects BIGINT[] NOT NULL DEFAULT '{}';
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_max_slots INT NOT NULL DEFAULT 8;
+-- Warm slots (OP #720, plan #710 part 1; slots.ts): per machine limits for the task and preview worktrees it keeps. NULL = the code default.
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slots_per_project INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_disk_gb INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_idle_days INT;
 CREATE TABLE IF NOT EXISTS preview_slots (
   id               BIGSERIAL PRIMARY KEY,
   runner_id        BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
