@@ -152,7 +152,7 @@ Answer: No new App. Reuse the existing GitHub App "Open Pocket Cloud" (already l
 Context: The zone also serves previews (`op.`, `f<N>--op.`), so the app address must be one level, reserved against project codes.
 Assumed: Yes, `app.openpocket.cloud`; the root stays free for the landing page to move to later.
 Type: business
-Answer: _open_
+Answer: Yes. The app lives on `app.openpocket.cloud`; the root `openpocket.cloud` stays free for the landing page to move to later.
 
 ### Q7. Cloud Run domain mapping (simple, DNS only) or a load balancer (more work, more cost, more control)?
 Context: Mappings are not available in every region and are a thinner product; a load balancer adds a monthly cost.
