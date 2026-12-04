@@ -105,7 +105,7 @@ Three tasks, each a single PR. Task 1 and 2 are not visual; 3 is the only visual
 Context: your list was Building, Queued to go live, Live and Archived. Folding Queued into Going live matches the task chips, and Needs action matches the first thing you want to see.
 Assumed: Yes: Needs action, Building, Going live, Live, plus an Archived button.
 Type: business
-Answer: _open_
+Answer: Chips: Building, Deploying, Live. Plus the same Active / Backlog / Archive switch as the Tasks page (Archive is part of that switch, not a separate button). Needs action is not a chip in the owner's answer.
 
 ### Q2. Should the Features page open on Needs action, or on Building?
 Context: the default chip decides what you see first.
