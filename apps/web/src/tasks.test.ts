@@ -16,7 +16,7 @@ test('a paused task shows under Paused, even a month later, and nowhere else', (
   assert.equal(matchesView(t, 'paused'), true);
   assert.equal(matchesView(t, 'working'), false);
   assert.equal(matchesView(t, 'waiting'), false);
-  assert.equal(matchesView(t, 'archived'), false);
+  assert.equal(matchesView(t, 'stale'), false);
 });
 
 test('a paused task offers Continue, Close and Archive; continuing it puts it back in Coding', () => {
@@ -269,9 +269,9 @@ test('Needs action holds only real decisions: merged, closed and unknown states'
   const unknown = merged(null, 'deploying');
   assert.equal(matchesView(unknown, 'deploying'), true);
   assert.equal(matchesView(unknown, 'waiting'), false);
-  // closed without merging → archived (Stale when it is in no feature), never Needs action, even when fresh
+  // closed without merging → off the board (Stale when it is in no feature), never Needs action, even when fresh
   const closed = task('closed', { state: 'closed', updatedAt: recent, feature: { id: 1 } } as never);
-  assert.equal(matchesView(closed, 'archived'), true);
+  assert.equal(matchesView(closed, 'stale'), false);
   assert.equal(matchesView(closed, 'waiting'), false);
   // kept active by hand: still not a decision
   assert.equal(matchesView(task('closed', { state: 'closed', updatedAt: recent, archiveOverride: 'active' } as never), 'waiting'), false);
@@ -376,9 +376,8 @@ test('no task ever offers a run-it-again button; a Do it task has the single act
 
 test('no task can be moved to a backlog; a not-started task can be started, edited or closed', async () => {
   assert.ok(!actionsFor(task('ready', { state: 'preview_ready' })).includes('to_backlog' as never));
-  const { TASK_SCOPES, SCOPES } = await import('./tasks');
-  assert.ok(!TASK_SCOPES.some((s) => s.key === 'backlog'), 'the Tasks board has no Backlog');
-  assert.ok(SCOPES.some((s) => s.key === 'backlog'), 'the Features table keeps its Backlog switch');
+  const { SCOPES } = await import('./tasks');
+  assert.deepEqual(SCOPES.map((s) => s.key), ['active', 'stale'], 'the Tasks table is Active and Stale only');
   const parked = task('backlog', { state: 'backlog', backlogPrevState: 'preview_ready' });
   assert.deepEqual(actionsFor(parked).filter((a) => a !== 'archive'), ['start_backlog']);
   assert.deepEqual(actionsFor(task('backlog', { state: 'backlog' })).slice(0, 3), ['start_backlog', 'edit_backlog', 'close']);
@@ -680,14 +679,12 @@ test('a task already in its feature, or rejected, has no approve button; a legac
   assert.equal(ACTION_LABEL.deploy_prod, 'Approve');
 });
 
-// OP #730: Stale is its own category; Archive holds the rest.
-test('a closed, never-merged task with no feature is Stale, not in Archive; in a feature or merged it is not stale', () => {
+// OP #730 / #738: Stale is the Tasks table's only place for a finished, never-merged task; there is no Tasks Archive.
+test('a closed, never-merged task with no feature is Stale; in a feature or merged it is not stale', () => {
   const closed = task('closed', { state: 'closed', feature: null } as Partial<Task>);
   assert.equal(matchesView(closed, 'stale'), true);
-  assert.equal(matchesView(closed, 'archived'), false);
   const inFeature = task('closed', { state: 'closed', feature: { id: 1 } } as unknown as Partial<Task>);
   assert.equal(matchesView(inFeature, 'stale'), false);
-  assert.equal(matchesView(inFeature, 'archived'), true);
   const merged = task('live', { state: 'merged', archiveOverride: 'archived', feature: null } as Partial<Task>);
   assert.equal(matchesView(merged, 'stale'), false);
 });

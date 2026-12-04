@@ -5,8 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
-import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
-import type { Scope } from './tasks';
+import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
@@ -439,10 +438,10 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const [sheet, setSheet] = useState(false);
   // Scope, stage chip and search survive a refresh: address first, then this browser (viewstate.ts).
   const [fl, setFl] = useViewParams('f', FEATURE_LIST_VIEW, { scope: 'active', chip: '', q: '' }, 'openpocket_list:features');
-  const scope = fl.scope as Scope;
+  const scope = fl.scope as FeatureScope;
   const chip = fl.chip || null;
   const search = fl.q;
-  const setScope = (v: Scope) => setFl({ scope: v });
+  const setScope = (v: FeatureScope) => setFl({ scope: v });
   const setChip = (v: string) => setFl({ chip: v });
   const setSearch = (v: string) => setFl({ q: v });
   const [refreshing, setRefreshing] = useState(false);

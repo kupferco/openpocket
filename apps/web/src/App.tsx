@@ -25,7 +25,7 @@ import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, TASK_SCOPES, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -2129,7 +2129,7 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
   } else if (n > 0) {
     tone = 'ok';
     headline = what === 'archive' ? `${noun} archived` : `${noun} sent back to update`;
-    detail = what === 'archive' ? 'Find them under Archived.' : 'Each branch is updated from main and conflicts are resolved.';
+    detail = what === 'archive' ? 'Find them under Stale, or in their feature.' : 'Each branch is updated from main and conflicts are resolved.';
   }
   const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? idRef(id);
   return (
@@ -2293,12 +2293,12 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const un = useUntracked();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [notes, setNotes] = useState<Record<number, string>>({});
-  // Board / List, and Active / Archive / Stale. Archive and the Live chip are always a list: the Board tab stays, greyed and disabled.
+  // Board / List, and Active / Stale. Stale and the Live chip are always a list: the Board tab stays, greyed and disabled.
   // List is the default; the last pick (view, scope, stage filter) is kept per user in this browser.
   const saved = useMemo(() => {
     let raw: string | null = null;
     try { raw = localStorage.getItem(prefsKey(user)); } catch { /* private mode */ }
-    return readPrefs<Scope, View>(raw, TASK_SCOPES.map((s) => s.key), STAGE_CHIPS.map((s) => s.key));
+    return readPrefs<Scope, View>(raw, SCOPES.map((s) => s.key), STAGE_CHIPS.map((s) => s.key));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Address first, then this browser, then the old saved pick (viewstate.ts).
   const [tl, setTl] = useViewParams('t', {
@@ -2446,7 +2446,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     const t = tasks.find((x) => x.id === focus);
     if (!t) return;
     const v = viewOf(t, Date.now());
-    setScope(archived(t, Date.now()) ? 'archive' : 'active');
+    setScope(stale(t) ? 'stale' : 'active');
     if (v === 'live' && !archived(t, Date.now())) setStageFilter('live');
   }, [focus, tasks === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2574,7 +2574,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   );
   const stageFilters = <TableChips chips={LIST_CHIPS.map((c) => ({ ...c, count: count(c.key as View) }))} active={stageFilter} onPick={(k) => setStageFilter(k as View)} tourKey="live" />;
   const showStage = active && stageFilter === 'all';
-  const emptyTitle = active && !liveChip ? 'Nothing here' : `Nothing in ${liveChip ? 'Live' : TASK_SCOPES.find((s) => s.key === scope)!.label}`;
+  const emptyTitle = active && !liveChip ? 'Nothing here' : `Nothing in ${liveChip ? 'Live' : SCOPES.find((s) => s.key === scope)!.label}`;
 
   return (
     <AllTasks.Provider value={tasks}>
@@ -2590,13 +2590,13 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
               const off = m === 'board' && !(active && !liveChip);
               const on = m === 'board' ? asBoard : !asBoard;
               return (
-                <button key={m} type="button" role="tab" aria-selected={on} aria-disabled={off} disabled={off} title={off ? 'Live and Archive are lists' : undefined}
+                <button key={m} type="button" role="tab" aria-selected={on} aria-disabled={off} disabled={off} title={off ? 'Stale and Live are lists' : undefined}
                   className={`${on ? 'on ' : ''}${off ? 'dis' : ''}`} onClick={() => { if (!off) setMode(m); }}>{m === 'board' ? 'Board' : 'List'}</button>
               );
             })}
           </div>}
           <div className="bd-seg" role="group" aria-label="Show">
-            {TASK_SCOPES.map((s) => (
+            {SCOPES.map((s) => (
               <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.key === 'stale' ? `${s.label} (${inScope.filter(stale).length})` : s.label}</button>
             ))}
           </div>
@@ -2622,10 +2622,6 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         <Toast action={<Btn onClick={() => latest.current && reconcile(latest.current, true)}>Tap to refresh</Btn>}>{held} update{held === 1 ? '' : 's'} waiting</Toast>
       )}
       {scope === 'stale' && <p className="muted archive-note">{STALE_NOTE}</p>}
-      {scope === 'archive' && <p className="muted archive-note">{ARCHIVE_NOTE}</p>}
-      {scope === 'archive' && (
-        <p className="muted archive-note">Every round of work for these tasks is in <button type="button" className="linkbtn" onClick={openAdminHistory}>History in Admin</button>.</p>
-      )}
       {selecting && rows.length > 0 && (
         <label className="selall">
           <input type="checkbox" className="tick" checked={allPicked} onChange={tickAll} aria-label="Select all shown" />
@@ -2638,7 +2634,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           <span className="bulkcount">{picked.length} selected</span>
           {active && !liveChip && <button type="button" className="action primary" disabled={bulkBusy} onClick={() => void bulk('deploy')}>Approve selected</button>}
           {active && !liveChip && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('send-back')}>Send back to update</button>}
-          {scope !== 'archive' && scope !== 'stale' && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('archive')}>Archive</button>}
+          {active && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('archive')}>Archive</button>}
           {active && !liveChip && picked.length > 1 && <button type="button" className="action" disabled={bulkBusy} onClick={() => void chain()}>Chain in this order</button>}
           <button type="button" className="linkbtn" onClick={() => setSelected([])}>Clear</button>
         </div>
@@ -2677,7 +2673,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
             {rows.length === 0 && !untrackedHere && (
               <Empty icon="board" title={tasks.length === 0 ? 'No tasks yet' : emptyTitle}
                 text={tasks.length === 0 ? 'Create one here or start one from the Claude app.' : 'No tasks here. Create one, or pick another view or project.'}
-                action={scope === 'archive' ? undefined : <Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
+                action={<Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
               <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={(t) => toggle(t.id)}

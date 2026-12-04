@@ -48,7 +48,7 @@ test('feature list rules: scopes: Active, Backlog (tasks all not started), Archi
   assert.equal(featuresInScope('active', rows, NOW).length, 1);
   assert.equal(featuresInScope('archive', rows, NOW).length, 1);
   assert.equal(featuresInScope('backlog', rows, NOW).length, 0);
-  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 1, stale: 0 });
+  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 1 });
 });
 test('feature list rules: a feature whose tasks have all not started is Backlog, not Active; chips and counts follow', () => {
   const idle = f({ tasksTotal: 2, notStarted: 2 });
@@ -60,7 +60,7 @@ test('feature list rules: a feature whose tasks have all not started is Backlog,
   assert.equal(featureInBacklog(empty), false, 'empty features are not Backlog');
   assert.deepEqual(featuresInScope('backlog', rows, NOW), [idle]);
   assert.deepEqual(featuresInScope('active', rows, NOW), [mixed, empty]);
-  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 2, backlog: 1, archive: 0, stale: 0 });
+  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 2, backlog: 1, archive: 0 });
   assert.equal(featureChipCounts(rows, NOW).reduce((n, c) => n + c.count, 0), 2);
 });
 test('feature list rules: counts add up: every active feature is in exactly one chip', () => {
