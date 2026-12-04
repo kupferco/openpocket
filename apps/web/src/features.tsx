@@ -91,10 +91,10 @@ const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting
 const FEATURE_CHIPS: TableChip[] = [{ key: 'all', label: 'All' }, ...FEATURE_STAGES];
 
 /** The feature's tasks in the shared task table: this screen passes its own chips, columns and rows, and the table does the rest. */
-function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | null; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
+function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[]; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
   const nav = useContext(FeatureNav);
   const [stage, setStage] = useState<string>('all');
-  const byId = new Map((tasks ?? []).map((t) => [t.id, t]));
+  const byId = new Map(tasks.map((t) => [t.id, t]));
   const all = f.tasks.flatMap((rt) => { const task = byId.get(rt.taskId); return task ? [{ rt, task, key: featureStageKey(task, rt.state) as string }] : []; });
   const shown = rowsFor(stage, all, (r) => r.key);
   const rows: TableRow[] = shown.map(({ rt, task }) => {
@@ -342,10 +342,9 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
-  const [tasks, setTasks] = useState<Task[] | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const now = useTick();
-  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); void api.tasks().then(setTasks, () => setTasks([])); }, [id]);
+  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); }, [id]);
   useEffect(load, [load]);
   useLive({ task: () => load(), open: () => load() });
   useVisiblePoll(load, POLL_BUSY_MS * 2);
@@ -395,7 +394,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           </section>
           <section className="ft-box" aria-label="Tasks in this feature">
             <div className="ft-row"><h3>Tasks in this feature</h3>{waiting > 0 && <Chip>{waiting} waiting</Chip>}{open && <Btn icon="plus" onClick={() => setAdding(true)}>Add task</Btn>}</div>
-            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={tasks} onAct={act} />}
+            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={f.rows as unknown as Task[]} onAct={act} />}
           </section>
           <section className="ft-box ft-delete" aria-label="Delete feature">
             <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>

@@ -426,7 +426,7 @@ const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(pat
 export const api = {
   // Features (OP #558).
   features: (projectId?: number) => call<import('../../api/src/featureapi').FeatureView[]>(`/features${projectId ? `?projectId=${projectId}` : ''}`),
-  feature: (id: number) => call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`),
+  feature: async (id: number) => { const d = await call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`); for (const t of d.rows as unknown as Task[]) rememberRef(t.id, t.ref); return d; },
   featureCandidates: (projectId: number) => call<{ taskId: number; ref: string; title: string }[]>(`/features/candidates?projectId=${projectId}`),
   createFeature: (projectId: number, title: string, taskIds: number[] = []) => call<Txt & { id: number }>('/features', { method: 'POST', body: JSON.stringify({ projectId, title, taskIds }) }),
   featureAddTask: (id: number, taskId: number) => post(`/features/${id}/tasks`, { taskId }),
