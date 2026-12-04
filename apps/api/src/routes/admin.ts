@@ -34,6 +34,9 @@ import { NotFound, currentUserId, scope, type Scope } from '../scope.js';
 import type { BulkOutcome } from '../service.js';
 import { unpackSession } from '../githubapp.js';
 import { freshLoginEnabled } from '../previewfresh.js';
+import { loadConversion } from '../conversionstore.js';
+import { passwordLoginAllowed } from '../conversion.js';
+import { pool } from '../db.js';
 import { SESSION_COOKIE, clearCookie, cookie as ghCookie } from './githubauth.js';
 import { revokeAllTokens } from '../account.js';
 import { pgAccountStore } from '../accountstore.js';
@@ -159,13 +162,25 @@ const patchProject = z.object({
   trainDeployDeadlineSeconds: z.number().int().min(300).max(7200).optional(),
 });
 
+// Only a converted instance (a `conversion` row) turns the web password off, and only after the claim. A preview keeps its test login.
+async function passwordLoginOpen(): Promise<boolean> {
+  if (config.isPreview) return true;
+  const rec = await loadConversion(pool);
+  return rec === null ? true : passwordLoginAllowed(config.mode, rec);
+}
+
 export const admin = Router();
 admin.use(csrfGuard);
 
 const S = (res: Response) => res.locals.scope as Scope;
 const fail = (res: Response, err: unknown) => res.status(err instanceof NotFound ? 404 : err instanceof Refused ? 403 : 400).json({ error: (err as Error).message });
 
-admin.post('/login', (req, res) => {
+admin.post('/login', async (req, res) => {
+  // A converted instance (conversion.ts): after the owner claims the account with GitHub the web password login is off.
+  if (config.mode === 'multi' && !(await passwordLoginOpen().catch(() => false))) {
+    res.status(403).json({ error: 'Password sign-in is off on this instance. Sign in with GitHub.' });
+    return;
+  }
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   // The same login for everyone; a preview also accepts its test password.
   const ok = safeEqual(password, config.adminPassword) || (config.previewTestPassword !== null && safeEqual(password, config.previewTestPassword));
