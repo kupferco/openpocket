@@ -158,7 +158,7 @@ Answer: Yes. The app lives on `app.openpocket.cloud`; the root `openpocket.cloud
 Context: Mappings are not available in every region and are a thinner product; a load balancer adds a monthly cost.
 Assumed: Domain mapping; switch to a load balancer only if the region or the certificate blocks it.
 Type: technical
-Answer: _open_
+Answer: Domain mapping (simple, DNS only). Switch to a load balancer only if the region or the certificate blocks it.
 
 ### Q8. Is it acceptable that rollback after the first outside user signs up means restoring the backup and losing what happened since?
 Context: Single mode refuses a database with other users, on purpose.
