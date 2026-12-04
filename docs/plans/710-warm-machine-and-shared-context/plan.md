@@ -287,7 +287,7 @@ Answer: No. A machine is a machine: no distinction between your own and a collea
 Context: Today the agent checks a checksum served by the same instance, which does not protect against that instance being compromised. A signature key shipped at install does. It matters most once the hosted cloud version has other people's machines.
 Assumed: Yes, in the connector hardening batch, before any machine that is not yours is connected.
 Type: technical
-Answer: _open_
+Answer: Not now. Leave signed agent updates for later (roadmap). The owner wants the protection eventually but not in this plan.
 
 ### Q7. Which size counts as a "small change" for light checks?
 Context: The check level table needs numbers; too low runs the full suite too often, too high lets a risky change through the light pass (the full run before staging or prod still happens).
