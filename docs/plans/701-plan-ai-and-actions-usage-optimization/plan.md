@@ -178,7 +178,7 @@ Answer: Yes. No checks at all for plan and docs-only changes on task branches. T
 Context: One required check name stays; the saving is the one-minute minimum on each job (about 200 to 300 minutes in three days).
 Assumed: Yes. Keep the `check` name for branch protection; run gitleaks as a step.
 Type: technical
-Answer: _open_
+Answer: Yes. Merge the gate, tests and secret scan into fewer jobs, and cancel older runs when a new one starts. Keep the `check` name for branch protection; run gitleaks as a step.
 
 ### Q7. Which kinds of task may use a lower turn cap and a shorter timeout?
 Context: Today every step allows 300 turns and 120 minutes. A lower cap stops a runaway early, but a hard task stops early too.
