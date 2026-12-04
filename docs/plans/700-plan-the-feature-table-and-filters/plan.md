@@ -117,7 +117,7 @@ Answer: The first chip that has something in it (for the owner, Building).
 Context: a feature has no waiting stage of its own, so a feature whose task waits would show as Building.
 Assumed: Tasks only. No Awaiting chip for features.
 Type: business
-Answer: _open_
+Answer: No Awaiting chip for features. A feature waiting in the go-live queue (say one going out and three waiting) shows under Deploying, together with the one going out. Keep it simple: fewer chips.
 
 ### Q4. Should one table component serve both tasks and features?
 Context: this keeps click, touch and squeeze the same in both. The two-component option is safer in the short term but drifts.
