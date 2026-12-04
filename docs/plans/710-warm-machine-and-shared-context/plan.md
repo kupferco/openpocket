@@ -311,7 +311,7 @@ Answer: No pasting and no one-off comparison. Usage and billing are separate thi
 Context: Python, Go and system packages need a declared install command (`warm` block); guessing is fragile. Only npm-like projects exist today in your account.
 Assumed: Declare it in `.openpocket/project.json`; support npm, pnpm and yarn automatically and anything else only when declared.
 Type: technical
-Answer: _open_
+Answer: Yes. Declare it in `.openpocket/project.json`; support npm, pnpm and yarn automatically and anything else only when declared.
 
 ### Q11. What is the disk limit per machine for slots?
 Context: Slots keep `node_modules` and checkouts; without a limit a Mac fills up (it does today, because task worktrees are never removed).
