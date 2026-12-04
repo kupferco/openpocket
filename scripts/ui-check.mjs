@@ -109,7 +109,17 @@ const toLiveChip = async (page) => {
 };
 // There is no All chip: forget the saved stage (keeping List / Board) so the default stage view (every stage) comes back.
 const resetStage = async (page) => {
-  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('openpocket_tasks_view:')) { const v = JSON.parse(localStorage.getItem(k) || '{}'); delete v.stage; localStorage.setItem(k, JSON.stringify(v)); } });
+  // The stage lives in the address (#t.stage=live) first, then in the per-browser copies (OP #736): clear all three.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith('openpocket_tasks_view:') && !k.startsWith('openpocket_list:tasks:')) continue;
+      const v = JSON.parse(localStorage.getItem(k) || '{}'); delete v.stage; localStorage.setItem(k, JSON.stringify(v));
+    }
+    const q = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+    q.delete('t.stage');
+    const h = q.toString();
+    history.replaceState(history.state, '', location.pathname + location.search + (h ? '#' + h : ''));
+  });
   await page.reload();
   await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
 };
