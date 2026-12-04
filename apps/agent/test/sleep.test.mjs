@@ -69,3 +69,12 @@ test('aborting a session kills its children, not only the top process', async ()
   try { process.kill(child, 0); } catch { alive = false; }
   assert.equal(alive, false);
 });
+
+// OP #709: the agent must never switch the display off itself.
+import { readFileSync as readSrc } from 'node:fs';
+import test2 from 'node:test';
+import assert2 from 'node:assert/strict';
+test2('the agent never runs pmset displaysleepnow', () => {
+  const src = readSrc(new URL('../openpocket-agent.mjs', import.meta.url), 'utf8');
+  assert2.ok(!/^[^/\n]*displaysleepnow/m.test(src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')));
+});

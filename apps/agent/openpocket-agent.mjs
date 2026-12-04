@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.2';
+export const VERSION = '1.9.3';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -997,7 +997,7 @@ class Agent {
   }
 
   // ---- Staying awake ----
-  // "Keep available" on: hold the machine awake all the time (the screen may still turn off).
+  // "Keep available" on: hold the machine awake all the time (the screen follows the Mac's own display setting; the agent never switches it off).
   // Off: hold it only while a job runs. macOS caffeinate (-i idle sleep, -s too while on power), Linux systemd-inhibit.
   syncAwake() {
     const keep = !!this.settings.keepAvailable && !this.disabled;
@@ -1017,8 +1017,8 @@ class Agent {
       this.awakeProc = proc;
       if (proc.pid) { try { mkdirSync(HOME, { recursive: true }); writeFileSync(AWAKE_PID_FILE, String(proc.pid)); } catch { /* read-only home */ } }
       this.awake = { state: why === 'keep' ? 'on' : 'off', reason: null, ...this.sleepFacts };
-      // The screen may sleep: when only keep-available holds the machine and nothing runs, turn the display off.
-      if (why === 'keep' && os === 'darwin' && this.jobs.size === 0) execFile('pmset', ['displaysleepnow'], () => {});
+      // OP #709: never `pmset displaysleepnow` here. It locked the screen and switched the monitor off whenever a hold started
+      // (a job ended, the agent restarted), also while the owner was typing or on a call. The display follows the Mac's own setting.
     } catch (err) { this.awake = { state: 'unsupported', reason: String(err.message).slice(0, 150) }; }
   }
   // macOS "start up automatically after a power failure" (pmset autorestart). Changing it needs root: the agent tries
