@@ -257,7 +257,7 @@ Tasks 5 and 8 are the only workflow changes, 7 is UI, so no task mixes a pipelin
 Context: Decided by the owner. The plan builds it as a thin policy layer on the CLI's resume, compaction, memory files and prompt caching, headless, with no "unrelated task" trigger (a task in the wrong feature is fixed by moving it). Recorded here so it can be revised only by you.
 Assumed: Yes, as decided. No typed-into terminal and no context engine.
 Type: business
-Answer: _open_
+Answer: Yes, as decided. One session per feature, resumed for all its tasks, size as the only reset. No typed-into terminal and no context engine.
 
 ### Q2. What saving makes feature sessions and the project memory worth keeping?
 Context: Both add upkeep. Measure input tokens and time to first edit per task, first task in a feature versus later ones, before and after, on two projects.
