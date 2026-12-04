@@ -976,15 +976,21 @@ export async function deploymentsForSha(repo: Repo, sha: string): Promise<import
 }
 
 // --- Actions minutes and billing (actionsbilling.ts, plan #325 part 2). Read-only.
-export interface RecentRun { id: number; name: string; title: string; path: string; event: string; status: string; conclusion: string | null; startedAt: string | null }
+export interface RecentRun { id: number; name: string; title: string; path: string; event: string; status: string; conclusion: string | null; startedAt: string | null; branch?: string | null; attempt?: number | null; prNumber?: number | null }
 
 // Finished runs created since `sinceIso`, newest first (one page of 100).
 export async function completedRunsSince(repo: Repo, sinceIso: string): Promise<RecentRun[]> {
-  const { status, body } = await gh<{ workflow_runs: (RawRunLite & { run_started_at: string | null; created_at: string })[] }>(
+  const { status, body } = await gh<{ workflow_runs: (RawRunLite & { run_started_at: string | null; created_at: string; head_branch?: string | null; run_attempt?: number; pull_requests?: { number: number }[] })[] }>(
     `/repos/${repo.owner}/${repo.name}/actions/runs?status=completed&created=%3E%3D${encodeURIComponent(sinceIso.slice(0, 10))}&per_page=100`,
   );
   if (status !== 200) return [];
-  return (body.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, title: r.display_title, path: r.path ?? '', event: r.event, status: r.status, conclusion: r.conclusion, startedAt: r.run_started_at ?? r.created_at }));
+  return (body.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, title: r.display_title, path: r.path ?? '', event: r.event, status: r.status, conclusion: r.conclusion, startedAt: r.run_started_at ?? r.created_at, branch: r.head_branch ?? null, attempt: r.run_attempt ?? 1, prNumber: r.pull_requests?.[0]?.number ?? null }));
+}
+
+// Every job of a run with its own start and end (the ledger bills per job, GitHub rounds each up to a minute).
+export async function runJobsRaw(repo: Repo, runId: number): Promise<{ id: number; name: string; conclusion: string | null; started_at: string | null; completed_at: string | null; labels?: string[] }[] | null> {
+  const { status, body } = await gh<{ jobs: { id: number; name: string; conclusion: string | null; started_at: string | null; completed_at: string | null; labels?: string[] }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${runId}/jobs?per_page=100&filter=all`);
+  return status === 200 ? body.jobs ?? [] : null;
 }
 
 export async function runTiming(repo: Repo, runId: number): Promise<unknown | null> {

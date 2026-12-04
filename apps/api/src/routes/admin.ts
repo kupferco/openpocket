@@ -393,6 +393,23 @@ admin.get('/usage/limits', async (_req, res) => {
   }
 });
 
+// OP #716: the Actions job ledger (minutes per workflow and job, reason, task, feature), usage by tag, and OpenPocket + outside usage.
+admin.get('/usage/ledger', async (req, res) => {
+  try { res.json(await S(res).usage.ledger(Number(req.query.days) || 30)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+admin.get('/usage/by-tag', async (req, res) => {
+  const by = String(req.query.by ?? 'purpose');
+  if (by !== 'purpose' && by !== 'provider' && by !== 'task_type' && by !== 'release_id') return void res.status(400).json({ error: 'by must be purpose, provider, task_type or release_id' });
+  try { res.json(await S(res).usage.byTag(by, Number(req.query.days) || 30)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+admin.get('/usage/combined', async (req, res) => {
+  try { res.json(await S(res).usage.combined(Number(req.query.days) || 7)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+// Body: the JSON of `ccusage daily --json`, optional ?source=<machine name>.
+admin.post('/usage/outside', async (req, res) => {
+  try { res.json({ days: await S(res).usage.saveOutside(String(req.query.source ?? 'ccusage'), req.body) }); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
 // Preview runs and Actions minutes the "previews only for visual changes" rule saves per week, from history (#392).
 admin.get('/usage/preview-savings', async (_req, res) => {
   try {
