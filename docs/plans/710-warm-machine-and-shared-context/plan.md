@@ -269,7 +269,7 @@ Answer: No fancy savings test now. Keep the warm machine basic, with simple rule
 Context: In the repo it is versioned, reviewed like code and read by GitHub runs and machines alike; in the database only OpenPocket sees it.
 Assumed: In the repo, on the default branch, changed only by memory refresh tasks that go through a normal PR.
 Type: technical
-Answer: _open_
+Answer: Yes. The project memory lives in the project repo (`.openpocket/memory.md`) on the default branch, changed only by memory refresh tasks through a normal PR.
 
 ### Q4. Should task slots and preview slots be one slot manager with one disk budget?
 Context: The preview host (plans #475, #590) already has worktrees, a shared dependency cache and eviction rules. Two managers would compete for the same disk and install the same dependencies twice.
