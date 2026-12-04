@@ -325,7 +325,7 @@ export interface Machine {
   // Claude model for runs on it (OP #536); null follows the project (Sonnet unless the project picked Opus).
   model?: 'sonnet' | 'opus' | null;
   // What the agent last reported about staying awake: on / off, and why not if it can't.
-  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null } | null;
+  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null; warning?: string | null; onBattery?: boolean | null; lidClosed?: boolean | null } | null;
   power: { state: string; reason: string | null } | null;
   lastRestart: { bootAt: string | null; agentStartedAt: string | null; service: string | null } | null;
   ownerName: string | null; paired: boolean; lastSeenAt: string | null; agentVersion: string | null;

@@ -277,7 +277,7 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
   const mode: ChecksMode = fs.checksMode;
   const verdict = canApproveIntoFeature({
     member: actor.member, releaseState: r.state, releaseStage: r.stage, taskState: rtask.state, taskRunning: t.runActive, checksMode: mode, checks: checksResult(t),
-    risk: t.riskScore ?? 0, kind: t.kind, files: t.prNumber ? await deps.git.files(repoOf(project), t.prNumber) : [], creatorId: t.userId, projectRiskLimit: project.autopilot.riskThreshold,
+    risk: t.riskScore ?? 0, kind: t.kind, files: t.prNumber ? await deps.git.files(repoOf(project), t.prNumber) : [], creatorId: t.userId, projectRiskLimit: project.autopilot.riskThreshold, taskType: t.taskType,
   });
   if (!verdict.ok) return fail(verdict.reason);
 

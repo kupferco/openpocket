@@ -120,6 +120,8 @@ export interface ApproveIntoInput {
   creatorId: number | null;
   projectRiskLimit: number;
   zeroHuman?: boolean;
+  /** Planning and diagnosis tasks only add a document: no checks to wait for (a failed one still blocks). */
+  taskType?: string | null;
 }
 
 export type Decision = { ok: true } | { ok: false; reason: string; handOver: boolean };
@@ -133,9 +135,10 @@ export function canApproveIntoFeature(i: ApproveIntoInput): Decision {
   if (i.releaseState !== 'open' || i.releaseStage !== 'building') return no('The feature is not building any more, so nothing can be merged into it.');
   if (i.taskState !== 'waiting') return no(i.taskState === 'in_feature' ? 'This task is already in the feature.' : 'This task was rejected or taken out. Put it back in first.');
   if (i.taskRunning) return no('This task is still running.');
+  const docOnly = i.taskType === 'planning' || i.taskType === 'diagnosis';
   if (i.checksMode !== 'none') {
     if (i.checks === 'failed') return no('The checks failed on this task.');
-    if (i.checks !== 'passed') return no('The checks have not passed yet.');
+    if (i.checks !== 'passed' && !(docOnly && i.checks === 'not_run')) return no('The checks have not passed yet.');
   } else if (i.member.agent) {
     return no('A task with no checks is never approved by the agent.', true);
   }
