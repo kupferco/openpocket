@@ -386,10 +386,18 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             </div>
             <div className="ft-actions">
               <Btn disabled={!f.canBack} onClick={() => void run(() => api.featureMove(f.id, 'back')).catch((e: Error) => setErr(e.message))}>Back</Btn>
-              {f.next && <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>}
+              {f.next && (f.next.button
+                ? <Btn primary={f.next.button.look === 'primary'} disabled={f.next.button.disabled} onClick={() => setAsk({ kind: 'next' })}>{f.next.button.label}</Btn>
+                : <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>)}
               {f.canRevert && <Btn danger onClick={() => setAsk({ kind: 'revert' })}>Revert feature</Btn>}
             </div>
             {f.next?.held && <p className="ft-note">{f.next.held}</p>}
+            {f.next?.button?.checksText && !f.next.held && (
+              <p className={`ft-note ft-checks ${f.next.button.checks}`} role="status" aria-live="polite">
+                {f.next.button.checksUrl ? <a href={f.next.button.checksUrl} target="_blank" rel="noreferrer">{f.next.button.checksText}</a> : f.next.button.checksText}
+                {f.next.button.note && <span className="ft-err"> · {f.next.button.note}</span>}
+              </p>
+            )}
             {f.canRevert && <p className="ft-note">Revert adds a commit that undoes the feature and deploys the previous state. The feature reopens as Building.</p>}
           </section>
           <section className="ft-box" aria-label="Tasks in this feature">
