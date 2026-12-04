@@ -11,6 +11,7 @@ import type { Scope } from './tasks';
 import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
+import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
 import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
@@ -342,8 +343,12 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
   const [tasks, setTasks] = useState<Task[] | null>(null);
-  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); }, (e: Error) => setErr(e.message)); void api.tasks().then(setTasks, () => setTasks([])); }, [id]);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const now = useTick();
+  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); void api.tasks().then(setTasks, () => setTasks([])); }, [id]);
   useEffect(load, [load]);
+  useLive({ task: () => load(), open: () => load() });
+  useVisiblePoll(load, POLL_BUSY_MS * 2);
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
 
@@ -364,7 +369,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · <span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -436,11 +441,15 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const [chip, setChip] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const tick = useTick();
   const load = useCallback((manual = false) => {
     if (manual) setRefreshing(true);
-    return api.features(project || undefined).then((l) => { setItems(l); setErr(null); }, (e: Error) => setErr(e.message)).finally(() => setRefreshing(false));
+    return api.features(project || undefined).then((l) => { setItems(l); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)).finally(() => setRefreshing(false));
   }, [project]);
   useEffect(() => { void load(); }, [load]);
+  useLive({ task: () => void load(), open: () => void load() });
+  useVisiblePoll(() => void load(), POLL_BUSY_MS * 2);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
   const now = Date.now();
   const all = items ?? [];
@@ -473,6 +482,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
           <div className="tm-filters">
             {scope === 'active' && <TableChips chips={counts} active={chipKey} onPick={setChip} label="Filter by stage" />}
             <label className="tm-search"><Icon n="search" size={14} /><input type="search" placeholder="Search features" aria-label="Search features" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+            <span className="tm-upd muted updated" aria-live="off">{updatedAgo(updatedAt, tick)}</span>
             <button type="button" className={`tm-ib refresh iconbtn${refreshing ? ' busy' : ''}`} disabled={refreshing} onClick={() => void load(true)} aria-label="Refresh now" data-tip="Refresh" aria-busy={refreshing}>
               <svg aria-hidden className="tm-ic refresh-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
             </button>
