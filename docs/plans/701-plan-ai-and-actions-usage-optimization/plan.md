@@ -166,7 +166,7 @@ Answer: Expose usage in the UI. Every run records the tokens it used. Usage cove
 Context: Each answer now commits and starts Actions (about 3 to 5 minutes each by estimate) and may start another Claude round. Batching saves both, but the file on the branch lags behind.
 Assumed: Yes, with an automatic commit after 10 quiet minutes so a plan is never left uncommitted overnight.
 Type: business
-Answer: _open_
+Answer: Yes. Plan answers are committed only when the owner taps "Done answering", with an automatic commit after 10 quiet minutes so a plan is never left uncommitted overnight. This replaces the separate OP-677 task.
 
 ### Q5. May a run on a plan or docs-only branch start no Actions job at all?
 Context: Today the gate jobs still run and bill a minute each; a first "changes" job could end the run. A secret in a plan would then only be caught by gitleaks on the feature PR.
