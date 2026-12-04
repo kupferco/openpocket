@@ -128,7 +128,7 @@ Answer: Yes, replaced. Plan #481's separate hosted instance and its free Vercel 
 Context: Leaving a shared password login on an open instance is a way in that nobody audits.
 Assumed: Yes. The web password login is off after the claim; the password stays only for a command-line recovery.
 Type: technical
-Answer: _open_
+Answer: Yes. After the owner claims the account with GitHub, the web password login is off. Everyone logs in with GitHub every time. The password stays only for command-line emergency recovery.
 
 ### Q3. How do your coding runs and notifications work in multi mode, given the subscription token and ntfy topic are refused there?
 Context: Multi mode takes an AI key per user and notifies per user. Your own runs currently use your Claude subscription token and your ntfy topic.
