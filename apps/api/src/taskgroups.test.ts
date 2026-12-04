@@ -13,7 +13,7 @@ test('groups follow the board', () => {
   assert.equal(groupOf(mk('deploying'), NOW), 'deploying');
   assert.equal(groupOf(mk('queued_prod', 'approve'), NOW), 'needs_action');
   assert.equal(groupOf(mk('awaiting'), NOW), 'awaiting');
-  assert.equal(groupOf(mk('backlog'), NOW), 'backlog');
+  assert.equal(groupOf(mk('backlog'), NOW), 'needs_action'); // not started
   assert.equal(groupOf(mk('paused'), NOW), 'paused');
   assert.equal(groupOf(mk('live'), NOW), 'live');
   assert.equal(groupOf(mk('something_new'), NOW), 'needs_action');

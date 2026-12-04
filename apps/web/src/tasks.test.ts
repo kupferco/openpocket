@@ -20,16 +20,16 @@ test('a paused task shows under Paused, even a month later, and nowhere else', (
 });
 
 test('a paused task offers Continue, Close and Archive; continuing it puts it back in Coding', () => {
-  assert.deepEqual(actionsFor(task('paused')), ['continue', 'close', 'run_after', 'to_backlog', 'archive']);
+  assert.deepEqual(actionsFor(task('paused')), ['continue', 'close', 'run_after', 'archive']);
   // After continue_task the task is working again: it moves to In progress.
   const resumed = task('working', { runActive: true, updatedAt: new Date().toISOString() });
   assert.equal(matchesView(resumed, 'coding'), true);
   assert.equal(matchesView(resumed, 'paused'), false);
 });
 
-test('the nine board columns are in order, with Backlog and Live outside the board; Next step is never blank', async () => {
+test('the nine board columns are in order, with Live outside the board and no Backlog; Next step is never blank', async () => {
   const { VIEWS, nextHint } = await import('./tasks');
-  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live']);
+  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live']);
   const { BOARD_STAGES } = await import('./tasks');
   assert.deepEqual(BOARD_STAGES.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused']);
   assert.equal(nextHint({ status: { key: 'backlog' } } as never), 'Start when ready');
@@ -347,7 +347,7 @@ test('board groups follow the status: a live run is Coding, Checking or Previewi
   assert.equal(at('ready', 'Awaiting approval: deploy to prod'), 'waiting');
   assert.equal(at('working', null), 'coding');
   assert.equal(at('awaiting', null), 'awaiting');
-  assert.equal(at('backlog', null), 'backlog');
+  assert.equal(at('backlog', null), 'waiting'); // not started: Needs action
   assert.equal(at('queued_prod', null), 'deploying');
   assert.equal(at('blocked', 'The run ended without a result'), 'waiting');
 });
@@ -374,11 +374,11 @@ test('no task ever offers a run-it-again button; a Do it task has the single act
   assert.equal(actionLabel('manual_done', task('manual', { manual: { env: 'agent' } } as never)), 'Done');
 });
 
-test('an idle task can be moved to the backlog; a parked one can only be brought back', () => {
-  const ready = task('ready', { state: 'preview_ready' });
-  assert.ok(actionsFor(ready).includes('to_backlog'));
-  assert.ok(!actionsFor(task('working', { state: 'working', runActive: true })).includes('to_backlog'));
-  assert.ok(!actionsFor(task('deploying', { state: 'merged' })).includes('to_backlog'));
+test('no task can be moved to a backlog; a not-started task can be started, edited or closed', async () => {
+  assert.ok(!actionsFor(task('ready', { state: 'preview_ready' })).includes('to_backlog' as never));
+  const { TASK_SCOPES, SCOPES } = await import('./tasks');
+  assert.ok(!TASK_SCOPES.some((s) => s.key === 'backlog'), 'the Tasks board has no Backlog');
+  assert.ok(SCOPES.some((s) => s.key === 'backlog'), 'the Features table keeps its Backlog switch');
   const parked = task('backlog', { state: 'backlog', backlogPrevState: 'preview_ready' });
   assert.deepEqual(actionsFor(parked).filter((a) => a !== 'archive'), ['start_backlog']);
   assert.deepEqual(actionsFor(task('backlog', { state: 'backlog' })).slice(0, 3), ['start_backlog', 'edit_backlog', 'close']);
