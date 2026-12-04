@@ -25,3 +25,6 @@ export function readProject(raw: string | null, ids: readonly number[]): number 
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && ids.includes(n) ? n : 0;
 }
+
+/** The one mobile rule: on a phone there is no List/Board switch and no Board view, whatever was saved or asked for. */
+export const boardAllowed = (phone: boolean, active: boolean, liveChip: boolean, mode: Mode): boolean => !phone && active && !liveChip && mode === 'board';
