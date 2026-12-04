@@ -299,7 +299,7 @@ Answer: Yes. A change is small (light checks) when it is 5 files or fewer and 15
 Context: I found no plan with that title; #480 matches in content. OP-701 changes the same workflow files and the "check each stage once" rule; building both at once would give conflicting edits.
 Assumed: Yes, OP-F2 is #480; build this plan's task 6 after OP-701's workflow tasks and after OP-656 moves task PRs into feature branches.
 Type: business
-Answer: _open_
+Answer: Yes to both, decided by the assistant on the owner's behalf. OP-F2 "Run jobs on your own machine" is plan #480. Build this plan's workflow task after the usage plan's (OP-663 / #701) workflow tasks and after the work that moves task PRs into feature branches.
 
 ### Q9. Can you compare the "$0 of $60" Actions figure with the real GitHub billing page once?
 Context: If the repo is public or inside the free minutes, $0 may be right and cost is not the problem; if the figure is an under-estimate, the case for moving checks onto machines is stronger. Minutes are measured either way.
