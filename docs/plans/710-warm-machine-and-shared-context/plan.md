@@ -317,7 +317,7 @@ Answer: Yes. Declare it in `.openpocket/project.json`; support npm, pnpm and yar
 Context: Slots keep `node_modules` and checkouts; without a limit a Mac fills up (it does today, because task worktrees are never removed).
 Assumed: 2 slots per project, 20 GB in total per machine, least recently used evicted after 7 days idle; editable on the Machines page.
 Type: business
-Answer: _open_
+Answer: Yes. 2 slots per project, 20 GB in total per machine, least recently used evicted after 7 days idle; editable on the Machines page.
 
 ### Q12. What are the context size thresholds, and should cloud runs get resume at all?
 Context: The soft (compact) and hard (go fresh) limits in `session_soft_tokens` and `session_hard_tokens` are guesses until real numbers exist. Cloud resume needs a session cache that may be unreliable and is a workflow change.
