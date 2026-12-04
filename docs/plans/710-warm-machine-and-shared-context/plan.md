@@ -281,7 +281,7 @@ Answer: Yes. One slot manager with `kind: task | preview` and one shared disk bu
 Context: A colleague's machine runs an AI session with their login and shell. Tool profile `restricted` limits commands but may stop some tasks that need to run tools.
 Assumed: Colleague machines default to `restricted` and need a first-time tap by the machine's owner for each new project; your own machines default to `standard`.
 Type: business
-Answer: _open_
+Answer: No. A machine is a machine: no distinction between your own and a colleague's machine, no restricted default and no first-time tap. Once a machine is registered it is available to use, same rules for all. Colleague machines are a roadmap feature, not part of this plan.
 
 ### Q6. Do you want signed agent updates, so a compromised OpenPocket instance cannot push code to everyone's computer?
 Context: Today the agent checks a checksum served by the same instance, which does not protect against that instance being compromised. A signature key shipped at install does. It matters most once the hosted cloud version has other people's machines.
