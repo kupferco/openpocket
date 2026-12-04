@@ -92,11 +92,6 @@ export function deleteGate(f: { state: ReleaseState; taskCount: number }): Delet
   return { allowed: true, why: 'Asks you to confirm first. Nothing else changes.' };
 }
 
-/** The empty features: nothing in them, so the owner may delete them (never automatic, OP #704). Merged or closed ones keep their history. */
-export function emptyFeatures<T extends { tasksTotal: number; state: string }>(list: T[]): T[] {
-  return list.filter((f) => f.tasksTotal === 0 && f.state === 'open');
-}
-
 // ---- Release queue ----------------------------------------------------------------------------------------------------
 
 export interface QueueFeature {

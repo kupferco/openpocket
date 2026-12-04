@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cannotParkInBacklog, cannotSchedule, chainDeps, chainText, scheduledFollowup, DEFAULT_FOLLOWUP } from './schedule.js';
+import { cannotSchedule, chainDeps, chainText, scheduledFollowup, DEFAULT_FOLLOWUP } from './schedule.js';
 
 const v = (state: string, o: object = {}) => ({ id: 7, state, runActive: false, followups: 0, ...o });
 
@@ -57,13 +57,6 @@ test('the follow-up goes out once: the release is a single claiming statement an
   const rel = svc.slice(svc.indexOf('async function releaseScheduled'), svc.indexOf('export async function scheduleTask'));
   assert.match(rel, /if \(!claimed\) return false;/);
   assert.equal(rel.match(/runFollowups\(/g)?.length, 1);
-});
-
-test('moving to the backlog: idle tasks yes, running, queued, deploying, waiting, merged, closed no', () => {
-  for (const s of ['pr_open', 'preview_ready', 'failed', 'stopped', 'prod_skipped', 'on_staging', 'no_changes']) assert.equal(cannotParkInBacklog(v(s)), null, s);
-  for (const s of ['working', 'queued', 'prod_queued', 'awaiting', 'backlog', 'merged', 'closed']) assert.ok(cannotParkInBacklog(v(s)), s);
-  assert.ok(cannotParkInBacklog(v('pr_open', { runActive: true })));
-  assert.ok(cannotParkInBacklog(v('pr_open', { followups: 2 })));
 });
 
 test('R2: the default update-from-main follow-up is skipped only when the branch contains main', async () => {

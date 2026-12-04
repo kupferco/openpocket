@@ -44,10 +44,9 @@ const PASSWORD = 'screenshots';
 // What each state of a page means: the clicks that get the app there.
 // Stages: the desktop board shows every column at once; on a phone one column at a time, chosen by its tab.
 // Backlog and Live are scopes of the switch beside the Board / List tabs.
-const NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live'];
+const NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live'];
 const tab = async (page, re) => {
   const name = NAMES.find((n) => re.test(n)) ?? 'Needs action';
-  if (name === 'Backlog') { await page.getByRole('button', { name, exact: true }).click(); return; }
   if (name === 'Live') {
     await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
     await page.getByRole('tab', { name: 'List', exact: true }).click();
@@ -88,7 +87,6 @@ const STATES = {
     previewing: (p) => tab(p, /^Previewing/),
     // The list view: table on desktop, compact rows on a phone, with the stage filter row.
     list: async (p) => { await p.getByRole('tab', { name: 'List', exact: true }).click(); await p.getByRole('group', { name: 'Filter by stage' }).waitFor(); },
-    backlog: (p) => tab(p, /^Backlog/),
     // Phone: one column at a time; the stage tabs scroll sideways.
     'phone-stage': async (p) => { if ((p.viewportSize()?.width ?? 1000) <= 700) await p.getByRole('tab', { name: /^Coding/ }).click(); },
     // #527: a failed task whose cause is unknown offers "Find out what failed"; clicking it starts an investigate-only

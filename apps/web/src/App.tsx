@@ -24,7 +24,7 @@ import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, u
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
+import { CRITERIA, TASK_SCOPES, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, ARCHIVE_NOTE, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
@@ -735,8 +735,8 @@ const TaskAct = createContext<(id: number, fn: () => Promise<string | null>) => 
 // Every task on screen, so "Run after…" can offer the other tasks of the same project.
 const AllTasks = createContext<Task[]>([]);
 
-// Create a task, or edit one in the backlog. "Start" begins now (or waits per the
-// dependency); "Add to backlog" saves it without starting.
+// Create a task, or edit one that has not started. "Start" begins now (or waits per the
+// dependency); "Add without starting" leaves it in Needs action.
 const KIND_HELP: Record<Kind, string> = {
   planning: 'a plan and questions for you, no preview',
   diagnosis: 'find out why something is broken: it only reads and reports, nothing is changed',
@@ -792,7 +792,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
   };
   return (
     <div className="sheet-back" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={editing ? 'Edit backlog task' : 'Create task'} onClick={(e) => e.stopPropagation()}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={editing ? 'Edit task that has not started' : 'Create task'} onClick={(e) => e.stopPropagation()}>
         <h3>{editing ? `Edit ${editing.ref}` : 'Create task'}</h3>
         {(!editing || (editing.taskType !== 'planning' && editing.taskType !== 'diagnosis')) && (
           <label>Kind
@@ -840,7 +840,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
         {err && <p className="err" role="alert">{err}</p>}
         <div className="sheet-actions">
           <button type="button" disabled={busy} onClick={() => void submit(false)}>{depId ? 'Start when ready' : 'Start'}</button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => void submit(true)}>{editing ? 'Save to backlog' : 'Add to backlog'}</button>
+          <button type="button" className="ghost" disabled={busy} onClick={() => void submit(true)}>{editing ? 'Save without starting' : 'Add without starting'}</button>
           <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
         </div>
       </div>
@@ -918,11 +918,6 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
     cancel_send_after: () => ask(`Cancel the waiting follow-up of ${ref}? Nothing is sent and it goes back to where it was.`, () => api.cancelSendAfter(task.id)),
     cancel_deploy_after: () => ask(`Cancel the delayed deploy of ${ref}? Nothing is deployed and it goes back to Ready.`, () => api.cancelDeployAfter(task.id)),
     unschedule: () => ask(`Remove the schedule from ${ref}? It goes back to where it was and nothing runs.`, () => api.unschedule(task.id)),
-    to_backlog: () => {
-      const reason = window.prompt(`Move ${ref} to the backlog? It leaves Needs action and keeps its branch, PR and history; Start brings it back. Reason (optional):`);
-      if (reason === null) return;
-      void run(async () => (await api.toBacklog(task.id, reason)).text);
-    },
     start_backlog: () => void run(async () => (await api.startBacklog(task.id)).text),
     edit_backlog: () => edit(task),
     approve_schema: () => setSchemaSheet(true),
@@ -1579,7 +1574,7 @@ function DiagnosisPanel({ task }: { task: Task }) {
   );
 }
 
-// "Turn into fix task": pick the suggested fixes (all by default); one change task is made in the Backlog, editable before it starts.
+// "Turn into fix task": pick the suggested fixes (all by default); one change task is made, not started, editable before it starts.
 function TurnIntoFixSheet({ task, onSave, onCancel }: { task: Task; onSave: (fixes: number[]) => void; onCancel: () => void }) {
   const [view, setView] = useState<DiagnosisView | null>(null);
   const [picked, setPicked] = useState<number[] | null>(null);
@@ -1602,7 +1597,7 @@ function TurnIntoFixSheet({ task, onSave, onCancel }: { task: Task; onSave: (fix
         <h3>Turn into fix task</h3>
         {err ? <p className="error">{err}</p> : !view ? <p className="muted">Loading the findings…</p> : (
           <>
-            <p className="muted">One change task is made in the Backlog from the fixes you pick. You can edit it before it starts.</p>
+            <p className="muted">One change task is made, not started, from the fixes you pick. You can edit it before it starts.</p>
             {view.fixes.length === 0 ? <p className="muted">The findings list no fixes. The task will ask for the smallest change that removes the cause.</p> : (
               <ul className="ra-sub">
                 {view.fixes.map((f) => (
@@ -2117,7 +2112,7 @@ const sentence = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : ''
 
 const IDLE_MS = 8000;
 
-type BulkResult = { what: 'deploy' | 'send-back' | 'archive' | 'to-backlog'; text: string; ids: number[]; skipped: { id: number; reason: string }[]; seconds: number };
+type BulkResult = { what: 'deploy' | 'send-back' | 'archive'; text: string; ids: number[]; skipped: { id: number; reason: string }[]; seconds: number };
 
 // Notice after a bulk action: headline, task chips, one secondary line, close. Deploys update as the list refreshes.
 function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; tasks: Task[]; onClose: () => void; onOpen: (id: number) => void }) {
@@ -2132,8 +2127,8 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
     ({ tone, headline, detail } = p);
   } else if (n > 0) {
     tone = 'ok';
-    headline = what === 'archive' ? `${noun} archived` : what === 'to-backlog' ? `${noun} moved to the backlog` : `${noun} sent back to update`;
-    detail = what === 'archive' ? 'Find them under Archived.' : what === 'to-backlog' ? 'Find them in the Backlog tab; Start brings them back.' : 'Each branch is updated from main and conflicts are resolved.';
+    headline = what === 'archive' ? `${noun} archived` : `${noun} sent back to update`;
+    detail = what === 'archive' ? 'Find them under Archived.' : 'Each branch is updated from main and conflicts are resolved.';
   }
   const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? idRef(id);
   return (
@@ -2297,12 +2292,12 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const un = useUntracked();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [notes, setNotes] = useState<Record<number, string>>({});
-  // Board / List, and Active / Backlog / Archive. Backlog, Archive and the Live chip are always a list: the Board tab stays, greyed and disabled.
+  // Board / List, and Active / Archive / Stale. Archive and the Live chip are always a list: the Board tab stays, greyed and disabled.
   // List is the default; the last pick (view, scope, stage filter) is kept per user in this browser.
   const saved = useMemo(() => {
     let raw: string | null = null;
     try { raw = localStorage.getItem(prefsKey(user)); } catch { /* private mode */ }
-    return readPrefs<Scope, View>(raw, SCOPES.map((s) => s.key), STAGE_CHIPS.map((s) => s.key));
+    return readPrefs<Scope, View>(raw, TASK_SCOPES.map((s) => s.key), STAGE_CHIPS.map((s) => s.key));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [mode, setMode] = useState<'board' | 'list'>(saved.mode);
   const [scope, setScope] = useState<Scope>(saved.scope);
@@ -2330,7 +2325,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   const mobileList = phone || narrowList;
   const mobileBoard = phone || narrowBoard;
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkResult, setBulkResult] = useState<{ what: 'deploy' | 'send-back' | 'archive' | 'to-backlog'; text: string; ids: number[]; skipped: { id: number; reason: string }[]; seconds: number } | null>(null);
+  const [bulkResult, setBulkResult] = useState<{ what: 'deploy' | 'send-back' | 'archive'; text: string; ids: number[]; skipped: { id: number; reason: string }[]; seconds: number } | null>(null);
   const latest = useRef<Task[] | null>(null);
   const now = useTick();
   // Swaps the list in place: filters, page size and scroll stay as they are,
@@ -2445,7 +2440,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     const t = tasks.find((x) => x.id === focus);
     if (!t) return;
     const v = viewOf(t, Date.now());
-    setScope(archived(t, Date.now()) ? 'archive' : v === 'backlog' ? 'backlog' : 'active');
+    setScope(archived(t, Date.now()) ? 'archive' : 'active');
     if (v === 'live' && !archived(t, Date.now())) setStageFilter('live');
   }, [focus, tasks === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2500,13 +2495,12 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
       setBulkBusy(false);
     }
   };
-  const bulk = async (what: 'deploy' | 'send-back' | 'archive' | 'to-backlog') => {
+  const bulk = async (what: 'deploy' | 'send-back' | 'archive') => {
     const n = picked.length;
     const q = {
       deploy: `Approve ${n} selected task${n === 1 ? '' : 's'}? They go live one by one, for everyone. Tasks with failing or running checks, or no pull request, are left out and listed.`,
       'send-back': `Send ${n} selected task${n === 1 ? '' : 's'} back to update from main and resolve conflicts?`,
       archive: `Archive ${n} selected task${n === 1 ? '' : 's'}?`,
-      'to-backlog': `Move ${n} selected task${n === 1 ? '' : 's'} to the backlog? They leave Needs action and keep their branch and PR; Start brings them back.`,
     }[what];
     if (!confirm(q)) return;
     setBulkBusy(true);
@@ -2574,7 +2568,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   );
   const stageFilters = <TableChips chips={LIST_CHIPS.map((c) => ({ ...c, count: count(c.key as View) }))} active={stageFilter} onPick={(k) => setStageFilter(k as View)} tourKey="live" />;
   const showStage = active && stageFilter === 'all';
-  const emptyTitle = active && !liveChip ? 'Nothing here' : `Nothing in ${liveChip ? 'Live' : SCOPES.find((s) => s.key === scope)!.label}`;
+  const emptyTitle = active && !liveChip ? 'Nothing here' : `Nothing in ${liveChip ? 'Live' : TASK_SCOPES.find((s) => s.key === scope)!.label}`;
 
   return (
     <AllTasks.Provider value={tasks}>
@@ -2590,13 +2584,13 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
               const off = m === 'board' && !(active && !liveChip);
               const on = m === 'board' ? asBoard : !asBoard;
               return (
-                <button key={m} type="button" role="tab" aria-selected={on} aria-disabled={off} disabled={off} title={off ? 'Backlog, Live and Archive are lists' : undefined}
+                <button key={m} type="button" role="tab" aria-selected={on} aria-disabled={off} disabled={off} title={off ? 'Live and Archive are lists' : undefined}
                   className={`${on ? 'on ' : ''}${off ? 'dis' : ''}`} onClick={() => { if (!off) setMode(m); }}>{m === 'board' ? 'Board' : 'List'}</button>
               );
             })}
           </div>}
           <div className="bd-seg" role="group" aria-label="Show">
-            {SCOPES.map((s) => (
+            {TASK_SCOPES.map((s) => (
               <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.key === 'stale' ? `${s.label} (${inScope.filter(stale).length})` : s.label}</button>
             ))}
           </div>
@@ -2638,7 +2632,6 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           <span className="bulkcount">{picked.length} selected</span>
           {active && !liveChip && <button type="button" className="action primary" disabled={bulkBusy} onClick={() => void bulk('deploy')}>Approve selected</button>}
           {active && !liveChip && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('send-back')}>Send back to update</button>}
-          {active && !liveChip && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('to-backlog')}>Move to backlog</button>}
           {scope !== 'archive' && scope !== 'stale' && <button type="button" className="action" disabled={bulkBusy} onClick={() => void bulk('archive')}>Archive</button>}
           {active && !liveChip && picked.length > 1 && <button type="button" className="action" disabled={bulkBusy} onClick={() => void chain()}>Chain in this order</button>}
           <button type="button" className="linkbtn" onClick={() => setSelected([])}>Clear</button>

@@ -2,7 +2,6 @@
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { emptyFeatures } from '../../api/src/featurepage';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
@@ -435,7 +434,6 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const [items, setItems] = useState<FeatureView[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
-  const [onlyEmpty, setOnlyEmpty] = useState(false);
   const [scope, setScope] = useState<Scope>('active');
   const [chip, setChip] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -458,7 +456,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const q = search.trim().toLowerCase();
   const matches = (f: FeatureView) => !q || `${f.ref} ${f.title} ${f.projectName}`.toLowerCase().includes(q);
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
-  const shown = (onlyEmpty ? emptyFeatures(inScope) : inScope).filter(matches);
+  const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
     feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), updatedAt: f.createdAt },
     grey: f.state === 'closed', first: i === 0,
@@ -487,16 +485,9 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
             </button>
           </div>
           {scope === 'archive' && <p className="muted archive-note">{FEATURE_ARCHIVE_NOTE}</p>}
-          <div className="ft-row">
-            <Btn onClick={() => setOnlyEmpty(!onlyEmpty)}>{onlyEmpty ? 'Show all features' : `Empty features (${emptyFeatures(all).length})`}</Btn>
-            {onlyEmpty && <span className="ft-sub">Features with no tasks. Delete removes the feature; nothing else changes.</span>}
-          </div>
           {rows.length === 0
-            ? <p className="ft-sub">{onlyEmpty ? 'No empty features.' : scope === 'backlog' ? 'Features have no backlog.' : 'No features here.'}</p>
+            ? <p className="ft-sub">{scope === 'backlog' ? 'No feature is waiting to start.' : 'No features here.'}</p>
             : <TaskTable columns={ROW_TYPES.feature.columns} rows={rows} onOpen={() => undefined} onOpenFeatureRow={onOpen} />}
-          {onlyEmpty && shown.filter((f) => f.deletable).map((f) => (
-            <div key={f.id} className="ft-row"><span>{f.ref} {f.title}</span><Btn danger onClick={() => void api.featureDelete(f.id).then((r) => { onMessage(r.text); void load(); }, (e: Error) => setErr(e.message))}>Delete</Btn></div>
-          ))}
         </>
       )}
       {sheet && <NewFeatureSheet projects={projects} projectId={project} onClose={() => setSheet(false)} onDone={(m, id) => { onMessage(m); void load(); onOpen(id); }} />}

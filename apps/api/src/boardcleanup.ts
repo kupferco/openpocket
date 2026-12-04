@@ -1,0 +1,57 @@
+// One framework-level reconcile for the board (OP #734, after OP #733). Idempotent: a second run finds nothing to do.
+//  1. Tasks parked in the old Backlog (`backlog_prev_state` set) go back to the stage they came from: no task is "in the Backlog" any more.
+//  2. A task that never started keeps the state `backlog`, which now means "not started": it shows in Needs action, and its FEATURE is
+//     Backlog when every task in it has not started (`featureIsBacklog`). Such a task without a feature gets one (`featureFor`).
+//  3. Open features with no task at all (not even a closed one) are deleted. Features with any task, and live or going-out ones, stay.
+import { pool } from './db.js';
+import { claimParked } from './repos/tasks.js';
+import { deleteRelease, withBackfillLock } from './repos/releases.js';
+import { featureFor, type EngineDeps } from './releaseengine.js';
+import { addRound } from './repos/rounds.js';
+
+export interface CleanupFeature { id: number; title: string; state: string; tasks: number }
+export interface CleanupTask { id: number; title: string; state: string; backlogPrevState: string | null; releaseId: number | null }
+export interface CleanupPlan { deleteFeatures: CleanupFeature[]; restoreParked: CleanupTask[]; needFeature: CleanupTask[] }
+
+/** Pure: what the reconcile would do. `tasks` on a feature counts every task row, closed or archived included. */
+export function planCleanup(features: CleanupFeature[], tasks: CleanupTask[]): CleanupPlan {
+  const backlog = tasks.filter((t) => t.state === 'backlog');
+  return {
+    restoreParked: backlog.filter((t) => !!t.backlogPrevState),
+    needFeature: backlog.filter((t) => !t.backlogPrevState && t.releaseId === null),
+    deleteFeatures: features.filter((f) => f.state === 'open' && f.tasks === 0),
+  };
+}
+
+export interface CleanupReport { deletedFeatures: string[]; movedTasks: string[]; featuresMade: string[] }
+
+export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null): Promise<CleanupReport> {
+  const done = await withBackfillLock(async () => {
+    const report: CleanupReport = { deletedFeatures: [], movedTasks: [], featuresMade: [] };
+    const taskRows = async (): Promise<CleanupTask[]> => (await pool.query(
+      `SELECT id, title, state, backlog_prev_state, release_id FROM tasks WHERE state = 'backlog'`)).rows
+      .map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, backlogPrevState: (r.backlog_prev_state as string | null) ?? null, releaseId: r.release_id === null ? null : Number(r.release_id) }));
+    const first = planCleanup([], await taskRows());
+    for (const t of first.restoreParked) {
+      try {
+        const prev = await claimParked(t.id);
+        if (!prev) continue;
+        await addRound({ taskId: t.id, kind: 'backlog', brief: 'Taken out of the backlog by the board cleanup', outcome: 'done', detail: `Back to ${prev}` });
+        report.movedTasks.push(`${t.title} (back to ${prev})`);
+      } catch (err) { console.error(`board cleanup: restoring task ${t.id} failed`, err); }
+    }
+    for (const t of first.needFeature) {
+      try { await featureFor(t.id, null, null, deps); report.featuresMade.push(t.title); } catch (err) { console.error(`board cleanup: feature for task ${t.id} failed`, err); }
+    }
+    const { rows } = await pool.query(
+      `SELECT r.id, r.title, r.state,
+              (SELECT count(*) FROM release_tasks rt WHERE rt.release_id = r.id) + (SELECT count(*) FROM tasks t WHERE t.release_id = r.id) AS tasks
+         FROM releases r`);
+    const plan = planCleanup(rows.map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, tasks: Number(r.tasks) })), []);
+    for (const f of plan.deleteFeatures) {
+      try { if (await deleteRelease(f.id)) report.deletedFeatures.push(f.title); } catch (err) { console.error(`board cleanup: deleting feature ${f.id} failed`, err); }
+    }
+    return report;
+  });
+  return done ?? { deletedFeatures: [], movedTasks: [], featuresMade: [] };
+}
