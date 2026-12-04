@@ -23,6 +23,7 @@ import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMar
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
+import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
 import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
@@ -2299,15 +2300,20 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     try { raw = localStorage.getItem(prefsKey(user)); } catch { /* private mode */ }
     return readPrefs<Scope, View>(raw, SCOPES.map((s) => s.key), STAGE_CHIPS.map((s) => s.key));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [mode, setMode] = useState<'board' | 'list'>(saved.mode);
-  const [scope, setScope] = useState<Scope>(saved.scope);
-  const [stageFilter, setStageFilter] = useState<View | 'all'>(saved.stage);
-  useEffect(() => {
-    try { localStorage.setItem(prefsKey(user), JSON.stringify({ mode, scope, stage: stageFilter })); } catch { /* private mode */ }
-  }, [user, mode, scope, stageFilter]);
+  // Address first, then this browser, then the old saved pick (viewstate.ts).
+  const [tl, setTl] = useViewParams('t', {
+    mode: ['board', 'list'], scope: SCOPES.map((s) => s.key as string), stage: ['all', ...STAGE_CHIPS.map((s) => s.key as string)], q: 'text',
+  }, { mode: saved.mode, scope: saved.scope, stage: saved.stage, q: '' }, `openpocket_list:tasks:${user || 'me'}`);
+  const mode = tl.mode as 'board' | 'list';
+  const scope = tl.scope as Scope;
+  const stageFilter = tl.stage as View | 'all';
+  const search = tl.q;
+  const setMode = (v: 'board' | 'list') => setTl({ mode: v });
+  const setScope = (v: Scope) => setTl({ scope: v });
+  const setStageFilter = (v: View | 'all') => setTl({ stage: v });
+  const setSearch = (v: string) => setTl({ q: v });
   const [phoneStage, setPhoneStage] = useState<View>('waiting');
   const [sheet, setSheet] = useState<{ editing: Task | null } | null>(null);
-  const [search, setSearch] = useState('');
   const [info, setInfo] = useState<string | null>(null);
   const [dir] = useState<'desc' | 'asc'>('desc');
   const [shown, setShown] = useState(PAGE);
@@ -2707,6 +2713,23 @@ const LIST_FLIP = 860;
 const BOARD_FLIP = 1160;
 
 type Tab = 'tasks' | 'admin' | 'profile';
+const ADMIN_IDS: AdminSection[] = ['overview', 'users', 'projects', 'keys', 'hosting', 'usage', 'machines', 'history', 'org'];
+
+/** The view in the address: `view=features|admin|profile` (none = Tasks), `feature=<id>`, `section=<admin section>`. Bad values mean the Tasks list. */
+export function readView(p: Record<string, string>): { tab: Tab; board: 'Tasks' | 'Features'; feature: number | null; section: AdminSection } {
+  const section = ADMIN_IDS.includes(p.section as AdminSection) ? (p.section as AdminSection) : 'overview';
+  if (p.view === 'admin') return { tab: 'admin', board: 'Tasks', feature: null, section };
+  if (p.view === 'profile') return { tab: 'profile', board: 'Tasks', feature: null, section };
+  const feature = Number(p.feature);
+  if (p.view === 'features') return { tab: 'tasks', board: 'Features', feature: Number.isInteger(feature) && feature > 0 ? feature : null, section };
+  return { tab: 'tasks', board: 'Tasks', feature: null, section };
+}
+function viewToParams(v: { tab: Tab; board: 'Tasks' | 'Features'; feature: number | null; section: AdminSection }): Record<string, string> {
+  if (v.tab === 'admin') return { view: 'admin', section: v.section === 'overview' ? '' : v.section, feature: '' };
+  if (v.tab === 'profile') return { view: 'profile', section: '', feature: '' };
+  if (v.board === 'Features') return { view: 'features', feature: v.feature ? String(v.feature) : '', section: '' };
+  return { view: '', feature: '', section: '' };
+}
 
 // Older stored failures may carry colour codes or an echoed script line; never show those.
 function plainFailureError(raw?: string): string {
@@ -2726,7 +2749,9 @@ function AppInner() {
   const [tour, setTour] = useState(() => new URLSearchParams(location.search).get('tour') === '1' ? 1 : 0);
   const [tourMenu, setTourMenu] = useState(false);
   const [tourModal, setTourModal] = useState(false); // the tour holds the first task open on its preview and approve steps
-  const [tab, setTab] = useState<Tab>('tasks');
+  // Where the user is (tasks, features, a feature, admin section, profile) lives in the address hash, so refresh, back, forward and shared links return to it.
+  const startView = useMemo(() => readView(parseHash(location.hash)), []);
+  const [tab, setTab] = useState<Tab>(startView.tab);
   // ?task=13 opens the Tasks tab with that row expanded.
   // ?task=OP-12 (also op12, op 12) opens it too: the ref is resolved to the task once, a bare number stays the global id.
   // An old link with an internal id is resolved and the address rewritten to the ref (links.ts, OP #686).
@@ -2739,7 +2764,7 @@ function AppInner() {
     });
   }, []);
   const [historyTask, setHistoryTask] = useState<number | null>(null);
-  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
+  const [adminSection, setAdminSection] = useState<AdminSection>(startView.section);
   const [adminKey, setAdminKey] = useState(0);
   // The Project and Type filters live in the top bar and apply to every view of the tasks.
   const [project, setProject] = useState(0);
@@ -2747,8 +2772,8 @@ function AppInner() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [newTask, setNewTask] = useState(0);
   // Tasks / Features tab bar on the board (OP #558). A feature opened from the list replaces the list until "‹ Features".
-  const [boardTab, setBoardTab] = useState<'Tasks' | 'Features'>('Tasks');
-  const [featureId, setFeatureId] = useState<number | null>(null);
+  const [boardTab, setBoardTab] = useState<'Tasks' | 'Features'>(startView.board);
+  const [featureId, setFeatureId] = useState<number | null>(startView.feature);
   const [overlay, setOverlay] = useState<number | null>(null);
   const [newFeature, setNewFeature] = useState(0);
   const [featureNote, setFeatureNote] = useState<string | null>(null);
@@ -2764,6 +2789,24 @@ function AppInner() {
   }), [boardTab]);
   useEffect(() => { if (linkFeature) featureNav.openFeature(linkFeature); }, [linkFeature, featureNav]);
   const onFeatures = tab === 'tasks' && boardTab === 'Features';
+  // Write the view to the address: a new history entry when the place changes, so Back goes to where the user was.
+  const viewParams = viewToParams({ tab, board: boardTab, feature: featureId, section: adminSection });
+  const lastView = useRef(buildHash(viewParams));
+  useEffect(() => {
+    const next = buildHash(viewParams);
+    if (next === lastView.current && parseHash(location.hash).view === viewParams.view) return;
+    lastView.current = next;
+    writeHash(viewParams, true);
+  }, [viewParams.view, viewParams.feature, viewParams.section]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const back = () => {
+      const v = readView(parseHash(location.hash));
+      lastView.current = buildHash(viewToParams({ tab: v.tab, board: v.board, feature: v.feature, section: v.section }));
+      setTab(v.tab); setBoardTab(v.board); setFeatureId(v.feature); setAdminSection(v.section);
+    };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
   const [theme, setTheme] = useTheme();
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   // History is the one in Admin (task 540: the Tasks/History pair is gone from the main screen).
