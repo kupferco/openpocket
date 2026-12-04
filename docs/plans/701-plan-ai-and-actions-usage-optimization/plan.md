@@ -172,7 +172,7 @@ Answer: Yes. Plan answers are committed only when the owner taps "Done answering
 Context: Today the gate jobs still run and bill a minute each; a first "changes" job could end the run. A secret in a plan would then only be caught by gitleaks on the feature PR.
 Assumed: Yes, gitleaks still runs on the feature PR and on main, only the task-branch runs of docs-only changes are skipped.
 Type: technical
-Answer: _open_
+Answer: Yes. No checks at all for plan and docs-only changes on task branches. The secret scan (gitleaks) still runs on the feature PR and on main.
 
 ### Q6. Is it fine to merge the gate, tests and secret scan into fewer jobs, and cancel older runs at the start?
 Context: One required check name stays; the saving is the one-minute minimum on each job (about 200 to 300 minutes in three days).
