@@ -175,7 +175,8 @@ export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }
 // "Approve into feature" and "Reject" are offered only when the task has finished building and waits for the owner's review: the
 // existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
 // no "Waiting for you". Screens and the server read these two; nothing else decides it.
-export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready';
+// Plans and diagnoses have no preview or checks to wait for: their own review stages (OP #714) count as ready for review.
+export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready' || t.statusKey === 'plan' || t.statusKey === 'diagnosis';
 
 export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
 export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {

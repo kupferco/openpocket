@@ -181,7 +181,6 @@ async function freeBranch(project: Project, title: string): Promise<string> {
  * Falls back to the default branch only when the feature branch cannot be made; `refresh` points the PR at it once that works.
  */
 export async function taskPrBase(project: Project, task: Task): Promise<string> {
-  if (task.taskType !== 'change') return project.defaultBranch;
   const r = await releaseOfTask(task.id).catch(() => null);
   if (!r) return project.defaultBranch;
   try {
@@ -1369,7 +1368,7 @@ export async function refresh(taskId: number): Promise<Status> {
   }
 
   // OP #696: an open task PR that targets anything but its feature branch is pointed at it, once and quietly.
-  if (task.state === 'pr_open' && task.prNumber && task.taskType === 'change') {
+  if (task.state === 'pr_open' && task.prNumber) {
     const rel = await releaseOfTask(task.id).catch(() => null);
     if (rel && rel.state === 'open') await retargetTaskPull(task, rel, await featureDeps()).catch((err) => console.error(`retarget of task ${task.id} failed`, (err as Error).message));
   }
@@ -3561,27 +3560,31 @@ export async function checkProdInvariant(): Promise<number> {
   return diffs.length;
 }
 
-// OP #660: Close on a finished plan or diagnosis: squash-merge its pull request (a document only, nothing deploys)
+// OP #660: Close on a finished plan or diagnosis: merge its pull request (a document only, nothing deploys)
 // and mark the task done right here, not through a webhook. Open plan questions need `confirmOpen`.
 async function mergeAndClose(task: Task, project: Project, pr: { number: number }, confirmOpen: boolean): Promise<string> {
   const repo = repoOf(project);
   const open = task.taskType === 'planning' ? openQuestions(task) : 0;
-  const m = await github.squashMergePull(repo, pr!.number, mergeSubject([task.id], task.title, pr!.number), await mergeTrailers(task.id, 'prod'));
-  if (!m.ok) throw new Error(m.conflict ? 'The pull request has a merge conflict with main. Send it back to fix.' : `GitHub would not merge it: ${m.message}`);
+  // OP #714: into the task's feature branch with a merge commit, never into the default branch. The document reaches main with the feature.
+  const rel = (await releaseOfTask(task.id)) ?? (await featureFor(task.id, null, project.userId, await featureDeps()));
+  const actor = { userId: project.userId, member: { userId: project.userId, agent: false, role: 'owner' as const, riskLimit: null, kinds: null, legs: null, canOverride: true } };
+  const a = await approveIntoFeature(task.id, actor, await featureDeps(), undefined);
+  if (!a.ok) throw new Error(a.reason);
+  const featureLabel = `feature #${rel.number}`;
   await takeFollowups(task.id);
   await dropQueued(task.id);
-  await updateTask(task.id, { state: 'merged', prodQueuedAt: null, prodRunUrl: null, codeChanged: false, ...(m.sha ? { prodMergeSha: m.sha } : {}) });
+  await updateTask(task.id, { state: 'merged', prodQueuedAt: null, prodRunUrl: null, codeChanged: false, ...(a.sha ? { prodMergeSha: a.sha } : {}) });
   await setProdState({ ...task, state: 'merged', prodState: null }, project, 'live', null, { reset: true, quiet: true });
   const what = task.taskType === 'planning' ? 'plan' : 'findings';
-  await updateTask(task.id, { lastNote: `The ${what} ${task.taskType === 'planning' ? 'is' : 'are'} on ${project.defaultBranch}${task.planPath ? ` at ${task.planPath}` : ''}. Nothing to put live.${open ? ` Merged with ${open} open question${open === 1 ? '' : 's'}: the assumed defaults stand.` : ''}` });
+  await updateTask(task.id, { lastNote: `The ${what} ${task.taskType === 'planning' ? 'is' : 'are'} merged into ${featureLabel} (${rel.branch})${task.planPath ? ` at ${task.planPath}` : ''}. It reaches ${project.defaultBranch} when the feature does. Nothing to put live.${open ? ` Merged with ${open} open question${open === 1 ? '' : 's'}: the assumed defaults stand.` : ''}` });
   await github.deleteBranch(repo, task.branch).catch(() => undefined);
-  await addRound({ taskId: task.id, kind: 'prod', brief: `Merge ${what} to main and close`, outcome: 'deployed', detail: open ? `Merged with ${open} open question${open === 1 ? '' : 's'} (confirmed)` : undefined });
-  await announce({ projectId: project.id, taskId: task.id, kind: 'live', status: task.taskType === 'planning' ? 'Plan added' : 'Findings added', title: `${project.name}: ${task.title} is done`, summary: `The ${what} is on main.`, action: 'Nothing to do.', body: `The ${what} is on ${project.defaultBranch}. Nothing to put live.`, link: task.prUrl ?? undefined, quietByDefault: true }, true);
-  return `Merged pull request #${pr!.number} into ${project.defaultBranch} and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing was deployed.`;
+  await addRound({ taskId: task.id, kind: 'prod', brief: `Merge ${what} into ${featureLabel} and close`, outcome: 'deployed', detail: open ? `Merged with ${open} open question${open === 1 ? '' : 's'} (confirmed)` : undefined });
+  await announce({ projectId: project.id, taskId: task.id, kind: 'live', status: task.taskType === 'planning' ? 'Plan added' : 'Findings added', title: `${project.name}: ${task.title} is done`, summary: `The ${what} is in ${featureLabel}.`, action: 'Nothing to do.', body: `The ${what} is on ${rel.branch}. Nothing to put live.`, link: task.prUrl ?? undefined, quietByDefault: true }, true);
+  return `Merged pull request #${pr.number} into ${featureLabel} (${rel.branch}) and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing reached ${project.defaultBranch}; it does when the feature merges.`;
 }
 
 // Closes the task's pull request WITHOUT merging, whatever it contains, except a finished plan or diagnosis:
-// its pull request only adds a document, so Close squash-merges it and marks the task done (OP #660).
+// its pull request only adds a document, so Close merges it and marks the task done (OP #660).
 // A running session is stopped first. The branch is kept, so the PR can be
 // reopened. Closing the PR is what makes the app's pipeline delete the
 // task's preview. Never merges or deploys.

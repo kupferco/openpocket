@@ -1,3 +1,4 @@
+import { mainMergeBlocker } from './mainlock.js';
 import { firstChangedRange } from './deeplink.js';
 import { config } from './config.js';
 import { assertWriteAllowed, isWrite } from './writeguard.js';
@@ -425,16 +426,6 @@ export async function productionNeedsApproval(repo: Repo): Promise<boolean | nul
   return hasRequiredReviewers(body?.protection_rules);
 }
 
-// Squash merge, for a pull request that only adds a document (plan or diagnosis): one tidy commit on main.
-export async function squashMergePull(repo: Repo, number: number, commitTitle: string, commitBody?: string): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
-  const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
-    method: 'PUT',
-    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),
-  });
-  const message = body?.message ?? `GitHub answered ${status}`;
-  return { ok: status === 200, message, sha: body?.sha, conflict: (status === 405 || status === 409) && /conflict|not mergeable/i.test(message) };
-}
-
 // A merge commit, not a squash: the same commits may already be on the
 // staging branch, and keeping them lets main merge back into staging cleanly.
 export async function mergePull(
@@ -443,6 +434,13 @@ export async function mergePull(
   commitTitle: string,
   commitBody?: string,
 ): Promise<{ ok: boolean; message: string; sha?: string; conflict?: boolean }> {
+  // OP #714: the main lock. A pull request into the default branch merges only from a feature's release branch.
+  const pr = await gh<{ base?: { ref?: string; repo?: { default_branch?: string } }; head?: { ref?: string } }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}`);
+  const def = pr.body?.base?.repo?.default_branch;
+  if (pr.status === 200 && def && pr.body.base?.ref && pr.body.head?.ref) {
+    const blocked = mainMergeBlocker({ base: pr.body.base.ref, head: pr.body.head.ref }, def);
+    if (blocked) return { ok: false, message: blocked };
+  }
   const { status, body } = await gh<{ message?: string; sha?: string }>(`/repos/${repo.owner}/${repo.name}/pulls/${number}/merge`, {
     method: 'PUT',
     body: JSON.stringify({ merge_method: 'merge', commit_title: commitTitle, ...(commitBody ? { commit_message: commitBody } : {}) }),
