@@ -168,8 +168,8 @@ const STATES = {
   'mock-first-run-project': { default: async () => {} },
   // OP #558: the Features tab on the bakery's seeded feature.
   features: {
-    list: async (p) => { await p.getByRole('tab', { name: 'Features', exact: true }).click(); await p.locator('.ft-li').first().waitFor(); },
-    feature: async (p) => { await STATES.features.list(p); await p.locator('.ft-li').first().click(); await p.getByRole('region', { name: 'Progress' }).waitFor(); },
+    list: async (p) => { await p.getByRole('tab', { name: 'Features', exact: true }).click(); await p.locator('.ft .bd-table tbody tr[id^="feature-"]').first().waitFor(); },
+    feature: async (p) => { await STATES.features.list(p); await p.locator('.ft .bd-table tbody tr[id^="feature-"]').first().click(); await p.getByRole('region', { name: 'Progress' }).waitFor(); },
     'reason-sheet': async (p) => { await STATES.features.feature(p); await p.getByRole('button', { name: 'Approve into feature' }).first().click(); await p.getByRole('dialog').waitFor(); },
     // OP #672: the feature's own task table, Runs with, the Feature filter and a task row opening the existing task window.
     'task-table': async (p) => { await STATES.features.feature(p); await p.getByRole('group', { name: 'Stage' }).waitFor(); await p.addStyleTag({ content: FREEZE }); },
