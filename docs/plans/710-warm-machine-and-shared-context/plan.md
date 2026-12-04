@@ -263,7 +263,7 @@ Answer: Yes, as decided. One session per feature, resumed for all its tasks, siz
 Context: Both add upkeep. Measure input tokens and time to first edit per task, first task in a feature versus later ones, before and after, on two projects.
 Assumed: Keep them if tasks after the first in a feature use at least 20 percent fewer input tokens or start editing at least 30 percent sooner on average; otherwise stop and remove them.
 Type: business
-Answer: _open_
+Answer: No fancy savings test now. Keep the warm machine basic, with simple rules, and add optimizations one at a time, not many at once. Keep feature sessions and project memory as they are and measure the saving later, once usage is visible.
 
 ### Q3. Should the memory live in the project repo (`.openpocket/memory.md`) rather than in OpenPocket's database?
 Context: In the repo it is versioned, reviewed like code and read by GitHub runs and machines alike; in the database only OpenPocket sees it.
