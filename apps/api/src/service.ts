@@ -95,7 +95,7 @@ import { keyError, tailLog, taskDetailsFull } from './details.js';
 import { DONE_BRIEF, RERUN_BRIEF, stuckAfterDone, buildManual, buildAgentManual, detectMissingSecrets, parseAgentManual, ownerCommands, parseMarker, type ManualReport } from './manual.js';
 import { diagnosisRules, diagnosisHeader, diagnosisFolderFor, parseFindings, diagnosisBrief, fixTaskBrief, type Findings, type SuggestedFix } from './diagnosis.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
-import { taskHref } from './taskrules.js';
+import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
@@ -1457,7 +1457,9 @@ export async function refresh(taskId: number): Promise<Status> {
   let prChecks: 'passed' | 'running' | 'failed' | null = null;
   let state: TaskState = task.state;
   // A batch's merge is not Live: only a successful prod deploy of the batch's commit makes it so.
-  if (pr?.merged) state = 'merged';
+  // Live means merged into the default branch. A PR merged into a feature's release branch leaves the task where it was: In feature (OP #730).
+  if (pr && mergedIntoOtherBranch(pr, project.defaultBranch)) { /* the feature carries it; the state is not touched */ }
+  else if (pr && mergedIntoDefault(pr, project.defaultBranch)) state = 'merged';
   else if (pr?.state === 'closed') state = 'closed';
   else if (state === 'stopped') {
     // Stays stopped until a follow-up starts it again (a stopped run whose
@@ -3642,6 +3644,7 @@ export async function archiveClosedTasks(): Promise<number[]> {
     try {
       const project = await getProject(t.projectId);
       const pr = project && t.prNumber ? await github.findPull(repoOf(project), t.branch) : null;
+      if (pr && project && mergedIntoOtherBranch(pr, project.defaultBranch)) continue; // merged into its feature: not a closed task
       if (pr?.merged) {
         await updateTask(t.id, { state: 'merged' });
         await refresh(t.id);

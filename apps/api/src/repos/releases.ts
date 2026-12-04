@@ -217,8 +217,16 @@ export async function openTaskPullsOnDefaultBranch(): Promise<number[]> {
 export async function openTasksWithoutRelease(): Promise<number[]> {
   const { rows } = await pool.query(
     `SELECT t.id FROM tasks t
-      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.release_id IS NULL
+      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.archive_override IS DISTINCT FROM 'archived' AND t.release_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.task_id = t.id)
       ORDER BY t.id`);
   return rows.map((r: Row) => Number(r.id));
+}
+
+/** Tasks recorded as merged whose feature is still open (OP #730): the candidates for "merged only into the release branch". */
+export async function mergedTasksInOpenFeatures(): Promise<{ taskId: number; releaseId: number }[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id AS task_id, r.id AS release_id FROM tasks t JOIN releases r ON r.id = t.release_id
+      WHERE t.state = 'merged' AND r.state = 'open' ORDER BY t.id`);
+  return rows.map((x: Row) => ({ taskId: Number(x.task_id), releaseId: Number(x.release_id) }));
 }

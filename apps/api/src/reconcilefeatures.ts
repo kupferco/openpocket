@@ -5,8 +5,10 @@ import * as github from './github.js';
 import { pickRun, latestStart } from './proddeploy.js';
 import { CORRECTED, featureReconcile, runFact, type FeatureFix, type FeatureRunFact } from './reconcile.js';
 import { listProjects, type Project } from './repos/projects.js';
-import { addReleaseEvent, listReleaseEvents, listReleaseTasks, listReleases, setReleaseTaskState, updateRelease, type Release } from './repos/releases.js';
-import { getTask } from './repos/tasks.js';
+import { addReleaseEvent, getRelease, getReleaseTask, listReleaseEvents, listReleaseTasks, listReleases, mergedTasksInOpenFeatures, setReleaseTaskState, updateRelease, type Release } from './repos/releases.js';
+import { getProject } from './repos/projects.js';
+import { getTask, updateTask } from './repos/tasks.js';
+import { wronglyMergedIntoFeature } from './taskrules.js';
 import { realDeps } from './releasewire.js';
 
 const repoOf = (p: Project): github.Repo => ({ owner: p.repoOwner, name: p.repoName });
@@ -100,4 +102,33 @@ export async function reconcileFeatures(): Promise<number> {
     }
   }
   return changed;
+}
+
+/**
+ * OP #730: Live means merged into the default branch and deployed. A task whose pull request merged only into its feature's release
+ * branch was once recorded as merged (and Live). It goes back to "In feature": the state of its open pull request, no deploy, and its
+ * place in the feature is merged. Reads GitHub for the few candidates; idempotent, a failed read changes nothing.
+ */
+export async function healFeatureMergedTasks(): Promise<number[]> {
+  if (config.isPreview || config.environment !== 'production') return [];
+  const fixed: number[] = [];
+  for (const c of await mergedTasksInOpenFeatures()) {
+    try {
+      const t = await getTask(c.taskId); const r = await getRelease(c.releaseId);
+      const project = t ? await getProject(t.projectId) : null;
+      if (!t || !r || !project) continue;
+      const pulls = await github.pullsFromBranch(repoOf(project), t.branch);
+      if (!pulls || !wronglyMergedIntoFeature(t, r, pulls, project.defaultBranch, r.branch)) continue;
+      const hit = pulls.find((p) => p.merged && p.base === r.branch)!;
+      await updateTask(t.id, {
+        state: 'pr_open', prodState: null, prodStateAt: null, prodQueuedAt: null, prodRunUrl: null, deploySha: null, prodMergeSha: null, prNumber: hit.number, prUrl: hit.url,
+        lastNote: `Merged into feature #${r.number}, not into ${project.defaultBranch}: it is In feature, and goes live when the feature does.`,
+      });
+      const rt = await getReleaseTask(t.id);
+      if (rt && rt.state !== 'in_feature') await setReleaseTaskState(t.id, 'in_feature', hit.mergeSha);
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', taskId: t.id, body: `${t.ref} was shown as Live but is only merged into this feature. Corrected.` });
+      fixed.push(t.id);
+    } catch (err) { console.error(`merged-into-feature check of task ${c.taskId} failed`, err); }
+  }
+  return fixed;
 }

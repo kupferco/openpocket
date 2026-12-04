@@ -276,3 +276,27 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
   }
   return changed ? `?${q.toString()}` : null;
 }
+
+// ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
+/** The one name of the category (the owner may rename it here). */
+export const STALE_LABEL = 'Stale';
+export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+/**
+ * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
+ * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ */
+export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+
+/**
+ * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)
+ * only puts the task In feature. An unknown base reads as the default branch, as before.
+ */
+export const mergedIntoDefault = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && (!pr.base || pr.base === defaultBranch);
+export const mergedIntoOtherBranch = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && !!pr.base && pr.base !== defaultBranch;
+
+/** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
+export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
+  t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));
