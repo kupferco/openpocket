@@ -122,7 +122,7 @@ Few, bigger tasks. Workflow/deploy-config work and visual work are kept apart.
 Context: `docs/hosted-deployment.md` and plan #481 still describe two deployments and a Vercel proxy in front of Cloud Run.
 Assumed: Yes, replaced. The hosted-deployment doc is rewritten in task 4.
 Type: business
-Answer: _open_
+Answer: Yes, replaced. Plan #481's separate hosted instance and its free Vercel address are replaced by this one instance on openpocket.cloud. The hosted-deployment doc is rewritten in task 4.
 
 ### Q2. After you have claimed your account with GitHub, should the admin password stop working on the web?
 Context: Leaving a shared password login on an open instance is a way in that nobody audits.
