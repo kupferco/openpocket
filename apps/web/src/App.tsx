@@ -20,7 +20,7 @@ import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
-import { changedTasks, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
+import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
@@ -2412,7 +2412,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     task: (t) => commit(upsertTask(latest.current ?? [], t)),
     open: () => void load(),
   });
-  useVisiblePoll(() => void load());
+  useVisiblePoll(() => void load(), pollInterval(tasks));
   useEffect(() => setShown(PAGE), [scope, mode, stageFilter, project, kind, search, dir]);
   // A selection belongs to what is on screen: changing it clears the ticks.
   useEffect(() => setSelected([]), [scope, stageFilter, project, kind, search]);
