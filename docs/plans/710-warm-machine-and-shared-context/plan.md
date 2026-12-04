@@ -305,7 +305,7 @@ Answer: Yes to both, decided by the assistant on the owner's behalf. OP-F2 "Run 
 Context: If the repo is public or inside the free minutes, $0 may be right and cost is not the problem; if the figure is an under-estimate, the case for moving checks onto machines is stronger. Minutes are measured either way.
 Assumed: You paste the billing page's minutes and dollars once, and I treat the in-app dollar figure as unconfirmed until then.
 Type: business
-Answer: _open_
+Answer: No pasting and no one-off comparison. Usage and billing are separate things, and the UI shows both to the user: show the usage and show the billing. Billing figures come from the provider (e.g. GitHub's billing data), not from the in-app estimate.
 
 ### Q10. Should a warm slot keep dependencies for stacks other than npm, pnpm and yarn?
 Context: Python, Go and system packages need a declared install command (`warm` block); guessing is fragile. Only npm-like projects exist today in your account.
