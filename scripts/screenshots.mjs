@@ -44,10 +44,9 @@ const PASSWORD = 'screenshots';
 // What each state of a page means: the clicks that get the app there.
 // Stages: the desktop board shows every column at once; on a phone one column at a time, chosen by its tab.
 // Backlog and Live are scopes of the switch beside the Board / List tabs.
-const NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live'];
+const NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live'];
 const tab = async (page, re) => {
   const name = NAMES.find((n) => re.test(n)) ?? 'Needs action';
-  if (name === 'Backlog') { await page.getByRole('button', { name, exact: true }).click(); return; }
   if (name === 'Live') {
     await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
     await page.getByRole('tab', { name: 'List', exact: true }).click();
@@ -88,9 +87,8 @@ const STATES = {
     previewing: (p) => tab(p, /^Previewing/),
     // The list view: table on desktop, compact rows on a phone, with the stage filter row.
     list: async (p) => { await p.getByRole('tab', { name: 'List', exact: true }).click(); await p.getByRole('group', { name: 'Filter by stage' }).waitFor(); },
-    backlog: (p) => tab(p, /^Backlog/),
     // Phone: one column at a time; the stage tabs scroll sideways.
-    'phone-stage': async (p) => { if ((p.viewportSize()?.width ?? 1000) <= 700) await p.getByRole('tab', { name: /^Coding/ }).click(); },
+    'phone-stage': async (p) => { if ((p.viewportSize()?.width ?? 1000) <= 700) await p.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Coding/ }).click(); },
     // #527: a failed task whose cause is unknown offers "Find out what failed"; clicking it starts an investigate-only
     // agent run ("Agent is investigating…"). A failed task whose log names the cause says it once and offers Send back to fix.
     'find-out': async (p) => { await tab(p, /^Needs action/); await p.getByText('Switch the payment provider logo').first().click(); await p.getByRole('button', { name: 'Find out what failed' }).first().waitFor(); },
@@ -168,8 +166,8 @@ const STATES = {
   'mock-first-run-project': { default: async () => {} },
   // OP #558: the Features tab on the bakery's seeded feature.
   features: {
-    list: async (p) => { await p.getByRole('tab', { name: 'Features', exact: true }).click(); await p.locator('.ft-li').first().waitFor(); },
-    feature: async (p) => { await STATES.features.list(p); await p.locator('.ft-li').first().click(); await p.getByRole('region', { name: 'Progress' }).waitFor(); },
+    list: async (p) => { await p.getByRole('tab', { name: 'Features', exact: true }).click(); await p.locator('.ft .bd-table tbody tr[id^="feature-"]').first().waitFor(); },
+    feature: async (p) => { await STATES.features.list(p); await p.locator('.ft .bd-table tbody tr[id^="feature-"]').first().click(); await p.getByRole('region', { name: 'Progress' }).waitFor(); },
     'reason-sheet': async (p) => { await STATES.features.feature(p); await p.getByRole('button', { name: 'Approve into feature' }).first().click(); await p.getByRole('dialog').waitFor(); },
     // OP #672: the feature's own task table, Runs with, the Feature filter and a task row opening the existing task window.
     'task-table': async (p) => { await STATES.features.feature(p); await p.getByRole('group', { name: 'Stage' }).waitFor(); await p.addStyleTag({ content: FREEZE }); },

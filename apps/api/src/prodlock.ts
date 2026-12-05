@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // The prod lock must never depend on one report arriving (OP #647, part 1 of plan #645). Pure rules: when a batch or a
 // going-out feature is released from what GitHub says, the one plain "why it waits" line, the bounded blocked wait and
 // the Release-the-lock refusals. service.ts reads GitHub and the rows and calls these.
@@ -31,7 +32,7 @@ export interface WaitFacts {
 
 // One plain line for why an approved task is not deploying yet. Never "0 s".
 export function whyItWaits(f: WaitFacts): string {
-  if (f.blockedByTask !== null) return `Waiting for #${f.blockedByTask}'s deploy to finish`;
+  if (f.blockedByTask !== null) return `Waiting for ${idRef(f.blockedByTask)}'s deploy to finish`;
   if (f.blockedByFeature !== null) return `Waiting for feature #${f.blockedByFeature} to finish going out`;
   if (f.waitingForChecks) return 'Waiting for its checks to pass';
   if (f.batchStatus === 'open' && f.windowClosesAt !== null && f.windowClosesAt > f.now) return 'Waiting a few seconds for other approved tasks to join';
@@ -56,7 +57,7 @@ export const lockReleasedLine = (who: string): string => `${who} released the pr
 
 // OP #659: what holds the lock, said in the waiting line: which batch, which tasks, how long, in what state.
 export function lockHolderLine(h: { batchId: number; taskIds: number[]; status: string; since: number | null }, now: number): string {
-  const tasks = h.taskIds.length ? ` (${h.taskIds.map((id) => `#${id}`).join(', ')})` : '';
+  const tasks = h.taskIds.length ? ` (${h.taskIds.map((id) => idRef(id)).join(', ')})` : '';
   const mins = h.since === null ? null : Math.max(0, Math.floor((now - h.since) / 60_000));
   const how = h.status === 'stalled' ? 'has not reported' : h.status;
   return `Waiting for the prod lock: batch #${h.batchId}${tasks} is ${how}${mins === null ? '' : `, held for ${mins} min`}`;

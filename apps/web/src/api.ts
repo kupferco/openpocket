@@ -83,7 +83,7 @@ export interface Task {
   backlogReason?: string | null;
   waitReason?: string | null;
   // What it still waits for (never a live task), the same data and sentence the chat tools use (api/src/waits.ts).
-  waits?: { kind: 'deps' | 'deploy_after' | 'send_after'; items: { id: number; number: number; title: string; state: string }[]; total: number; reason: string | null; merged?: boolean } | null;
+  waits?: { kind: 'deps' | 'deploy_after' | 'send_after'; items: { id: number; number: number; ref?: string | null; title: string; state: string }[]; total: number; reason: string | null; merged?: boolean } | null;
   waitsLine?: string | null;
   autoWait?: string | null;
   exclusive?: boolean;
@@ -322,10 +322,12 @@ export type MachineStatus = 'online' | 'busy' | 'asleep' | 'offline' | 'disabled
 export interface Machine {
   id: number; name: string; kind: 'github_actions' | 'local_agent'; status: MachineStatus; disabled: boolean; capacity: number; running: number;
   authMode: 'subscription' | 'api_key'; allowApp: boolean; allowSimulator: boolean; allowBrowser: boolean; keepAvailable: boolean; autoRestart: boolean; allowedProjects: number[]; servesPreviews: boolean; previewProjects: number[]; previewMaxSlots: number;
+  // Warm slots (OP #720): the limits it keeps and what it holds per project (owner/name).
+  slots?: { perProject: number; diskGb: number; idleDays: number }; warm?: Record<string, { slots: number; usedAt: number | null; depsOk: boolean; bytes: number }>;
   // Claude model for runs on it (OP #536); null follows the project (Sonnet unless the project picked Opus).
   model?: 'sonnet' | 'opus' | null;
   // What the agent last reported about staying awake: on / off, and why not if it can't.
-  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null } | null;
+  awake: { state: 'on' | 'off' | 'unsupported'; reason: string | null; warning?: string | null; onBattery?: boolean | null; lidClosed?: boolean | null } | null;
   power: { state: string; reason: string | null } | null;
   lastRestart: { bootAt: string | null; agentStartedAt: string | null; service: string | null } | null;
   ownerName: string | null; paired: boolean; lastSeenAt: string | null; agentVersion: string | null;
@@ -426,7 +428,7 @@ const post = (path: string, body: Record<string, unknown> = {}) => call<Txt>(pat
 export const api = {
   // Features (OP #558).
   features: (projectId?: number) => call<import('../../api/src/featureapi').FeatureView[]>(`/features${projectId ? `?projectId=${projectId}` : ''}`),
-  feature: (id: number) => call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`),
+  feature: async (id: number) => { const d = await call<import('../../api/src/featureapi').FeatureDetail>(`/features/${id}`); for (const t of d.rows as unknown as Task[]) rememberRef(t.id, t.ref); return d; },
   featureCandidates: (projectId: number) => call<{ taskId: number; ref: string; title: string }[]>(`/features/candidates?projectId=${projectId}`),
   createFeature: (projectId: number, title: string, taskIds: number[] = []) => call<Txt & { id: number }>('/features', { method: 'POST', body: JSON.stringify({ projectId, title, taskIds }) }),
   featureAddTask: (id: number, taskId: number) => post(`/features/${id}/tasks`, { taskId }),
@@ -474,7 +476,7 @@ export const api = {
   retryPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/retry`, { method: 'POST' }),
   stopPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/stop`, { method: 'POST' }),
   resetPreviewData: (projectId: number) => call<{ ok: boolean; note: string }>(`/projects/${projectId}/reset-preview-data`, { method: 'POST', body: JSON.stringify({ confirm: true }) }),
-  updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { slotsPerProject?: number; slotDiskGb?: number; slotIdleDays?: number } & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   removeMachine: (id: number) => call<{ ok: true }>(`/machines/${id}`, { method: 'DELETE' }),
   placement: (projectId: number) => call<Placement>(`/projects/${projectId}/placement`),
   setPlacement: (projectId: number, p: { preset?: Preset; asleep?: AsleepChoice }) => call<Placement>(`/projects/${projectId}/placement`, { method: 'PUT', body: JSON.stringify(p) }),
@@ -576,8 +578,7 @@ export const api = {
   approveSchema: (id: number, code: string) => call<{ text: string }>(`/tasks/${id}/schema/approve`, { method: 'POST', body: JSON.stringify({ code }) }),
   markLive: (id: number, override = false) => call<{ text: string }>(`/tasks/${id}/mark-live`, { method: 'POST', body: JSON.stringify({ override }) }),
   stopDeploy: (id: number) => call<{ text: string }>(`/tasks/${id}/stop-deploy`, { method: 'POST' }),
-  bulk: (what: 'deploy' | 'send-back' | 'archive' | 'to-backlog', ids: number[]) => call<{ text: string; ids?: number[]; skipped?: { id: number; reason: string }[]; seconds?: number }>(`/bulk/${what}`, { method: 'POST', body: JSON.stringify({ ids }) }),
-  toBacklog: (id: number, reason?: string) => call<{ text: string }>(`/tasks/${id}/to-backlog`, { method: 'POST', body: JSON.stringify({ reason: reason?.trim() || undefined }) }),
+  bulk: (what: 'deploy' | 'send-back' | 'archive', ids: number[]) => call<{ text: string; ids?: number[]; skipped?: { id: number; reason: string }[]; seconds?: number }>(`/bulk/${what}`, { method: 'POST', body: JSON.stringify({ ids }) }),
   unarchiveTask: (id: number) => call<{ text: string }>(`/tasks/${id}/unarchive`, { method: 'POST' }),
   task: (id: number) => call<{ task: Task; request: TaskRequestInfo; activity: Activity[] }>(`/tasks/${id}`),
   taskDetails: (id: number) => call<{ text: string }>(`/tasks/${id}/details`),

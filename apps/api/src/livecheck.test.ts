@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { missingFromLive, missingNote } from './livecheck.js';
@@ -13,7 +14,7 @@ test('nothing missing, no sha, or a failed lookup flags nothing', async () => {
   assert.deepEqual(await missingFromLive('new', [{ id: 1, prodMergeSha: 'a' }], async () => { throw new Error('x'); }), []);
 });
 test('note names the tasks', () => {
-  assert.match(missingNote([3, 4]), /#3, #4.*are marked Live/);
+  assert.match(missingNote([3, 4]), /OP-3, OP-4.*are marked Live/);
 });
 
 import { readFileSync } from 'node:fs';

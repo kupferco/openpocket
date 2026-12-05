@@ -1,3 +1,4 @@
+import { taskLabel } from './taskref.js';
 import { getPrefs, shouldPush } from './notifyprefs.js';
 import { addActivity } from './repos/activity.js';
 import { config } from './config.js';
@@ -182,7 +183,7 @@ export async function makeSketchReal(ids: string[], extra = ''): Promise<Outcome
   for (const id of unique) {
     const s = await getSketch(id);
     if (!s) return fail(`There's no sketch ${id}.`);
-    if (s.state === 'made_real') return fail(`"${s.title}" was already made into task #${s.taskId ?? '?'}.`);
+    if (s.state === 'made_real') return fail(`"${s.title}" was already made into task ${taskLabel(s.taskId)}.`);
     list.push(s);
   }
   if (new Set(list.map((s) => s.projectId)).size > 1) return fail('Sketches from different projects can\'t become one task.');

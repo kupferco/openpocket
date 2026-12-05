@@ -436,7 +436,8 @@ export function BoardTour({ onView, onDone }: { onView: (v: BoardTourView) => vo
       const hasTasks = !!document.querySelector('[data-tour="task"]');
       if (!hasTasks && !document.querySelector('[data-tour="create-empty"]') && ++tries < 12) return;
       clearInterval(t);
-      const list = tourFor(hasTasks);
+      // The List/Board switch is hidden on phones, so its step is left out there.
+      const list = tourFor(hasTasks).filter((st) => !(st.target === 'views' && window.matchMedia('(max-width: 639px)').matches));
       setSteps(list); show(list, 0);
     }, 250);
     return () => clearInterval(t);

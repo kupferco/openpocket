@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCode, issueCode, memoryCodeStore, CODE_TTL_MS } from './codes.js';
@@ -76,7 +77,7 @@ test('the tool answer never contains the code; the push does', async (t) => {
   assert.equal(pushes[0]!.headers.Authorization, 'Bearer tk_1');
   assert.ok(pushes[0]!.url.endsWith('/secret-topic'));
   const title = decodeTitle(pushes[0]!.headers.Title!);
-  assert.match(title, /^#3 Shop: Code: \d{4}$/);
+  assert.match(title, /^OP-3 Shop: Code: \d{4}$/);
   assert.match(pushes[0]!.body, /prod deploy/);
   const code = /Code: (\d{4})/.exec(title)![1]!;
   assert.doesNotMatch(first!, /\d{4}/);

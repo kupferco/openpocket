@@ -25,6 +25,10 @@ export const NEEDS_HINT: Record<NeedsGroup, string> = {
 export const STUCK_ACTION = { key: 'retry_stuck', label: 'Retry', path: 'retry-stuck' } as const;
 export const isStuck = (t: { state: string; stuck?: { marked?: boolean } | null }): boolean => !!t.stuck?.marked && !['closed', 'backlog'].includes(t.state);
 
+// A task is never "in the Backlog": the task state `backlog` means "not started" and shows in Needs action. The FEATURE is what is
+// Backlog: it has at least one task and every one of them has not started (OP #733). Empty features are not Backlog. One rule, API and web.
+export const featureIsBacklog = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted === f.tasksTotal;
+
 export const CHIP_LABEL: Record<Chip, string> = { database: 'Database', code: 'Code', workflow: 'Workflow' };
 
 // What both the API row and the web task have in common, as plain fields.
@@ -175,7 +179,8 @@ export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }
 // "Approve into feature" and "Reject" are offered only when the task has finished building and waits for the owner's review: the
 // existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
 // no "Waiting for you". Screens and the server read these two; nothing else decides it.
-export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready';
+// Plans and diagnoses have no preview or checks to wait for: their own review stages (OP #714) count as ready for review.
+export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready' || t.statusKey === 'plan' || t.statusKey === 'diagnosis';
 
 export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
 export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {
@@ -275,3 +280,47 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
   }
   return changed ? `?${q.toString()}` : null;
 }
+
+// ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
+/** The one name of the category (the owner may rename it here). */
+export const STALE_LABEL = 'Stale';
+export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+/**
+ * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
+ * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ */
+export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+
+/**
+ * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)
+ * only puts the task In feature. An unknown base reads as the default branch, as before.
+ */
+export const mergedIntoDefault = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && (!pr.base || pr.base === defaultBranch);
+export const mergedIntoOtherBranch = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
+  pr.merged && !!pr.base && pr.base !== defaultBranch;
+
+/**
+ * OP #742: Active means work is happening. A feature with no task (closed or archived ones do not count) is not Active, and neither is
+ * one whose tasks have all not started (that is Backlog). A Live feature keeps its place until it is archived.
+ */
+export const featureHasWork = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted < f.tasksTotal;
+
+/** Days after which an untouched one-task feature counts as abandoned (OP #743). */
+export const ABANDONED_DAYS = 3;
+/**
+ * OP #743: an abandoned old planning or idea container: the feature's only task never started (no pull request, nothing merged) and
+ * was last updated more than 3 days ago. It counts as "not started", so its feature stays Backlog and never Active. Mirrors the SQL
+ * in `countReleaseTasks`.
+ */
+export const taskAbandoned = (t: { state: string; prNumber: number | null; updatedAt: string }, tasksInFeature: number, now = Date.now()): boolean =>
+  tasksInFeature === 1 && t.prNumber === null && ['backlog', 'awaiting', 'no_changes', 'failed', 'stopped'].includes(t.state)
+  && now - Date.parse(t.updatedAt) > ABANDONED_DAYS * 86_400_000;
+
+/** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
+export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
+  t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));
+
+// One way to name a task in a sentence a person reads (OP #745): its ref, never the internal id. See taskref.ts.
+export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref.js';

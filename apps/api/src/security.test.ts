@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memoryCodeStore } from './codes.js';
@@ -56,7 +57,7 @@ test('every task notification starts with the task number and project', () => {
   const statuses = ['Preview ready', 'Preview updated', 'Ready for review', 'Send back to fix', 'No changes', 'Failed to push', 'Follow-up updated', 'Database change waiting', 'Do it', 'Live in production', 'Deploy failed', 'Code: 1234'];
   for (const s of statuses) {
     const title = formatTitle({ project: 'Demo Ledger', taskId: 15, taskTitle: 'purchase evidence storage' }, s);
-    assert.equal(title, `#15 Demo Ledger: ${s}`);
+    assert.equal(title, `OP-15 Demo Ledger: ${s}`);
   }
   assert.equal(formatTitle({ project: 'Shop' }, 'Deploy failed'), 'Shop — Deploy failed');
 });

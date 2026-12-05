@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 import { holdsFiles, effectiveFiles, overlapsOf, workingOn, type Overlap } from './filetrack.js';
 import { overlapNote } from './overlap.js';
 import { isRunning, overlapTiming } from './filemeasure.js';
@@ -87,6 +88,6 @@ export function fileLines(v: TaskFileView, full: boolean): string[] {
       out.push(`Files${src}:\n${v.files.map((f) => `- ${f.path} (${tag(f)}${f.at ? `, ${f.at}` : ''})`).join('\n')}`);
     } else out.push(`Working on${src}: ${v.workingOn}`);
   }
-  if (v.overlaps.length) out.push(`Overlaps: ${v.overlaps.map((o) => `task ${o.taskId} (${o.shared.slice(0, full ? 50 : 3).join(', ')}${!full && o.shared.length > 3 ? ` and ${o.shared.length - 3} more` : ''})`).join('; ')}.`);
+  if (v.overlaps.length) out.push(`Overlaps: ${v.overlaps.map((o) => `${idRef(o.taskId)} (${o.shared.slice(0, full ? 50 : 3).join(', ')}${!full && o.shared.length > 3 ? ` and ${o.shared.length - 3} more` : ''})`).join('; ')}.`);
   return out;
 }
