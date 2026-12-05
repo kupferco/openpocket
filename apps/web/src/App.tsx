@@ -29,6 +29,7 @@ import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLiv
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
+import { UsageMeter } from './UsageRings';
 import { bannerLevel, DISMISS_KEY, dismissToken, isDismissed } from './usagedismiss';
 import { MachinesPage } from './Machines';
 import { MachineRunLine, RunLogPage } from './RunLog';
@@ -2870,6 +2871,7 @@ function AppInner() {
           </>
         ) : undefined}
         action={tab === 'tasks' ? <button type="button" className="bd-new" data-tour="create" aria-label={onFeatures ? 'New feature' : 'New task'} onClick={() => (onFeatures ? setNewFeature((n) => n + 1) : setNewTask((n) => n + 1))}><Icon n="plus" size={16} /><span className="bd-new-t">{onFeatures ? 'New feature' : 'New task'}</span></button> : undefined}
+        usage={<UsageMeter onOpenPage={() => { setAdminOpen(true); setAdminSection('usage'); setAdminKey((k) => k + 1); go('admin'); }} />}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
       <FeatureNav.Provider value={featureNav}>
