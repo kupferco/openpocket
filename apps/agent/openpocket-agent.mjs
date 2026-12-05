@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.3';
+export const VERSION = '1.9.4';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -90,6 +90,15 @@ export function parseHost(hostHeader, domain) {
   const f = /^f(\d{1,8})--([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(first);
   if (f) return { kind: 'version', label: f[2], number: FEATURE_BASE + Number(f[1]) };
   return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(first) ? { kind: 'switcher', label: first } : null;
+}
+// OP #726: the address OpenPocket now answers on. The heartbeat carries `serverUrl`; the agent follows it only to another
+// https address (never to http, a bare path or anything with credentials), so a moved instance keeps its machines without re-pairing.
+export function followServerUrl(current, advertised) {
+  if (typeof advertised !== 'string' || !advertised) return null;
+  let u; try { u = new URL(advertised); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return null;
+  const next = u.origin;
+  return next === String(current || '').replace(/\/$/, '') ? null : next;
 }
 export const safePath = (p) => (typeof p === 'string' && /^\/(?!\/)[^\s\\]*$/.test(p) ? p : null);
 // noindex on everything; a version may be framed by its switcher and by OpenPocket only. The app's own frame blockers go.
@@ -984,6 +993,11 @@ class Agent {
     let hb;
     try { hb = await this.api.call('/heartbeat', { method: 'POST', body }); } catch (err) { this.opens.unshift(...opens); throw err; }
     this.capacity = hb.capacity ?? this.capacity;
+    const moved = followServerUrl(this.cfg.url, hb.serverUrl);
+    if (moved) {
+      log(`OpenPocket moved from ${this.cfg.url} to ${moved}; following it.`);
+      this.cfg.url = moved; this.api = new Api(moved, this.cfg.credential); saveConfig(this.cfg);
+    }
     if (hb.settings) { this.settings = hb.settings; try { writeFileSync(SETTINGS, JSON.stringify(hb.settings)); } catch { /* read-only home */ } }
     this.disabled = !!hb.disabled;
     this.readSleepFacts();
