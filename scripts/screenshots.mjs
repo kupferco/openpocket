@@ -88,7 +88,7 @@ const STATES = {
     // The list view: table on desktop, compact rows on a phone, with the stage filter row.
     list: async (p) => { await p.getByRole('tab', { name: 'List', exact: true }).click(); await p.getByRole('group', { name: 'Filter by stage' }).waitFor(); },
     // Phone: one column at a time; the stage tabs scroll sideways.
-    'phone-stage': async (p) => { if ((p.viewportSize()?.width ?? 1000) <= 700) await p.getByRole('tab', { name: /^Coding/ }).click(); },
+    'phone-stage': async (p) => { if ((p.viewportSize()?.width ?? 1000) <= 700) await p.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Coding/ }).click(); },
     // #527: a failed task whose cause is unknown offers "Find out what failed"; clicking it starts an investigate-only
     // agent run ("Agent is investigating…"). A failed task whose log names the cause says it once and offers Send back to fix.
     'find-out': async (p) => { await tab(p, /^Needs action/); await p.getByText('Switch the payment provider logo').first().click(); await p.getByRole('button', { name: 'Find out what failed' }).first().waitFor(); },

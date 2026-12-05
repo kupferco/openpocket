@@ -102,9 +102,14 @@ const openAdmin = async (page, section) => {
 // Board stages (task 540): the desktop board shows every column at once; a phone shows one, chosen by its tab.
 // Live is a stage chip of the Active list.
 const STAGE_NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live'];
+// A phone has no List/Board tabs (OP #737): the list is all there is.
+const toList = async (page) => {
+  const tab = page.getByRole('tab', { name: 'List', exact: true });
+  if (await tab.count()) await tab.click();
+};
 const toLiveChip = async (page) => {
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-  await page.getByRole('tab', { name: 'List', exact: true }).click();
+  await toList(page);
   await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Live/ }).click();
 };
 // There is no All chip: forget the saved stage (keeping List / Board) so the default stage view (every stage) comes back.
@@ -140,7 +145,7 @@ const go = async (page, re) => {
   if (name === 'Live') { await toLiveChip(page); return; }
   // Live (a list) left the board, so stage names are reached from the board again.
   await toBoard(page);
-  if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('tab', { name: new RegExp('^' + name) }).click();
+  if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: new RegExp('^' + name) }).click();
 };
 const TASKS_SEL = '.tm-task, tr.click, .bd-row, .card.task, .tgroup';
 const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await page.getByRole('dialog').waitFor(); };
@@ -320,7 +325,8 @@ async function run() {
       deviceWidth = p.ctx.viewport.width;
       await page.waitForTimeout(100);
     } else {
-      await page.getByRole('tab', { name: /^Needs action/ }).waitFor();
+      // OP #737: a phone shows the plain list with stage chips, not stage tabs.
+      await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Needs action/ }).waitFor();
     }
     await noOverflow(page, `${tag} board`);
     await contrast(page, `${tag} board`);
@@ -417,14 +423,14 @@ async function run() {
     if (desktop && !(await page.getByRole('tab', { name: 'Board', exact: true }).isDisabled())) fail(`${tag}: Board must be disabled in Live`);
     if (desktop && (await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be selected in Live`);
     const boardAfter = desktop ? await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox() : null;
-    if (desktop && Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1) fail(`${tag}: the tabs jumped when Live was selected`);
+    if (desktop && (Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1)) fail(`${tag}: the tabs jumped when Live was selected`);
     await noOverflow(page, `${tag} tasks collapsed`);
     await contrast(page, `${tag} tasks collapsed`);
     await page.screenshot({ path: `${shots}${file}-tasks-collapsed.png` });
     await page.getByRole('group', { name: 'Show' }).waitFor();
     // The list: a table on desktop, compact rows on a phone, with the stage filter row.
     await leaveLive(page);
-    await page.getByRole('tab', { name: 'List', exact: true }).click();
+    await toList(page);
     await page.getByRole('group', { name: 'Filter by stage' }).waitFor();
     if (desktop && await page.locator('.bd-table th').allInnerTexts().then((t) => t.join() !== 'Task,Project,Feature,Stage,Status,Updated,Where,Type,Links')) fail(`${tag}: list columns are wrong`);
     await noOverflow(page, `${tag} list`);
@@ -496,7 +502,7 @@ async function run() {
       } }));
       await go(page, /^Coding/);
       // A Coding card: title, number and only the where / type / link chips (no stage chip, no status sentence).
-      const card = page.locator('.bd-card', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
+      const card = page.locator('.bd-card, .bd-row', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
       await card.waitFor();
       if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
@@ -892,7 +898,7 @@ async function firstRun(browser, p, theme, tag, file) {
 }
 
 // What the three changes do, clicked through once per device.
-const toTasks = async (page) => { if (await page.getByRole('dialog').count()) await closeDialog(page); if (await page.locator('.tm-adminm').count()) { const sub = page.locator('.tm-adminm .tm-backbtn', { hasText: 'Admin' }); if (await sub.count()) await sub.click(); await page.locator('.tm-adminm .tm-backbtn', { hasText: 'Tasks' }).click(); return; } const back = page.getByRole('button', { name: /Back to tasks/ }); if (await back.count()) await back.first().click(); if (await page.locator('.tm-adminm, .tm-sidelist').count() === 0 && await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).count() === 0) await page.locator('.tm-crumb').click(); };
+const toTasks = async (page) => { if (await page.getByRole('dialog').count()) await closeDialog(page); if (await page.locator('.tm-adminm').count()) { const sub = page.locator('.tm-adminm .tm-backbtn', { hasText: 'Admin' }); if (await sub.count()) await sub.click(); await page.locator('.tm-adminm .tm-backbtn', { hasText: 'Tasks' }).click({ timeout: 5000 }).catch(async (e) => { console.log('DEBUG', (await page.locator('.tm-adminm').first().innerHTML()).slice(0, 1500), page.url()); throw e; }); return; } const back = page.getByRole('button', { name: /Back to tasks/ }); if (await back.count()) await back.first().click(); if (await page.locator('.tm-adminm, .tm-sidelist').count() === 0 && await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).count() === 0) await page.locator('.tm-crumb').click(); };
 async function behaviour(page, name) {
   // "View history (n rounds)" opens History on that task only, one row per round.
   await toTasks(page);
@@ -980,7 +986,7 @@ async function behaviour(page, name) {
   // The stage filter is remembered: pick a pill, reload, and again after a trip to Admin.
   await toTasks(page);
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-  await page.getByRole('tab', { name: 'List', exact: true }).click();
+  await toList(page);
   const pills = page.getByRole('group', { name: 'Filter by stage' });
   await pills.waitFor({ timeout: 10000 }).catch(() => fail(`${name}: stage filter pills missing`));
   if (await pills.count()) {
