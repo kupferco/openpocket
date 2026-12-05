@@ -106,6 +106,7 @@ export function MachinesPage() {
 
       <section className="card" aria-labelledby="m-place">
         <h2 id="m-place">Where each project runs</h2>
+        <p className="muted small">The same choice is in each project: Admin → Projects → General → Where tasks run.</p>
         {projects.length === 0 ? <p className="muted">No projects yet.</p> : projects.map((p) => <PlacementRow key={p.id} project={p} />)}
       </section>
     </div>
