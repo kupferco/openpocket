@@ -183,6 +183,8 @@ export interface ChecksSummary {
   deploy: string | null;
   // The cancelled Deploy run to re-run when deploy is 'cancelled'.
   cancelledRunId: number | null;
+  // The failed Deploy run to re-run when deploy is 'failed' (cancelled or failed: the run a rebuild starts from).
+  failedRunId: number | null;
 }
 
 interface RawCheckRun {
@@ -277,6 +279,7 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
     pending: runs.filter((r) => !done(r)).map((r) => r.name),
     deploy,
     cancelledRunId: deploy === 'cancelled' ? (bad?.id ?? null) : null,
+    failedRunId: deploy === 'failed' ? (bad?.id ?? null) : null,
   };
 }
 
