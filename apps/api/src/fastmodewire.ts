@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 // Fast mode, the database and notification side (OP #557, plan #554 part 3). The rules are in fastmode.ts.
 // Per-task checks choice, the offline-machine prompt and its answer, and the sweep that asks once and lets a waiting task go on.
 import { pool } from './db.js';
@@ -28,7 +28,7 @@ export async function checksFor(task: Pick<Task, 'projectId' | 'checksChoice' | 
 /** The per-task choice (web chip, MCP `set_checks_mode`): full, cheap or none; null goes back to the project's mode. */
 export async function setChecksChoice(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (choice !== null && !isChecksMode(choice)) throw new Error('Pick full, cheap or none (or auto to follow the project).');
   if (['merged', 'closed'].includes(task.state)) throw new Error('That task is finished, so its checks can not change.');
   const next = choice as ChecksMode | null;
@@ -53,7 +53,7 @@ export async function offlinePrompt(task: Task): Promise<{ prompt: string; optio
 /** The answer to the prompt: for this round only (a new round asks again). Recorded in History. */
 export async function answerHostOffline(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (choice !== 'github' && choice !== 'wait') throw new Error('Answer "github" (use GitHub now) or "wait" (wait for the machine).');
   const h = await hostState(task.projectId);
   if (!h.served) throw new Error('No preview machine serves this project, so there is nothing to wait for.');
@@ -157,7 +157,7 @@ export async function startFailureView(tasks: Task[]): Promise<Map<number, Start
 /** The answer to the warning. Only a yes to GitHub moves the preview there: the PR gets the label and the pipeline builds it. */
 export async function answerStartFailure(taskId: number, choice: unknown): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (choice !== 'github' && choice !== 'machine' && choice !== 'approve') throw new Error('Answer "github" (build the preview on GitHub instead), "machine" (keep trying on the machine) or "approve" (approve without a preview).');
   const h = await hostState(task.projectId);
   if (choice === 'approve') {
@@ -166,7 +166,7 @@ export async function answerStartFailure(taskId: number, choice: unknown): Promi
     await addRound({ taskId: task.id, kind: 'machine', brief: startFailureHistory('approve', h.name ?? undefined), outcome: 'done' });
     const { refresh } = await import('./service.js');
     await refresh(task.id).catch(() => undefined);
-    return `#${task.number}: your choice to approve without a preview is recorded in History. The normal Approve and go-live options are available now.`;
+    return `${task.ref}: your choice to approve without a preview is recorded in History. The normal Approve and go-live options are available now.`;
   }
   if (!h.served) throw new Error('No preview machine serves this project, so there is nothing to choose.');
   await updateTask(task.id, { startFailureChoice: choice, startFailureRound: task.followups.length });

@@ -1,7 +1,7 @@
 import { createElement, useEffect, useState } from 'react';
 import { api } from './api';
 import { redirectToRefs, resolveTaskParam } from './links';
-import { rememberRef } from '../../api/src/taskref';
+import { idRef, rememberRef } from '../../api/src/taskref';
 
 // The 3D viewer page (/viewer?task=<id>&path=<file>). It loads the model through OpenPocket's
 // own file endpoint (session cookie, OpenPocket reads the private repo), so no token is in the URL.
@@ -40,7 +40,7 @@ export function Viewer() {
   return (
     <div className="viewer">
       <div className="row viewer-head">
-        {sketchMode ? <a href={`/sketch/${sketch}/${rev}`}>← Sketch</a> : <a href={`/?task=${encodeURIComponent(taskRef || String(task))}`}>← Task {taskRef || `#${task}`}</a>}
+        {sketchMode ? <a href={`/sketch/${sketch}/${rev}`}>← Sketch</a> : <a href={`/?task=${encodeURIComponent(taskRef || String(task))}`}>← Task {taskRef || idRef(Number(task))}</a>}
         <strong className="viewer-name">{(sketchMode ? name : path).split('/').pop()}</strong>
       </div>
       {!sketchMode && models.length > 1 && (

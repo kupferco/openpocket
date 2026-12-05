@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 // The one door to user-owned data for route handlers and MCP tools (OP T7).
 //
 // `scope(userId)` returns an object whose every method is limited to that user's
@@ -97,7 +97,7 @@ export function scope(userId: number, orgId?: number) {
   };
   const task = async (id: number): Promise<Task> => {
     const t = Number.isFinite(id) ? await getTask(id, userId, orgId) : null;
-    if (!t) throw new NotFound(`There's no task ${idRef(id)}.`);
+    if (!t) throw new NotFound(missingTask(id));
     return t;
   };
   const detectDatabase = async (taskId: number) => {

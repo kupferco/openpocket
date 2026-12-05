@@ -301,6 +301,26 @@ export const mergedIntoDefault = (pr: { merged: boolean; base?: string | null },
 export const mergedIntoOtherBranch = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
   pr.merged && !!pr.base && pr.base !== defaultBranch;
 
+/**
+ * OP #742: Active means work is happening. A feature with no task (closed or archived ones do not count) is not Active, and neither is
+ * one whose tasks have all not started (that is Backlog). A Live feature keeps its place until it is archived.
+ */
+export const featureHasWork = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted < f.tasksTotal;
+
+/** Days after which an untouched one-task feature counts as abandoned (OP #743). */
+export const ABANDONED_DAYS = 3;
+/**
+ * OP #743: an abandoned old planning or idea container: the feature's only task never started (no pull request, nothing merged) and
+ * was last updated more than 3 days ago. It counts as "not started", so its feature stays Backlog and never Active. Mirrors the SQL
+ * in `countReleaseTasks`.
+ */
+export const taskAbandoned = (t: { state: string; prNumber: number | null; updatedAt: string }, tasksInFeature: number, now = Date.now()): boolean =>
+  tasksInFeature === 1 && t.prNumber === null && ['backlog', 'awaiting', 'no_changes', 'failed', 'stopped'].includes(t.state)
+  && now - Date.parse(t.updatedAt) > ABANDONED_DAYS * 86_400_000;
+
 /** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
 export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
   t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));
+
+// One way to name a task in a sentence a person reads (OP #745): its ref, never the internal id. See taskref.ts.
+export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref.js';

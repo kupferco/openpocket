@@ -1,3 +1,4 @@
+import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { overlapNote } from './overlap.js';
@@ -8,12 +9,12 @@ test('no overlap gives no warning', () => {
 });
 
 test('names the other task and the shared file', () => {
-  assert.equal(overlapNote(['a.ts', 'b.ts'], [{ id: 51, files: ['b.ts'] }]), 'Touches files that task 51 is also changing (b.ts).');
+  assert.equal(overlapNote(['a.ts', 'b.ts'], [{ id: 51, files: ['b.ts'] }]), 'Touches files that OP-51 is also changing (b.ts).');
 });
 
 test('several tasks and several files', () => {
   const n = overlapNote(['a.ts', 'b.ts'], [{ id: 52, files: ['a.ts', 'b.ts'] }, { id: 51, files: ['a.ts'] }])!;
-  assert.match(n, /tasks 51 and 52 are also changing \(a\.ts, b\.ts\)/);
+  assert.match(n, /OP-51 and OP-52 are also changing \(a\.ts, b\.ts\)/);
 });
 
 import { WORKFLOW } from './onboard.js';

@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 import { pool } from './db.js';
 import { config } from './config.js';
 import * as github from './github.js';
@@ -151,7 +152,7 @@ export async function typicalAll(projectId: number): Promise<Record<string, numb
 /** The live read found something webhooks missed: say so in the log. */
 export async function logMissed(repo: string, taskId: number, sha: string | null, what: string): Promise<void> {
   console.warn(`webhook missed: task #${taskId} ${what}`);
-  await pool.query(`INSERT INTO webhook_log (event, action, repo, sha, result) VALUES ('live_read', 'missed', $1, $2, $3)`, [repo, sha, `task #${taskId}: ${what}`.slice(0, 300)]).catch(() => undefined);
+  await pool.query(`INSERT INTO webhook_log (event, action, repo, sha, result) VALUES ('live_read', 'missed', $1, $2, $3)`, [repo, sha, `task ${idRef(taskId)}: ${what}`.slice(0, 300)]).catch(() => undefined);
 }
 
 // ---- The sweep: repair the webhook by itself, say what still breaks the contract (once per change) -----------------

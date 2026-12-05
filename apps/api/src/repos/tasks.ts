@@ -1,4 +1,4 @@
-import { formatRef, rememberRef, type RefCandidate, type RefLookup } from '../taskref.js';
+import { formatRef, rememberRef, showRefs, type RefCandidate, type RefLookup } from '../taskref.js';
 import { whyItWaits } from '../prodlock.js';
 import { partsOf, substateOf, type Parts } from '../parts.js';
 import { resolveTaskApprovers } from './approvals.js';
@@ -528,9 +528,9 @@ function map(raw: Row): Task {
     scheduleInstruction: r.schedule_instruction,
     backlogPrevState: r.backlog_prev_state,
     backlogReason: r.backlog_reason,
-    overlap: r.overlap,
+    overlap: showRefs(r.overlap),
     overlapWith: r.overlap_with ?? [],
-    conflictWith: r.conflict_with,
+    conflictWith: showRefs(r.conflict_with),
     exclusive: r.exclusive,
     exclusiveOff: r.exclusive_off,
     settlePush: r.settle_push,

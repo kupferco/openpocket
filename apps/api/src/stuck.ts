@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Stuck safety net (milestone R-C of task #420, plan #366 decision 8). Fix at the source first: every finish is reported by an
 // event. This is the net underneath: every 10 minutes, a task whose stage has not changed for 20 minutes past its deadline is a
 // BUG (a named event never came). One quiet safe retry, then Needs action "Stuck: <what>" with one button and a push.
@@ -121,7 +122,7 @@ function catchFor(t: StuckInput, whatKey: string, deadlineKey: DeadlineKey | nul
 
 /** The bug line logged for a catch: names the missing event. */
 export function bugLine(c: Catch): string {
-  return `BUG: task #${c.taskId} stuck in ${c.state}${c.deadlineKey ? ` past ${c.deadlineKey}` : ''} (${c.overdueMinutes} min over): ${c.missingEvent ? `the event ${c.missingEvent} never arrived` : 'no event named'}; ${c.what}`;
+  return `BUG: task ${idRef(c.taskId)} stuck in ${c.state}${c.deadlineKey ? ` past ${c.deadlineKey}` : ''} (${c.overdueMinutes} min over): ${c.missingEvent ? `the event ${c.missingEvent} never arrived` : 'no event named'}; ${c.what}`;
 }
 
 export interface StuckRecord { what: string; missingEvent: string | null; state: string; since: string; retriedAt: string | null; /** Shown to the owner (Needs action). Before that the record only remembers the quiet retry. */ marked: boolean; button: string }

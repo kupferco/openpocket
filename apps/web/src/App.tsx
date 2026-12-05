@@ -2553,7 +2553,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     if (viewOf(t, t0) !== 'awaiting' || !w || !w.items.length) return statusDetail(t, t0);
     const lead = w.kind === 'deploy_after' ? 'Approved, deploys after' : w.kind === 'send_after' ? 'Follow-up waits for' : 'Waits for';
     return <>{lead} {w.items.map((i, k) => (
-      <span key={i.id}>{k > 0 && '; '}<button type="button" className="linkbtn waitlink" onClick={(e) => { e.stopPropagation(); setSearch(idRef(i.id)); }}>{idRef(i.id)}</button>{i.title && ` ${i.title}`}, {i.state.toLowerCase()}</span>
+      <span key={i.id}>{k > 0 && '; '}<button type="button" className="linkbtn waitlink" onClick={(e) => { e.stopPropagation(); setSearch(i.ref || idRef(i.id)); }}>{i.ref || idRef(i.id)}</button>{i.title && ` ${i.title}`}, {i.state.toLowerCase()}</span>
     ))}{w.total > w.items.length && ` +${w.total - w.items.length} more`}{w.merged && ' to be merged'}</>;
   };
   const statusBlock = (t: Task, withStage = false) => (

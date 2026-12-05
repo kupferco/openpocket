@@ -36,7 +36,7 @@ async function removeOldHook(p: Project): Promise<string | null> {
 }
 
 export const defaultMoveDeps: MoveDeps = {
-  tasks: async (projectId) => (await listTasks({ projectId, limit: 5000 })).map((t) => ({ id: t.id, number: t.number, state: t.state, prodState: t.prodState, runActive: t.runActive })),
+  tasks: async (projectId) => (await listTasks({ projectId, limit: 5000 })).map((t) => ({ id: t.id, ref: t.ref, number: t.number, state: t.state, prodState: t.prodState, runActive: t.runActive })),
   repoInfo: (repo) => github.getRepo(repo),
   existing: (repo) => findProjectByRepo(repo.owner, repo.name),
   onboard: (repo, extra) => onboard(repo, extra),

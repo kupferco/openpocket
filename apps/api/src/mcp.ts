@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef, missingTask, refOrId } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
 import { TASK_GROUPS, GROUP_LABEL, PAGE_SIZE, UNFILTERED_LIMIT, groupOf, groupCounts, type TaskGroup } from './taskgroups.js';
 import { cleanComment, commentsText } from './comments.js';
@@ -58,7 +58,7 @@ async function resolveTask(
   keep: (t: Task) => boolean = () => true,
   none = 'No tasks in progress',
 ): Promise<Task | string> {
-  if (taskId) return (await sc.tasks.get(taskId)) ?? `There's no task ${idRef(taskId)}.`;
+  if (taskId) return (await sc.tasks.get(taskId)) ?? missingTask(taskId);
   const p = project ? await sc.projects.find(project) : null;
   if (project && !p) return `I don't know a project called "${project}".`;
   const active = (await sc.tasks.list({ projectId: p?.id, activeOnly: true, limit: 1000 })).filter(keep);
@@ -667,7 +667,7 @@ function build(sc: Scope): McpServer {
     },
     async ({ task_id, reason }) => {
       const t = await sc.tasks.get(task_id);
-      if (!t) return text(`There's no task ${idRef(task_id)}.`);
+      if (!t) return text(missingTask(task_id));
       await sc.tasks.update(task_id, { autoWait: reason?.trim() || null });
       return text(reason?.trim() ? `${idRef(task_id)} is Awaiting: ${reason.trim()}` : `${idRef(task_id)} is back to its normal stage.`);
     },
@@ -1107,7 +1107,7 @@ function build(sc: Scope): McpServer {
     async ({ task_id, text: body }) => {
       try {
         const c = await sc.comments.add(task_id, cleanComment(body), 'voice');
-        return text(`Added a comment to task #${task_id}. It starts nothing; the next run will see it. (comment #${c.id})`);
+        return text(`Added a comment to ${idRef(task_id)}. It starts nothing; the next run will see it.`);
       } catch (err) {
         return text(`Couldn't add the comment: ${(err as Error).message}`);
       }
@@ -1163,7 +1163,7 @@ function build(sc: Scope): McpServer {
       if (s.task.overlap) extra.unshift(`Heads up: ${s.task.overlap}`);
       const fv = await sc.files.view(s.task.id).catch(() => null);
       if (fv) extra.unshift(...fileLines(fv, false));
-      if (s.task.planTaskId) extra.unshift(`Plan #${s.task.planTaskId}${s.task.effortEstimate != null ? `, effort ${s.task.effortEstimate}/100` : ''}`);
+      if (s.task.planTaskId) extra.unshift(`Plan ${idRef(s.task.planTaskId)}${s.task.effortEstimate != null ? `, effort ${s.task.effortEstimate}/100` : ''}`);
       if (s.task.conflictWith && s.task.failure?.category === 'conflict') extra.unshift(s.task.conflictWith);
       if (mediaLine) extra.unshift(mediaLine);
       const ownerComments = commentsText(await sc.comments.list(s.task.id));
@@ -1579,7 +1579,7 @@ function build(sc: Scope): McpServer {
       const found = await resolveTask(sc, task_id, project);
       if (typeof found === 'string') return text(found);
       const p = await sc.projects.get(found.projectId);
-      if (!p) return text(`The project of task #${found.id} is gone.`);
+      if (!p) return text(`The project of ${refOrId(found)} is gone.`);
       try {
         const details = await taskDetails({ owner: p.repoOwner, name: p.repoName }, found, { job });
         const asked = formatRequests(await sc.requests.get(found.id));

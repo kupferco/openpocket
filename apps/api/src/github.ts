@@ -1130,3 +1130,13 @@ export async function activeRunsOnSha(repo: Repo, sha: string): Promise<RunInfo[
   if (status !== 200) return [];
   return body.workflow_runs.filter((r) => r.status !== 'completed').map(toInfo);
 }
+
+/** The first failed job of a run with its failed step, "browser: ui:check failed" (OP #744). Null when GitHub can not be read. */
+export async function failedJobLabel(repo: Repo, runId: number): Promise<string | null> {
+  const { status, body } = await gh<{ jobs: { name: string; conclusion: string | null; steps?: { name: string; conclusion: string | null }[] }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${runId}/jobs?per_page=100`);
+  if (status !== 200) return null;
+  const job = (body?.jobs ?? []).find((j) => j.conclusion === 'failure') ?? (body?.jobs ?? []).find((j) => j.conclusion === 'cancelled' || j.conclusion === 'timed_out');
+  if (!job) return null;
+  const step = (job.steps ?? []).find((s) => s.conclusion === 'failure');
+  return step ? `${job.name}: ${step.name} failed` : `${job.name} failed`;
+}
