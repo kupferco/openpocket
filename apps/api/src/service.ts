@@ -4086,24 +4086,32 @@ export async function deployReported(project: Project, r: DeployReport): Promise
 
 // A preview deploy that was cancelled with nothing newer to replace it: run
 // the same workflow run again. No coding session starts.
-export async function rerunPreview(taskId: number): Promise<string> {
+export async function rerunPreview(taskId: number): Promise<string> { return (await rebuildPreview(taskId)).message; }
+
+// The one way a preview is rebuilt, by hand or by autopilot (OP #728). `done` is false when nothing was started, so a caller never
+// records "re-ran the preview" for a no-op. Cancelled and FAILED deploys are re-run (before, a failed one was "not cancelled, nothing
+// to re-run" and stayed failed for ever); a missing or older-commit preview gets the label again so the pipeline builds the head.
+export async function rebuildPreview(taskId: number): Promise<{ done: boolean; message: string }> {
   const { task, project } = await loadTask(taskId);
   const repo = repoOf(project);
   const pr = await github.findPull(repo, task.branch);
-  if (!pr || pr.state !== 'open') return 'That task has no open pull request, so there is no preview to re-run.';
+  if (!pr || pr.state !== 'open') return { done: false, message: 'That task has no open pull request, so there is no preview to re-run.' };
   const ci = await github.checks(repo, pr.headSha);
+  const badRun = ci.deploy === 'cancelled' ? ci.cancelledRunId : ci.deploy === 'failed' ? ci.failedRunId : null;
+  if (badRun) {
+    if (!(await github.rerunRun(repo, badRun))) throw new Error("GitHub wouldn't re-run the deploy");
+    await updateTask(task.id, { previewDeploy: 'running', lastNote: `Preview deploy re-run after it ${ci.deploy === 'failed' ? 'failed' : 'was cancelled'}` });
+    return { done: true, message: 'The preview deploy is running again. I will tell you when the preview is ready.' };
+  }
   // OP #534: a preview task whose preview is from an older commit (or missing): put the op-preview label on again.
   // The pipeline then builds the preview of the head, reusing the checks that already passed on it.
-  if ((ci.deploy !== 'cancelled' || !ci.cancelledRunId) && task.needsPreview !== false && ci.deploy !== 'running' && (task.previewSha !== pr.headSha || !task.previewUrl) && !config.isPreview) {
+  if (task.needsPreview !== false && ci.deploy !== 'running' && (task.previewSha !== pr.headSha || !task.previewUrl) && !config.isPreview) {
     await github.removePullLabel(repo, pr.number, PREVIEW_ON_LABEL).catch(() => false);
     if (!(await github.addPullLabel(repo, pr.number, PREVIEW_ON_LABEL).catch(() => false))) throw new Error("GitHub wouldn't label the pull request");
     await updateTask(task.id, { previewLabel: PREVIEW_ON_LABEL, lastNote: 'Preview of the latest commit requested' });
-    return 'The preview of the latest commit is being built. I will tell you when it is ready.';
+    return { done: true, message: 'The preview of the latest commit is being built. I will tell you when it is ready.' };
   }
-  if (ci.deploy !== 'cancelled' || !ci.cancelledRunId) return 'The preview deploy is not cancelled, so there is nothing to re-run.';
-  if (!(await github.rerunRun(repo, ci.cancelledRunId))) throw new Error("GitHub wouldn't re-run the deploy");
-  await updateTask(task.id, { previewDeploy: 'running', lastNote: 'Preview deploy re-run after it was cancelled' });
-  return 'The preview deploy is running again. I will tell you when the preview is ready.';
+  return { done: false, message: ci.deploy === 'running' ? 'The preview is already being built.' : 'The preview is up to date, so there is nothing to re-run.' };
 }
 
 // OP #596: the person chose "Build the preview on GitHub instead" after a version failed to start on the machine. The label overrides
@@ -5079,6 +5087,7 @@ const toEngine = (t: Task): EngineTask => ({
   checks: t.checks, previewDeploy: t.previewDeploy, conflicts: t.conflicts, failure: t.failure, manual: !!t.manual,
   agentSteps: t.agentSteps, agentSafe: t.agentSafe, schemaWait: !!t.schemaWait, depBlock: t.depBlock, followups: t.followups.length,
   kind: t.kind, kindAlso: t.kindAlso, changeType: t.changeType, riskScore: t.riskScore, approved: !!t.autopilotApprovedAt,
+  previewStale: t.status.key === 'nopreview' && t.needsPreview !== false && t.state !== 'merged',
 });
 
 const ACTION_BRIEF: Record<AutoAction, string> = {
@@ -5104,7 +5113,7 @@ export async function runAutopilot(): Promise<number> {
       try {
         if (v.action === 'send_back') await continueTask(t.id, v.brief!, [], 'auto');
         else if (v.action === 'rerun_checks') await rerunFailedChecks(t.id, 'auto');
-        else if (v.action === 'rerun_preview') await rerunPreview(t.id);
+        else if (v.action === 'rerun_preview') { const r = await rebuildPreview(t.id); if (!r.done) throw new Error(r.message); }
         else if (v.action === 'approve') {
           await updateTask(t.id, { autopilotApprovedAt: new Date().toISOString(), lastNote: 'Approved by autopilot' });
           // The driver acts only through the machine: the same move the owner's "go live" makes, judged by the table.
