@@ -2,6 +2,7 @@
 // Pure rules. The screen only reads what these return; featureapi.ts feeds them facts from the database and GitHub.
 import { pathsOverlap } from './filetrack.js';
 import type { ReleaseState } from './releases.js';
+import { pickChecks, type RunFact } from './featurechecks.js';
 
 /** What the feature is doing on its way out, from `releases.state` + `releases.prod_state` + the queue. null = nothing to say (Building, Live). */
 export type GoingOutKind = 'checking' | 'waiting' | 'deploying' | 'failed';
@@ -168,16 +169,11 @@ export function frontOfQueue(asked: (string | null)[], now: number): Date {
 // OP #740: the Approve button looks ready only when the feature's checks passed. One rule, read by the API and drawn by the web.
 export type ChecksState = 'running' | 'passed' | 'failed' | 'none';
 
-export interface RunFact { status: string; conclusion: string | null; url: string | null }
 
-/** The feature branch's checks from its GitHub runs: any failure wins, then anything unfinished, else passed; no runs = none. */
+/** The feature branch's checks from its GitHub runs (the rule lives in featurechecks.ts, OP #744). */
 export function checksStateOf(runs: RunFact[] | null): { state: ChecksState; url: string | null } {
-  if (!runs || runs.length === 0) return { state: 'none', url: null };
-  const bad = runs.find((r) => r.status === 'completed' && r.conclusion !== null && !['success', 'skipped', 'neutral'].includes(r.conclusion));
-  if (bad) return { state: 'failed', url: bad.url };
-  const active = runs.find((r) => r.status !== 'completed');
-  if (active) return { state: 'running', url: active.url };
-  return { state: 'passed', url: runs[0]!.url };
+  const { state, run } = pickChecks(runs);
+  return { state, url: run?.url ?? null };
 }
 
 export interface ApproveButton {
