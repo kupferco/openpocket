@@ -95,7 +95,8 @@
       "path": "/",
       "nav": "Usage",
       "states": [
-        "default"
+        "default",
+        "table"
       ]
     },
     {
