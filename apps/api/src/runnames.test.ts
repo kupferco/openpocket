@@ -38,3 +38,9 @@ test('an app that has the previous run-name gets the current one; its own is kep
   assert.equal(withRunName('name: X\nrun-name: mine\n'), null);
   assert.ok(withRunName('name: X\n')!.includes(cur));
 });
+
+test('a pull-request run says Preview only when it builds one', () => {
+  const e = deployRunName();
+  assert.ok(e.includes(`contains(github.event.pull_request.labels.*.name, 'op-preview') && 'Preview' || 'Checks'`));
+  assert.ok(!e.includes(`'Cleanup' || 'Preview'`));
+});

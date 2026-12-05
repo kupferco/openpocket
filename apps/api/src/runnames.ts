@@ -47,7 +47,10 @@ export function deployRunName(): string {
   const taskMsg = `contains(${msg}, 'OpenPocket #')`;
   const pull = `github.event_name == 'pull_request'`;
   const push = `github.event_name == 'push'`;
-  const verb = `github.event.action == 'closed' && 'Cleanup' || 'Preview'`;
+  // What a pull-request run does, said once for every workflow: it builds a preview only for a PR carrying the op-preview
+  // label (previewrule.ts: the label is the task's preview setting, and the pipeline's `visual` job follows it); a closed PR
+  // is Cleanup; everything else (review, workflow, planning, diagnosis, database, docs, no label) only runs the checks.
+  const verb = `github.event.action == 'closed' && 'Cleanup' || contains(github.event.pull_request.labels.*.name, 'op-preview') && 'Preview' || 'Checks'`;
   const where = `github.ref_name == 'main' && 'Prod deploy' || github.ref_name == 'staging' && 'Staging deploy' || 'Deploy'`;
   return (
     `\${{ ${pull} && ${isFeaturePr} && format('{0} · {1}', ${verb}, ${pr}) ` +
