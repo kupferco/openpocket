@@ -72,7 +72,7 @@ export function assertEnv(mode: Mode, env: Env): void {
 // `users` the ids of the users that exist. Returns true when the mode should be written.
 export function databaseModeProblem(mode: Mode, recorded: Mode | null, userIds: number[]): string | null {
   if (recorded && recorded !== mode) {
-    return `This database was set up as a ${recorded} instance, and OPENPOCKET_MODE is ${mode}. Use a separate database for each deployment; the mode cannot be switched by setting the environment variable.`;
+    return `This database was set up as a ${recorded} instance, and OPENPOCKET_MODE is ${mode}. Use a separate database for each deployment; the mode cannot be switched by setting the environment variable (a single database is converted to multi only by the one-time conversion, docs/convert-to-multi.md).`;
   }
   if (mode === 'single' && userIds.some((id) => id !== 1)) {
     return 'This database has more than one user, so it belongs to a hosted instance and cannot run in single mode.';

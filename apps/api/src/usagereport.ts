@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // The Usage page and the voice summary (plan #325 part 3). Counts agent work only: what each run reported.
 import { pool } from './db.js';
 import { usageByCoder, usageByDay, usageByMachine, usageByModel, usageGrouped, usageTotals, type CoderUsage, type MachineUsage, type ModelUsage, type UsageGroup, type UsageRow } from './repos/usage.js';
@@ -94,7 +95,7 @@ export async function usageReport(now: Date = new Date()): Promise<UsageReport> 
     limit: { usd: DEFAULT_MONTHLY_LIMIT_USD, usedUsd: month.costUsd, percent: Math.round(percent * 10) / 10, level: percent >= 100 ? 'over' : percent >= 80 ? 'warn80' : 'ok' },
     days: [...byDay.values()],
     projects: (await usageGrouped('project', startOfMonth(now))).map((g) => ({ ...g, name: projects.find((p) => p.id === g.id)?.name ?? `Project ${g.id}` })),
-    tasks: grouped.map((g) => ({ ...g, title: String(titles.rows.find((t) => Number(t.id) === g.id)?.title ?? `Task ${g.id}`) })),
+    tasks: grouped.map((g) => ({ ...g, title: String(titles.rows.find((t) => Number(t.id) === g.id)?.title ?? idRef(g.id)) })),
     actions: await actionsReport(now).catch(() => null),
     machines: await machineUsage(now),
     coders: coderLines(await usageByCoder(startOfMonth(now))),

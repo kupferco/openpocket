@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Diagnosis tasks (plan #510): the session investigates and changes nothing. Pure rules: the brief text, the one folder it may write,
 // the path check, and the reader for the findings document. No workflow, no UI here.
 //
@@ -168,7 +169,7 @@ export interface FixBriefInput { taskId: number; title: string; path: string | n
 export function fixTaskBrief(i: FixBriefInput): string {
   const rootCause = sections(i.text).get('Root cause') ?? '';
   return [
-    `Fix what diagnosis #${i.taskId} ("${i.title}") found.`,
+    `Fix what diagnosis ${idRef(i.taskId)} ("${i.title}") found.`,
     i.path ? `The findings are in \`${i.path}\` (on main once the diagnosis is merged, else on its branch).` : '',
     '',
     `Summary: ${i.summary || 'see the findings'}`,
@@ -187,5 +188,5 @@ export function diagnosisSpoken(number: number, i: { summary: string; confidence
   const sure = i.confidence === 'confirmed' ? "I'm sure" : i.confidence === 'likely' ? "I'm fairly sure" : i.confidence === 'guess' ? "I'm not sure" : "I'm not sure how sure it is";
   const sum = i.summary.replace(/\s+/g, ' ').trim();
   const first = sum.split(/(?<=[.!?])\s+/)[0] ?? sum;
-  return `Diagnosis ready for #${number}: ${first ? `${first} ` : ''}${sure}. ${i.fixes ? "Say 'fix it' to turn it into a task." : 'It lists no fixes; ask for more or close it.'}`;
+  return `Diagnosis ready for ${idRef(number)}: ${first ? `${first} ` : ''}${sure}. ${i.fixes ? "Say 'fix it' to turn it into a task." : 'It lists no fixes; ask for more or close it.'}`;
 }

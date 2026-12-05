@@ -117,7 +117,6 @@ const COMMON: Row[] = [
   ...row('awaiting', 'owner.unschedule', IDLE),
   ...row('awaiting', 'deploy_after.ready', ['prod_queued']),
   ...row('awaiting', 'send_after.ready', ['queued']),
-  ...row(['queued', 'pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'failed', 'stopped', 'no_changes'], 'owner.park', ['backlog']),
   ...row('queued', 'owner.park', ['awaiting']),
   ...row('queued', 'owner.choose_computer', ['awaiting_push']),
   ...row(['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'failed', 'stopped'], 'owner.schedule', ['awaiting']),

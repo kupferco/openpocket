@@ -1,3 +1,4 @@
+import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { afterBigRun, applyRunAnswer, capReached, initialProgress, nextStep, parseProgress, renderProgress, shouldHandOver, withProgress } from './bigrun.js';
@@ -51,7 +52,7 @@ test('the computer prompt names the branch, the steps and the push; the PR gets 
   const lines = stepSummaries(['OpenPocket #7: step 1: add a'], [{ n: 1, title: 'A' }, { n: 2, title: 'B' }]);
   assert.equal(lines[0], '- Step 1: A (add a)');
   assert.equal(lines[1], '- Step 2: B');
-  assert.match(computerPrBody(7, 5, lines), /plan #5/);
+  assert.match(computerPrBody(7, 5, lines), /plan OP-5/);
   assert.equal(hasPushedWork(0), false);
   assert.equal(hasPushedWork(3), true);
 });

@@ -1,4 +1,4 @@
-import { formatRef, rememberRef, type RefCandidate, type RefLookup } from '../taskref.js';
+import { formatRef, rememberRef, showRefs, type RefCandidate, type RefLookup } from '../taskref.js';
 import { whyItWaits } from '../prodlock.js';
 import { partsOf, substateOf, type Parts } from '../parts.js';
 import { resolveTaskApprovers } from './approvals.js';
@@ -528,9 +528,9 @@ function map(raw: Row): Task {
     scheduleInstruction: r.schedule_instruction,
     backlogPrevState: r.backlog_prev_state,
     backlogReason: r.backlog_reason,
-    overlap: r.overlap,
+    overlap: showRefs(r.overlap),
     overlapWith: r.overlap_with ?? [],
-    conflictWith: r.conflict_with,
+    conflictWith: showRefs(r.conflict_with),
     exclusive: r.exclusive,
     exclusiveOff: r.exclusive_off,
     settlePush: r.settle_push,
@@ -634,6 +634,14 @@ export async function getTask(id: number, userId?: number, orgId?: number): Prom
   }
   const { rows } = await pool.query<Row>(`${select} WHERE t.id = $1 AND ($2::bigint IS NULL OR t.user_id = $2)`, [id, userId ?? null]);
   return rows[0] ? map(rows[0]) : null;
+}
+
+/** Several tasks in one query (no per-task round trip), in the order of `ids`. Missing ones are left out. */
+export async function getTasksByIds(ids: number[]): Promise<Task[]> {
+  if (!ids.length) return [];
+  const { rows } = await pool.query<Row>(`${select} WHERE t.id = ANY($1::bigint[])`, [ids]);
+  const by = new Map(rows.map((r) => [Number(r.id), map(r)]));
+  return ids.flatMap((id) => { const t = by.get(id); return t ? [t] : []; });
 }
 
 export async function findTaskByBranch(owner: string, repo: string, branch: string): Promise<Task | null> {
@@ -850,7 +858,7 @@ export interface TaskPatch {
   lastNote?: string;
   notifiedAt?: Date;
   runActive?: boolean;
-  deploySha?: string;
+  deploySha?: string | null;
   prodState?: ProdState | null;
   prodRunUrl?: string | null;
   prodStateAt?: Date | null;

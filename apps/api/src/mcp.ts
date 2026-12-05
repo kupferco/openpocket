@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef, missingTask, refOrId } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
 import { TASK_GROUPS, GROUP_LABEL, PAGE_SIZE, UNFILTERED_LIMIT, groupOf, groupCounts, type TaskGroup } from './taskgroups.js';
 import { cleanComment, commentsText } from './comments.js';
@@ -58,7 +58,7 @@ async function resolveTask(
   keep: (t: Task) => boolean = () => true,
   none = 'No tasks in progress',
 ): Promise<Task | string> {
-  if (taskId) return (await sc.tasks.get(taskId)) ?? `There's no task ${idRef(taskId)}.`;
+  if (taskId) return (await sc.tasks.get(taskId)) ?? missingTask(taskId);
   const p = project ? await sc.projects.find(project) : null;
   if (project && !p) return `I don't know a project called "${project}".`;
   const active = (await sc.tasks.list({ projectId: p?.id, activeOnly: true, limit: 1000 })).filter(keep);
@@ -530,14 +530,14 @@ function build(sc: Scope): McpServer {
         'what to change, what done looks like, and anything decided in the conversation. The session sees nothing else. ' +
         'To send it now but start only after other tasks, pass depends_on: it is created as Awaiting and starts by itself ' +
         '(each entry is a task_id and a criterion: after_live, the default, or after_merged or after_ready). ' +
-        'To save it for later without starting, pass backlog: true; it waits in the Backlog (with its depends_on kept) until start_backlog_task. ' +
+        'To create it without starting, pass backlog: true; it is created not started, in Needs action inside its feature (depends_on kept), until start_backlog_task. ' +
         'Without either, it starts at once. Pass type: "planning" when the user wants a plan first: the session writes a plan document with open questions (answer them with answer_plan_question, then plan_to_tasks). Pass kind: "diagnosis" when something is broken and nobody knows why: the session only reads (code, GitHub runs, logs), changes nothing and writes findings; put what the user saw in symptom and when it began in since, and turn the findings into a fix with turn_diagnosis_into_task.',
       inputSchema: {
         project: z.string().describe('Project name or slug, e.g. "demo-ledger"'),
         title: z.string().describe('Short feature name, 3 to 6 words. Becomes the branch feat/<title>'),
         plan: z.string().describe('The full agreed brief for the coding session'),
         depends_on: depsSchema.optional(),
-        backlog: z.boolean().optional().describe('true = put it in the backlog instead of starting it'),
+        backlog: z.boolean().optional().describe('true = create it not started (Needs action) instead of starting it'),
         feature_id: featureIdArg().optional().describe('Put the task in this feature, by its ref like OP-F31 (see list_features). Without it the task gets a feature named after it (every task lives in a feature).'),
         type: z.enum(['change', 'planning']).optional().describe('Old name for kind: planning. Prefer kind.'),
         symptom: z.string().optional().describe('Only for kind diagnosis: what the owner saw, in their words'),
@@ -554,7 +554,7 @@ function build(sc: Scope): McpServer {
       try {
         const task = await sc.svc.startTask(p, title, plan, depends_on, backlog === true, type ?? 'change', kind, undefined, undefined, feature_id === undefined ? null : await sc.features.resolve(feature_id), { symptom, since });
         if (task.state === 'backlog') {
-          return text(`Added task ${task.ref} to the backlog on ${p.name}. It has not started${task.dependsOn.length ? `; when started it will wait for ${depsText(task.dependsOn)}` : ''}. Say "start task ${task.id}" to start it.`);
+          return text(`Added task ${task.ref} on ${p.name}, not started (Needs action)${task.dependsOn.length ? `; when started it will wait for ${depsText(task.dependsOn)}` : ''}. Say "start task ${task.id}" to start it.`);
         }
         if (task.state === 'awaiting') {
           return text(`Created task ${task.ref} on ${p.name}. ${task.waitReason ? `${task.waitReason} ` : ''}It is Awaiting ${depsText(task.dependsOn)} and starts by itself. You'll be notified when it does.`);
@@ -579,13 +579,13 @@ function build(sc: Scope): McpServer {
       title: 'Turn a diagnosis into a fix task',
       description:
         'When a diagnosis task has findings ready and the user says "fix it": makes one change task from the suggested fixes. ' +
-        'fixes lists the numbers of the suggested fixes to do (see task_status); leave it out for all of them. The task is put in the Backlog so it can be edited first; ' +
+        'fixes lists the numbers of the suggested fixes to do (see task_status); leave it out for all of them. The task is created not started (Needs action) so it can be edited first; ' +
         'pass start: true to start it now. Never call this on your own: the owner decides what gets built. Pass task_id, or a project for its one diagnosis.',
       inputSchema: {
         task_id: taskIdArg().optional(),
         project: z.string().optional(),
         fixes: z.array(z.number().int()).optional().describe('Numbers of the suggested fixes to do, e.g. [1, 2]'),
-        start: z.boolean().optional().describe('true = start it now instead of the Backlog'),
+        start: z.boolean().optional().describe('true = start it now instead of leaving it not started'),
       },
     },
     async ({ task_id, project, fixes, start }) => {
@@ -623,9 +623,9 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'start_backlog_task',
     {
-      title: 'Start a backlog task',
+      title: 'Start a not-started task',
       description:
-        'Start a task that was put in the backlog. A task parked with move_to_backlog returns to the stage it was in instead (no new run). If it has depends_on it becomes Awaiting and starts by itself when they are met; otherwise it starts now. ' +
+        'Start a task that was created not started (it sits in Needs action). If it has depends_on it becomes Awaiting and starts by itself when they are met; otherwise it starts now. ' +
         'To change the brief, title, project or dependencies first, pass them: they replace the old ones (an empty depends_on removes them). Pass edit_only: true to change without starting.',
       inputSchema: {
         task_id: taskIdArg(),
@@ -667,7 +667,7 @@ function build(sc: Scope): McpServer {
     },
     async ({ task_id, reason }) => {
       const t = await sc.tasks.get(task_id);
-      if (!t) return text(`There's no task ${idRef(task_id)}.`);
+      if (!t) return text(missingTask(task_id));
       await sc.tasks.update(task_id, { autoWait: reason?.trim() || null });
       return text(reason?.trim() ? `${idRef(task_id)} is Awaiting: ${reason.trim()}` : `${idRef(task_id)} is back to its normal stage.`);
     },
@@ -909,7 +909,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Close a task (a finished plan or diagnosis is merged)',
       description:
-        'For a PLANNING or DIAGNOSIS task that has finished (run done, checks passed): squash-merges its pull request into main (it only adds a document, so nothing deploys) and marks the task done. ' +
+        'For a PLANNING or DIAGNOSIS task that has finished (run done, checks passed): merges its pull request into the release branch of its feature (never main; the document reaches main when the feature does, nothing deploys now) and marks the task done. ' +
         'If plan questions are still open it refuses and says how many; ask the owner, then call again with confirm_open: true to merge with the assumed defaults. ' +
         'For every other task: close a task for good without merging it: its pull request is closed, a running session is stopped first, ' +
         'queued follow-ups are dropped, the task\'s preview is deleted (closing the PR does that) and the task is marked Closed. ' +
@@ -960,24 +960,6 @@ function build(sc: Scope): McpServer {
         return text(await sc.svc.goesLiveWith(task_id, fix_task_id));
       } catch (err) {
         return text(`Couldn't link it: ${(err as Error).message}`);
-      }
-    },
-  );
-
-  server.registerTool(
-    'move_to_backlog',
-    {
-      title: 'Move a task to the backlog',
-      description:
-        'Park an existing task in the Backlog so it leaves Needs action (for example a reminder you cannot act on yet). Allowed when nothing is running on it: no run, queued follow-ups or deploy; refused for merged, closed or awaiting tasks. ' +
-        'Branch, PR, preview and history are kept and the reason is shown. start_backlog_task brings it back to the stage it was in without starting a new coding run. Does not merge, deploy or close anything.',
-      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is parked, in a few words. Shown on the task.') },
-    },
-    async ({ task_id, reason }) => {
-      try {
-        return text(await sc.svc.moveToBacklog(task_id, reason));
-      } catch (err) {
-        return text(`Couldn't move it to the backlog: ${(err as Error).message}`);
       }
     },
   );
@@ -1117,7 +1099,7 @@ function build(sc: Scope): McpServer {
     {
       title: 'Add a comment to a task',
       description:
-        'Adds a plain note to a task in any stage (awaiting, backlog, needs action, working, live). It starts no run and changes nothing else; ' +
+        'Adds a plain note to a task in any stage (awaiting, not started, needs action, working, live). It starts no run and changes nothing else; ' +
         "the task's next run (first run or follow-up) gets the comments in its brief under \"Owner comments\". Use it for \"add a comment to task N: ...\". " +
         'To change what a task does, use continue_task instead.',
       inputSchema: { task_id: taskIdArg(), text: z.string() },
@@ -1125,7 +1107,7 @@ function build(sc: Scope): McpServer {
     async ({ task_id, text: body }) => {
       try {
         const c = await sc.comments.add(task_id, cleanComment(body), 'voice');
-        return text(`Added a comment to task #${task_id}. It starts nothing; the next run will see it. (comment #${c.id})`);
+        return text(`Added a comment to ${idRef(task_id)}. It starts nothing; the next run will see it.`);
       } catch (err) {
         return text(`Couldn't add the comment: ${(err as Error).message}`);
       }
@@ -1181,7 +1163,7 @@ function build(sc: Scope): McpServer {
       if (s.task.overlap) extra.unshift(`Heads up: ${s.task.overlap}`);
       const fv = await sc.files.view(s.task.id).catch(() => null);
       if (fv) extra.unshift(...fileLines(fv, false));
-      if (s.task.planTaskId) extra.unshift(`Plan #${s.task.planTaskId}${s.task.effortEstimate != null ? `, effort ${s.task.effortEstimate}/100` : ''}`);
+      if (s.task.planTaskId) extra.unshift(`Plan ${idRef(s.task.planTaskId)}${s.task.effortEstimate != null ? `, effort ${s.task.effortEstimate}/100` : ''}`);
       if (s.task.conflictWith && s.task.failure?.category === 'conflict') extra.unshift(s.task.conflictWith);
       if (mediaLine) extra.unshift(mediaLine);
       const ownerComments = commentsText(await sc.comments.list(s.task.id));
@@ -1597,7 +1579,7 @@ function build(sc: Scope): McpServer {
       const found = await resolveTask(sc, task_id, project);
       if (typeof found === 'string') return text(found);
       const p = await sc.projects.get(found.projectId);
-      if (!p) return text(`The project of task #${found.id} is gone.`);
+      if (!p) return text(`The project of ${refOrId(found)} is gone.`);
       try {
         const details = await taskDetails({ owner: p.repoOwner, name: p.repoName }, found, { job });
         const asked = formatRequests(await sc.requests.get(found.id));
@@ -1618,11 +1600,11 @@ function build(sc: Scope): McpServer {
     'list_tasks',
     {
       title: 'List tasks',
-      description: 'Tasks, with the total count per board group at the top (Needs action, In progress, Going live, Awaiting, Backlog, Paused, Live), using the same grouping as the board. With `group` or `active_only` every matching task is returned, whatever its age or number (never capped; over 50 it pages with `cursor`, the reply gives the next one). Without either, the 20 newest tasks, newest first, and the reply says how many more exist. To see everything the user must act on, call with group "needs_action". Optionally for one project or kinds. Each line shows its kind in brackets, its stage and, when it needs a decision from the user, what needs action, as a group in braces: Answer, Preview, Review, Database change, Workflow change or Do it.',
+      description: 'Tasks, with the total count per board group at the top (Needs action, In progress, Going live, Awaiting, Paused, Live), using the same grouping as the board. With `group` or `active_only` every matching task is returned, whatever its age or number (never capped; over 50 it pages with `cursor`, the reply gives the next one). Without either, the 20 newest tasks, newest first, and the reply says how many more exist. To see everything the user must act on, call with group "needs_action". Optionally for one project or kinds. Each line shows its kind in brackets, its stage and, when it needs a decision from the user, what needs action, as a group in braces: Answer, Preview, Review, Database change, Workflow change or Do it.',
       inputSchema: {
         project: z.string().optional(),
         active_only: z.boolean().optional().describe('Every task still open, any age'),
-        group: z.enum(TASK_GROUPS as [TaskGroup, ...TaskGroup[]]).optional().describe('Only this board group: needs_action, in_progress, deploying, awaiting, backlog, paused or live'),
+        group: z.enum(TASK_GROUPS as [TaskGroup, ...TaskGroup[]]).optional().describe('Only this board group: needs_action, in_progress, deploying, awaiting, paused or live'),
         cursor: z.number().int().optional().describe('From a previous reply, to read the next page'),
         kind: z.union([z.string(), z.array(z.string())]).optional().describe('Only these kinds: one or several of planning, diagnosis, preview, review, database, workflow or untracked (a list, or comma separated). Untracked are open pull requests opened outside OpenPocket.'),
       },

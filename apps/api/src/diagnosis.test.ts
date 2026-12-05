@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -171,14 +172,14 @@ test('#603 puts the symptom and since first', () => {
 test('#603 builds a fix brief naming the findings, the cause and only the picked fixes', () => {
   const f = parseFindings(doc);
   const b = fixTaskBrief({ taskId: 7, title: 'Exports slow', path: 'docs/diagnoses/7-x/findings.md', summary: f.summary, confidence: f.confidence, fixes: [f.fixes[1]!], text: doc });
-  assert.match(b, /diagnosis #7/);
+  assert.match(b, /diagnosis OP-7/);
   assert.match(b, /docs\/diagnoses\/7-x\/findings\.md/);
   assert.match(b, /The query scans the table/);
   assert.match(b, /2\. Page the export/);
   assert.doesNotMatch(b, /Add index/);
 });
 test('#603 speaks the result in one plain sentence each way', () => {
-  assert.match(diagnosisSpoken(7, { summary: 'Exports time out. More.', confidence: 'likely', fixes: 2 }), /^Diagnosis ready for #7: Exports time out\. I'm fairly sure\. Say 'fix it'/);
+  assert.match(diagnosisSpoken(7, { summary: 'Exports time out. More.', confidence: 'likely', fixes: 2 }), /^Diagnosis ready for OP-7: Exports time out\. I'm fairly sure\. Say 'fix it'/);
   assert.match(diagnosisSpoken(7, { summary: '', confidence: 'guess', fixes: 0 }), /not sure.*no fixes|lists no fixes/);
   assert.match(DIAGNOSIS_STARTED, /won't change anything/);
 });

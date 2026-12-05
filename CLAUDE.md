@@ -93,6 +93,12 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   defaults (deadlines in minutes, risk limit, autopilot choices, durable train, `notify_live` per user, default off); a missing or invalid value falls back to the
   default and logs. Risk limit, autopilot and the train switch are read and written through it but still stored in their old project columns. Nothing reads the
   deadlines or `notify_live` yet; settings change how long or how much, never which transition exists.
+- **One instance, converted from single to multi in place** (OP #725, part 1 of plan #690; `conversion.ts` pure rules, `conversionstore.ts`, `convert-cli.ts`, `docs/convert-to-multi.md`).
+  Starting a single database with `OPENPOCKET_MODE=multi` and `OWNER_GITHUB_LOGIN` converts it once at boot (`db.ts` `assertDatabaseMode`), in one transaction: mode row `multi` plus an
+  `instance_settings` `conversion` row (`converting`), checked inside the transaction (user 1 owns an org, every owned row is user 1's and has an org) and rolled back on any problem. Without the login or with other users it refuses and
+  changes nothing. The claim (`pgAppStore.upsertUser`): the first GitHub sign-in whose login is `OWNER_GITHUB_LOGIN` (and numeric id `OWNER_GITHUB_ID` when set) takes user 1 and stores `github_id`; everyone else is a new user.
+  After the claim the web password login is off (`/api/login` answers 403); `convert-cli recover` opens it for 30 minutes. Before the claim `convert-cli revert` goes back to single; after it only the backup. `convert-cli dry-run --copy`
+  runs everything on a database copy and rolls back. Per-user coding key and ntfy topic were already the multi-mode rule; the instance values stay refused there and are not carried over (the owner sets both after signing in).
 - **Organisations own everything** (OP #438, part 1 of plan #434; `orgs.ts`, `permissions.ts`, end of `schema.sql`). The owning unit is the org
   (never "tenant"; a workspace is a grouping inside an org, see the next entry). Every user always has one, made by a trigger on `users` (solo user = org of one, owner); `org_id` sits on projects
   and every owned table, filled by trigger from `user_id` and checked by a test. `user_id` still means "who did it". Projects are unique per

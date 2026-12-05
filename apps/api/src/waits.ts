@@ -1,9 +1,10 @@
 // What a waiting task still waits for, in one place: the Tasks screen (List and Board), task_status and list_tasks
 // all read this, so the wording never differs (OP #566). Pure.
 import { isLive, isMerged, type Dep } from './deps.js';
+import { idRef, refOf } from './taskref.js';
 
-export interface WaitTarget { id: number; number: number; title: string; state: string; prodState?: string | null; stage: string }
-export interface WaitItem { id: number; number: number; title: string; state: string }
+export interface WaitTarget { id: number; number: number; ref?: string | null; title: string; state: string; prodState?: string | null; stage: string }
+export interface WaitItem { id: number; number: number; ref?: string | null; title: string; state: string }
 export interface WaitsInfo {
   kind: 'deps' | 'deploy_after' | 'send_after';
   // Not yet live, closest to done first. Never a live task.
@@ -39,16 +40,17 @@ export function waitsOf(t: WaitSource, find: (id: number) => WaitTarget | null |
     // A wait for "merged" is over once the pull request is in main, live or not.
     const mergedOnly = kind === 'deps' ? (t.dependsOn ?? []).find((d) => d.taskId === id)?.criterion === 'after_merged' : !!t.afterMerged;
     if (b && mergedOnly && isMerged(b)) return [];
-    return [{ id, number: b?.number ?? id, title: b?.title ?? '', state: b?.stage ?? 'Awaiting', mergedOnly }];
+    return [{ id, number: b?.number ?? id, ref: b?.ref ?? null, title: b?.title ?? '', state: b?.stage ?? 'Awaiting', mergedOnly }];
   }).sort((a, b) => rank(a.state) - rank(b.state) || a.id - b.id);
   // The automatic reason names one task; drop it as soon as every task it names is live.
   const named = [...(t.waitReason ?? '').matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
   const reason = t.waitReason && named.some((id) => { const b = find(id); return !b || !isLive(b); }) ? t.waitReason : null;
   const merged = open.length > 0 && open.every((i) => i.mergedOnly);
-  return { kind, items: open.slice(0, MAX_SHOWN).map(({ mergedOnly: _m, ...i }) => i), total: open.length, reason: open.length ? reason : null, ...(merged ? { merged } : {}) };
+  const shownReason = reason ? reason.replace(/#(\d+)/g, (_m, n) => idRef(Number(n))) : null;
+  return { kind, items: open.slice(0, MAX_SHOWN).map(({ mergedOnly: _m, ...i }) => i), total: open.length, reason: open.length ? shownReason : null, ...(merged ? { merged } : {}) };
 }
 
-const one = (i: WaitItem): string => `#${i.number}${i.title ? ` ${i.title}` : ''}, ${i.state.toLowerCase()}`;
+const one = (i: WaitItem): string => `${refOf({ id: i.id, ref: i.ref, title: i.title || 'task' })}${i.title ? ` ${i.title}` : ''}, ${i.state.toLowerCase()}`;
 const list = (w: WaitsInfo): string => `${w.items.map(one).join('; ')}${w.total > w.items.length ? ` +${w.total - w.items.length} more` : ''}`;
 
 // "Waits for #555 Features engine, going live" / "Approved, deploys after #535 Grok, awaiting"; null when nothing is left to wait for.
@@ -62,7 +64,7 @@ interface WaitTask extends Omit<WaitTarget, "stage"> { dependsOn?: Dep[]; deploy
 // The waiting tasks of a list with `waits` (the data) and `waitsLine` (the sentence) filled in; the same call for the screen and the chat tools.
 export function attachWaits<T extends WaitTask>(tasks: T[], also: WaitTask[] = []): (T & { waits: WaitsInfo | null; waitsLine: string | null })[] {
   const byId = new Map<number, WaitTarget>();
-  for (const t of [...also, ...tasks]) byId.set(t.id, { id: t.id, number: t.number, title: t.title, state: t.state, prodState: t.prodState, stage: t.status.stage });
+  for (const t of [...also, ...tasks]) byId.set(t.id, { id: t.id, number: t.number, ref: (t as { ref?: string | null }).ref ?? null, title: t.title, state: t.state, prodState: t.prodState, stage: t.status.stage });
   return tasks.map((t) => {
     const waits = waitsOf({ state: t.state, dependsOn: t.dependsOn, deployAfter: t.deployAfter?.ids, sendAfter: t.sendAfter?.ids, afterMerged: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_merged', waitReason: t.waitReason }, (id) => byId.get(id));
     return { ...t, waits, waitsLine: waitsLine(waits) };

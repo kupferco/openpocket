@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // The Copilot engine (OP T20 start, T21 lifecycle). GitHub's cloud agent does the work: OpenPocket creates an
 // issue in the user's repo, assigns it to `copilot-swe-agent` with the GraphQL agent-assignment API, and later
 // links the draft PR it opens. Everything runs with the user-to-server token (installation tokens are refused
@@ -138,7 +139,7 @@ export interface CopilotTarget { owner: string; name: string; defaultBranch: str
 export interface CopilotTaskInfo { id: number; number: number; title: string }
 
 export function issueBody(task: CopilotTaskInfo, brief: string): string {
-  return `${brief.trim()}\n\n---\nStarted by OpenPocket task #${task.number}.\n${taskMarker(task.id)}`;
+  return `${brief.trim()}\n\n---\nStarted by OpenPocket task ${idRef(task.id)}.\n${taskMarker(task.id)}`;
 }
 
 // OpenPocket's rules for the agent: the stack rules (the same text written into the repo's instruction files) and the no-deploy rule.

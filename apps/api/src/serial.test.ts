@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoWait, briefSaysExclusive, isActive, isOpen, mergeDeps, tooManyFiles, type Peer } from './serial.js';
@@ -13,7 +14,7 @@ test('runs preview, review and planning tasks in parallel', () => {
 test('makes a database task wait for the previous database or workflow one', () => {
     const w = autoWait(me({ kind: 'database' }), [peer({ id: 3, kind: 'workflow' }), peer({ id: 4, kind: 'preview' })]);
     assert.deepEqual(w.deps, [{ taskId: 3, criterion: 'after_live', auto: true }]);
-    assert.equal(w.reason, 'Waits for #3 because database changes run one at a time.');
+    assert.equal(w.reason, 'Waits for OP-3 because database changes run one at a time.');
   });
 test('counts a heavy kind that is only "also"', () => {
     assert.equal(autoWait(me({ kind: 'preview', kindAlso: ['workflow'] }), [peer({ id: 3, kind: 'workflow' })]).deps.length, 1);
@@ -30,7 +31,7 @@ test('an exclusive task waits for every other open task; planning ones are skipp
 test('everything waits for a running exclusive task', () => {
     const w = autoWait(me(), [peer({ id: 1, exclusive: true })]);
     assert.deepEqual(w.deps, [{ taskId: 1, criterion: 'after_live', auto: true }]);
-    assert.equal(w.reason, 'Waits for #1 because it is a big rename or move running alone.');
+    assert.equal(w.reason, 'Waits for OP-1 because it is a big rename or move running alone.');
   });
 test('keeps the owner\'s dependencies and adds no duplicate', () => {
     assert.deepEqual(mergeDeps([{ taskId: 3, criterion: 'after_ready' }], [{ taskId: 3, criterion: 'after_live', auto: true }, { taskId: 4, criterion: 'after_live', auto: true }]).map((d) => d.taskId), [3, 4]);
