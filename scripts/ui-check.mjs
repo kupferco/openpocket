@@ -315,7 +315,7 @@ async function run() {
         await page.waitForTimeout(150);
         await noOverflow(page, `${tag} board ${w}px`);
         await page.screenshot({ path: `${shots}${file}-tasks-board-${w}.png` });
-        await page.getByRole('tab', { name: 'List', exact: true }).click();
+        await toList(page);
         await page.waitForTimeout(150);
         await noOverflow(page, `${tag} list ${w}px`);
         await page.screenshot({ path: `${shots}${file}-tasks-list-${w}.png` });
