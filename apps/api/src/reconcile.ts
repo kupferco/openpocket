@@ -70,6 +70,8 @@ export interface FeatureFacts {
   releasePr: { number: number; merged: boolean; mergeSha: string | null } | null;
   run: FeatureRunFact;
   runUrl?: string | null;
+  /** OP #742: the release branch is fully contained in the default branch (read from GitHub), whatever pull request did it. Needs the main head sha. */
+  branchInMain?: { mainSha: string } | null;
 }
 
 export type FeatureFix =
@@ -77,6 +79,7 @@ export type FeatureFix =
   | { kind: 'live'; prNumber: number; sha: string; line: string }
   | { kind: 'going_out'; prNumber: number; sha: string; line: string }
   | { kind: 'failed'; prNumber: number; sha: string; line: string }
+  | { kind: 'contained'; sha: string; line: string }
   | { kind: 'note'; line: string };
 
 export const CORRECTED = 'Board corrected from GitHub';
@@ -103,6 +106,10 @@ export function featureReconcile(f: FeatureFacts): FeatureFix[] {
   }
   const inCount = tasks.filter((t) => t.state === 'in_feature').length;
   const open = tasks.filter((t) => t.state === 'waiting').length;
+  // OP #742: a feature whose work is already in main is Live. A branch with no merged task proves nothing (a new feature branch starts from main).
+  if (f.branchInMain && inCount > 0 && open === 0) {
+    return [...fixes, { kind: 'contained', sha: f.branchInMain.mainSha, line: said(`the feature's branch is already in the main branch on GitHub (${f.branchInMain.mainSha.slice(0, 7)}), so the feature and its ${inCount === 1 ? 'task are' : 'tasks are'} Live.`) }];
+  }
   if (inCount > 0 && open === 0) {
     fixes.push({ kind: 'note', line: said(`all ${inCount} tasks are in the feature, but the feature's pull request into the main branch is ${pr ? `#${pr.number} and is not merged` : 'not opened yet'}. It stays Building.`) });
   }
