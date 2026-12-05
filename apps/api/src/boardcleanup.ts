@@ -5,8 +5,9 @@
 //  3. Open features with no task at all (not even a closed one) are deleted. Features with any task, and live or going-out ones, stay.
 import { pool } from './db.js';
 import { claimParked } from './repos/tasks.js';
-import { deleteRelease, withBackfillLock } from './repos/releases.js';
+import { deleteRelease, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
+import { taskIsGone } from './releases.js';
 import { addRound } from './repos/rounds.js';
 
 export interface CleanupFeature { id: number; title: string; state: string; tasks: number }
@@ -54,4 +55,23 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
     return report;
   });
   return done ?? { deletedFeatures: [], movedTasks: [], featuresMade: [] };
+}
+
+/**
+ * OP #742: closed or archived tasks that never merged leave their feature (`taskIsGone`, releases.ts): they show as Stale and the
+ * feature is truly empty. Idempotent. Returns the task titles detached.
+ */
+export async function detachStaleTasks(): Promise<string[]> {
+  const { rows } = await pool.query(
+    `SELECT t.id, t.title, t.state, t.archive_override, rt.state AS place
+       FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id`);
+  const out: string[] = [];
+  for (const r of rows) {
+    if (!taskIsGone({ state: r.state as string, archiveOverride: r.archive_override as string | null }, r.place)) continue;
+    try {
+      await removeTaskFromRelease(Number(r.id));
+      out.push(r.title as string);
+    } catch (err) { console.error(`board cleanup: detaching task ${r.id} failed`, err); }
+  }
+  return out;
 }

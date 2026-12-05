@@ -2,7 +2,7 @@
 // Chips are Building, Deploying and Live; the Active / Backlog / Archive switch is `FeatureScope`.
 // A feature is in exactly one chip, so the counts add up. A one-task feature is not special-cased: it is
 // a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
-import { featureIsBacklog } from '../../api/src/taskrules';
+import { featureHasWork, featureIsBacklog } from '../../api/src/taskrules';
 import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
 
 export type FeatureListStage = 'building' | 'deploying' | 'live';
@@ -60,11 +60,14 @@ export function featureListStage(f: FeatureListInput, now = Date.now()): Feature
 /** Backlog: a feature with at least one task, all not started (`featureIsBacklog`, OP #733). Empty features are not Backlog. */
 export const featureInBacklog = (f: FeatureListInput): boolean => featureIsBacklog({ tasksTotal: f.tasksTotal ?? 0, notStarted: f.notStarted ?? 0 });
 
-/** Rows in a scope: Active = non-archived live-or-open features that are not Backlog, Backlog = features whose tasks have not started, Archive = archived ones. */
+/** OP #742: an open feature that has nothing to do: no task, or only not-started ones. Live features are never idle. */
+export const featureIsIdle = (f: FeatureListInput): boolean => f.state !== 'live' && !featureHasWork({ tasksTotal: f.tasksTotal ?? 0, notStarted: f.notStarted ?? 0 });
+
+/** Rows in a scope: Active = non-archived features with real work (and Live ones), Backlog = open features with nothing started or nothing in them, Archive = archived ones. */
 export function featuresInScope<F extends FeatureListInput>(scope: FeatureScope, rows: F[], now = Date.now()): F[] {
   if (scope === 'archive') return rows.filter((f) => featureArchived(f, now));
   const open = rows.filter((f) => featureListStage(f, now) !== null);
-  return open.filter((f) => featureInBacklog(f) === (scope === 'backlog'));
+  return open.filter((f) => featureIsIdle(f) === (scope === 'backlog'));
 }
 
 const keyOf = (now: number) => (f: FeatureListInput): string => featureListStage(f, now) ?? '';

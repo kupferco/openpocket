@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   FEATURE_LIST_CHIPS, defaultFeatureChip, featureArchived, featureChipCounts, featureListStage, featureProgressLabel,
-  featureRowsFor, featureScopeCounts, featureInBacklog, featuresInScope, type FeatureListInput,
+  featureRowsFor, featureScopeCounts, featureInBacklog, featureIsIdle, featuresInScope, type FeatureListInput,
 } from './featurelistrules.ts';
 
 const NOW = Date.parse('2026-12-10T12:00:00Z');
 const DAY = 86_400_000;
 const ago = (d: number) => new Date(NOW - d * DAY).toISOString();
-const f = (o: Partial<FeatureListInput> = {}): FeatureListInput => ({ state: 'open', stage: 'building', createdAt: ago(30), updatedAt: ago(1), ...o });
+const f = (o: Partial<FeatureListInput> = {}): FeatureListInput => ({ state: 'open', stage: 'building', tasksTotal: 1, notStarted: 0, createdAt: ago(30), updatedAt: ago(1), ...o });
 
 test('feature list rules: has the chips Building, Deploying, Live and no Needs action or Awaiting', () => {
   assert.deepEqual(FEATURE_LIST_CHIPS.map((c) => c.label), ['Building', 'Deploying', 'Live']);
@@ -57,11 +57,11 @@ test('feature list rules: a feature whose tasks have all not started is Backlog,
   const rows = [idle, mixed, empty];
   assert.equal(featureInBacklog(idle), true);
   assert.equal(featureInBacklog(mixed), false);
-  assert.equal(featureInBacklog(empty), false, 'empty features are not Backlog');
-  assert.deepEqual(featuresInScope('backlog', rows, NOW), [idle]);
-  assert.deepEqual(featuresInScope('active', rows, NOW), [mixed, empty]);
-  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 2, backlog: 1, archive: 0 });
-  assert.equal(featureChipCounts(rows, NOW).reduce((n, c) => n + c.count, 0), 2);
+  assert.equal(featureInBacklog(empty), false, 'empty is not Backlog by the task rule, but is idle');
+  assert.deepEqual(featuresInScope('backlog', rows, NOW), [idle, empty]);
+  assert.deepEqual(featuresInScope('active', rows, NOW), [mixed]);
+  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 2, archive: 0 });
+  assert.equal(featureChipCounts(rows, NOW).reduce((n, c) => n + c.count, 0), 1);
 });
 test('feature list rules: counts add up: every active feature is in exactly one chip', () => {
   const rows = [f(), f({ state: 'going_out' }), f({ state: 'live' }), f({ stage: 'ready_for_qa' })];
@@ -82,4 +82,15 @@ test('feature list rules: says progress, "1 task" for a one-task feature', () =>
 });
 test('feature list rules: never uses the word solo', () => {
   assert.doesNotMatch(readFileSync(new URL('./featurelistrules.ts', import.meta.url), 'utf8'), /\bsolo\b/i);
+});
+
+test('OP #742: Active holds only features with work; empty and not-started ones are idle (Backlog), Live ones are never idle', () => {
+  const empty = f({ tasksTotal: 0, notStarted: 0 });
+  const working = f({ tasksTotal: 2, notStarted: 1 });
+  const live = f({ state: 'live', stage: 'live', tasksTotal: 0, notStarted: 0 });
+  assert.equal(featureIsIdle(empty), true);
+  assert.equal(featureIsIdle(working), false);
+  assert.equal(featureIsIdle(live), false);
+  assert.deepEqual(featuresInScope('active', [empty, working, live], NOW), [working, live]);
+  assert.deepEqual(featuresInScope('backlog', [empty, working, live], NOW), [empty]);
 });

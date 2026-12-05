@@ -301,6 +301,12 @@ export const mergedIntoDefault = (pr: { merged: boolean; base?: string | null },
 export const mergedIntoOtherBranch = (pr: { merged: boolean; base?: string | null }, defaultBranch: string): boolean =>
   pr.merged && !!pr.base && pr.base !== defaultBranch;
 
+/**
+ * OP #742: Active means work is happening. A feature with no task (closed or archived ones do not count) is not Active, and neither is
+ * one whose tasks have all not started (that is Backlog). A Live feature keeps its place until it is archived.
+ */
+export const featureHasWork = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted < f.tasksTotal;
+
 /** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
 export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
   t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));
