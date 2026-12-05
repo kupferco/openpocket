@@ -141,3 +141,7 @@ A coding run no longer gets a fresh folder per task. The agent (1.10.0) keeps **
 - **A machine is a machine.** No distinction between your own and a colleague's, no restricted default, no first-time tap.
 
 Not in this part: one session per feature (resume), project memory, change-sized checks, signed agent updates, the prerequisite check in `pair`.
+
+## Feature sessions (agent 1.11.0, OP #721)
+
+On an owner's own machine, all tasks of a feature share one Claude Code session. The job carries `featureId` and `session` (`mode` resume, fresh or compact, `id`, `seed`, `header`, `keep`), decided by `featuresession.ts`; the agent only obeys: `--resume <id>` for a resume, `/compact` first for a compact, the seed in the prompt for a fresh session, one header line (task, branch, base) for a resumed one. The result reports `session { id, contextTokens, resumed }`; OpenPocket keeps it in `feature_sessions` (a cache: deleting a row costs one cold start). Size is the only reset: compact at 120,000 context tokens, a fresh session at 170,000 (settings `session_soft_tokens`, `session_hard_tokens`). A resume the CLI refuses runs once more fresh, with the seed. A feature's session is per machine; another machine, or a second task of the feature running while the first holds the session, starts fresh (the second does not write its id back). GitHub runs never resume.

@@ -70,6 +70,7 @@ import { lastEventAt } from './repos/events.js';
 import { judgeStuck, nextStep, bugLine, type Catch, type Phase, type StuckRecord } from './stuck.js';
 import { logCatch } from './repos/stuck.js';
 import { getSettings } from './repos/settings.js';
+import { sessionPayload } from './featuresessionwire.js';
 import { sizePlan, sizingFrom, offerText } from './sizing.js';
 import { bigBrief } from './bigbrief.js';
 import { afterBigRun, applyRunAnswer, failedStepNote, initialProgress, nextStep as nextBigStep, parseProgress, withProgress } from './bigrun.js';
@@ -244,12 +245,12 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
     if (placed.kind === 'wait' && placed.machine) {
       // Queued on that machine; the sweep (checkMachines) moves it on once the wake wait is over.
       await markWaiting(task.id);
-      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder) });
+      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder), ...(await sessionPayload(task, placed.machine.id, settings, project.defaultBranch)) });
       await updateTask(task.id, { waitReason: placed.reason, runUrl: runLogUrl(task.id, jobId) });
       return;
     }
     if (placed.kind === 'machine' && placed.machine.kind === 'local_agent') {
-      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder) });
+      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder), ...(await sessionPayload(task, placed.machine.id, settings, project.defaultBranch)) });
       await recordMachine(task.id, placed.machine.id, placed.machine.name);
       // The run link is the machine's live log from the start (OP #528); the task turns "working" when the machine takes it.
       await updateTask(task.id, { waitReason: null, runUrl: runLogUrl(task.id, jobId), lastNote: `Waiting for ${placed.machine.name} to pick it up` });

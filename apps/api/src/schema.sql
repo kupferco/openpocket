@@ -1723,3 +1723,17 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+
+-- OP #721 (plan #710 part 2): one coding session per feature on an owner's machine, resumed for every task in it.
+-- A cache: deleting a row only costs one cold start. The session itself stays in the CLI's own store on that machine.
+CREATE TABLE IF NOT EXISTS feature_sessions (
+  release_id          BIGINT NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
+  runner_id           BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
+  session_id          TEXT NOT NULL,
+  last_context_tokens INTEGER NOT NULL DEFAULT 0,
+  rounds              INTEGER NOT NULL DEFAULT 1,
+  state               TEXT NOT NULL DEFAULT 'active',
+  started_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (release_id, runner_id)
+);
