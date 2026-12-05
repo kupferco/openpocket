@@ -16,6 +16,7 @@
     "deploy:secrets": "bash scripts/deploy.sh secrets",
     "deploy:envs": "bash scripts/deploy.sh envs",
     "deploy:ci": "bash scripts/deploy.sh ci",
+    "deploy:domain": "bash scripts/deploy.sh domain",
     "deploy:ci-setup": "bash scripts/deploy.sh ci-setup",
     "seed": "npm run seed -w @openpocket/api",
     "setup": "npm run setup -w @openpocket/api",

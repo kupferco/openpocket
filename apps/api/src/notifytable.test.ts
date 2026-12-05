@@ -177,7 +177,8 @@ test('direct notify() callers are the known ones, and the draft warning respects
     .filter((f) => /\b(?<![.\w])(notify|sendCodePush)\(/.test(read(f).replace(/^export (async )?function .*$/gm, '')))
     .sort();
   // githubwebhookwire.ts / accountnotice (account notices such as Reconnect GitHub, no task, always pushed);
+  // publicurlwire.ts: the instance moved to a new address (OP #726), an owner notice, once per move, no task;
   // activity.ts: announce itself; sketch.ts: draft warning; service.ts: deploy code; scope.ts: test button (the route goes through scope).
-  assert.deepEqual(callers, ['accountdeletestore.ts', 'activity.ts', 'githubwebhookwire.ts', 'scope.ts', 'service.ts', 'sketch.ts'], 'a new direct notify() call needs a class: add it here and to the notification settings');
+  assert.deepEqual(callers, ['accountdeletestore.ts', 'activity.ts', 'githubwebhookwire.ts', 'publicurlwire.ts', 'scope.ts', 'service.ts', 'sketch.ts'], 'a new direct notify() call needs a class: add it here and to the notification settings');
   assert.match(read('sketch.ts'), /shouldPush\(true, prefs, 'draft_deleted'\)/);
 });

@@ -6,6 +6,7 @@
 #   npm run deploy:envs      # once: secrets for the staging and viber-staging copies
 #   npm run deploy:ci-setup  # once: lets GitHub Actions deploy (no keys stored), cost guards
 #                            # (deploy:ci is the same)
+#   npm run deploy:domain    # once: map APP_DOMAIN (app.openpocket.cloud) to the service, prints the DNS record
 #   npm run deploy           # by hand, emergencies only
 #
 # Normally GitHub deploys, from .github/workflows/deploy.yml:
@@ -57,6 +58,23 @@ put() {
   fi
   echo "  set $name"
 }
+
+if [[ "${1:-}" == "domain" ]]; then
+  # One instance on its own address (docs/hosted-deployment.md): a Cloud Run domain mapping, DNS only, no load balancer.
+  # Safe to run again. The domain must be verified for the Google account first (Search Console); the script says so when it is not.
+  DOMAIN="${APP_DOMAIN:?APP_DOMAIN is not set, e.g. APP_DOMAIN=app.openpocket.cloud}"
+  if ! gcloud beta run domain-mappings describe --domain "$DOMAIN" --project "$PROJECT" --region "$REGION" >/dev/null 2>&1; then
+    gcloud beta run domain-mappings create --service "$SERVICE" --domain "$DOMAIN" --project "$PROJECT" --region "$REGION" ||
+      { echo "Mapping failed. Verify the domain first (Search Console, same Google account), or the region has no domain mappings: see docs/hosted-deployment.md." >&2; exit 1; }
+  fi
+  echo "DNS record to add in Cloudflare, proxy status DNS only (grey cloud) so Google can issue the certificate:"
+  gcloud beta run domain-mappings describe --domain "$DOMAIN" --project "$PROJECT" --region "$REGION" \
+    --format='table(status.resourceRecords.name, status.resourceRecords.type, status.resourceRecords.rrdata)'
+  echo "Certificate status (wait for CertificateProvisioned: True):"
+  gcloud beta run domain-mappings describe --domain "$DOMAIN" --project "$PROJECT" --region "$REGION" \
+    --format='value(status.conditions.type, status.conditions.status)'
+  exit 0
+fi
 
 if [[ "${1:-}" == "init" ]]; then
   # A fresh project: switch on what Cloud Run from source needs, and let the
@@ -318,12 +336,19 @@ if [[ "$OPENPOCKET_ENV" == preview ]]; then
   BRANCH_LABEL="$(printf '%s' "${PREVIEW_BRANCH:-unknown}" | tr 'A-Z/.' 'a-z--' | tr -c 'a-z0-9_\n-' '-' | cut -c1-63)"
   LABELS=(--labels "viber-preview=true,viber-task=$PREVIEW_ID,viber-branch=$BRANCH_LABEL")
 fi
-# Hosted: the public address is the free Vercel domain, not the Cloud Run one (HOSTED_PUBLIC_URL), plus the mode and the starter repo.
+# One instance on its own address (docs/hosted-deployment.md): PUBLIC_URL is the custom domain (https://app.openpocket.cloud), not
+# the Cloud Run one, in every mode. Production in multi mode refuses to deploy without it, so a switch can never fall back to the
+# run.app address by accident. Also the mode, the starter repo, the landing page and the one owner who claims user 1.
+if [[ -n "${PUBLIC_URL:-}" ]]; then URL="${PUBLIC_URL%/}"; fi
 if [[ "${OPENPOCKET_MODE:-single}" == multi ]]; then
+  if [[ "$OPENPOCKET_ENV" == production && -z "${PUBLIC_URL:-}" ]]; then echo "PUBLIC_URL is not set (e.g. https://app.openpocket.cloud). Multi mode needs the real address." >&2; exit 1; fi
   ENVS+=",OPENPOCKET_MODE=multi"
   if [[ -n "${STARTER_TEMPLATE:-}" ]]; then ENVS+=",STARTER_TEMPLATE=$STARTER_TEMPLATE"; fi
-  if [[ -n "${HOSTED_PUBLIC_URL:-}" ]]; then URL="$HOSTED_PUBLIC_URL"; fi
+  if [[ -n "${LANDING_URL:-}" ]]; then ENVS+=",LANDING_URL=$LANDING_URL"; fi
+  if [[ -n "${OWNER_GITHUB_LOGIN:-}" ]]; then ENVS+=",OWNER_GITHUB_LOGIN=$OWNER_GITHUB_LOGIN"; fi
+  if [[ -n "${OWNER_GITHUB_ID:-}" ]]; then ENVS+=",OWNER_GITHUB_ID=$OWNER_GITHUB_ID"; fi
 fi
+
 if [[ -n "$URL" ]]; then ENVS+=",PUBLIC_URL=$URL"; fi
 
 # Timing: where a deploy spends its time shows in the job log (the "Deploy" step).

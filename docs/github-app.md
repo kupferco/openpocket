@@ -5,8 +5,8 @@ This page is the registration, exactly (plan section 4.1). Code: `apps/api/src/g
 (GitHub client), `githubsignin.ts` (the flow), `routes/githubauth.ts` (callback, install return, project chooser).
 
 Needed only for `OPENPOCKET_MODE=multi`. Single mode keeps its admin password and a personal token.
-Register **one App per deployment** (personal-staging, personal-prod, hosted-staging, hosted-prod):
-the URLs below differ and so do the secrets.
+There is **one App for the one instance** (OP #726): the existing "Open Pocket Cloud" App, renamed `OpenPocket`, with its addresses pointed at `https://app.openpocket.cloud` (see `docs/hosted-deployment.md`).
+A test copy of OpenPocket needs an App of its own only if it signs people in: an App has one callback and setup address, and the URLs below differ per deployment.
 
 ## Register it
 

@@ -3,17 +3,21 @@
 // `t<number>--<label>.<preview-domain>`. The label is the project code (#438), made unique when two orgs picked the same code.
 // The agent proxy routes by hostname and only lets in a browser that holds a cookie it issued after a signed link from here.
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { RESERVED_PROJECT_CODES } from './orgrules.js';
 
 export const PREVIEW_TOKEN_MS = 10 * 60_000;
 export const PREVIEW_COOKIE_MS = 8 * 3600_000;
 export const PREVIEW_COOKIE = 'op_preview';
+// Hosts under the preview domain that are not projects: the app itself and the usual service names (see orgrules.ts RESERVED_PROJECT_CODES).
+export const RESERVED_LABELS: ReadonlySet<string> = new Set(RESERVED_PROJECT_CODES.map((c) => c.toLowerCase()));
 
 // A DNS label: lowercase letters, digits and single hyphens, 1 to 40 characters, not starting or ending with a hyphen and with
 // no double hyphen (that is the separator between version and project).
 export function projectLabel(code: string | null | undefined, projectId: number, otherCodes: (string | null)[] = []): string {
   const base = String(code ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
   const clash = otherCodes.filter((c) => String(c ?? '').toLowerCase() === String(code ?? '').toLowerCase()).length > 1;
-  if (!base) return `p${projectId}`;
+  // OP #726: a label the app's own address (`app.`) or another service owns is never handed out; the id makes it unique.
+  if (!base || RESERVED_LABELS.has(base)) return `${base || 'p'}${base ? '-' : ''}${projectId}`;
   return clash ? `${base}-${projectId}` : base;
 }
 
