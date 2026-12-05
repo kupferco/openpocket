@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.10.0';
+export const VERSION = '1.11.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -335,9 +335,13 @@ export function cloudflaredAsset(os = platform(), cpu = arch()) {
 }
 
 // The prompt of a coding run: same words as the workflow's, with the file locations of this machine.
-export function buildPrompt(job, briefFile, prFile, mergeConflict) {
+export function buildPrompt(job, briefFile, prFile, mergeConflict, sessionMode = null) {
   const p = job.payload;
+  const sess = p.session && typeof p.session === 'object' ? p.session : null;
+  // OP #721: a resumed feature session gets one line saying which task and branch this is; a fresh one gets the short seed.
+  const sessionLines = !sess ? [] : sessionMode === 'resume' ? [String(sess.header ?? '')] : sessionMode === 'fresh' && sess.seed ? [String(sess.seed)] : [];
   return [
+    ...sessionLines,
     `This task comes from OpenPocket. Read the brief in ${briefFile} and do it,`,
     'following CLAUDE.md, in particular its section on sessions started by OpenPocket.',
     'If the brief is a follow-up, the earlier work is already on this branch: read it with',
@@ -368,8 +372,31 @@ export function readStreamLine(line) {
     const uses = (j.message?.content ?? []).filter((c) => c.type === 'tool_use');
     return uses.length ? { kind: 'tools', tools: uses.map((u) => ({ tool: u.name, description: describeTool(u) })) } : null;
   }
-  if (j.type === 'result') return { kind: 'result', ok: j.subtype === 'success' && !j.is_error, text: String(j.result ?? ''), usage: j.usage ?? null, cost: j.total_cost_usd ?? null, turns: j.num_turns ?? null, durationMs: j.duration_ms ?? null, apiMs: j.duration_api_ms ?? null, model: mainModel(j.modelUsage) };
+  if (j.type === 'result') return { kind: 'result', sessionId: typeof j.session_id === 'string' ? j.session_id : null, ok: j.subtype === 'success' && !j.is_error, text: String(j.result ?? ''), usage: j.usage ?? null, cost: j.total_cost_usd ?? null, turns: j.num_turns ?? null, durationMs: j.duration_ms ?? null, apiMs: j.duration_api_ms ?? null, model: mainModel(j.modelUsage) };
   return null;
+}
+// OP #721: what the context of a session weighs after a turn: the input the model saw, cached or not. The last turn's number is the size.
+export function contextTokensOf(line) {
+  let j;
+  try { j = JSON.parse(line); } catch { return null; }
+  const u = j?.type === 'assistant' ? j.message?.usage : null;
+  if (!u) return null;
+  const n = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);
+  return n > 0 ? n : null;
+}
+// The CLI's session id is on its first (init) line and on the result.
+export function sessionIdOf(line) {
+  let j;
+  try { j = JSON.parse(line); } catch { return null; }
+  return typeof j?.session_id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(j.session_id) ? j.session_id : null;
+}
+// What to do with the feature's session in this job (decided by OpenPocket, obeyed here): resume, compact first, or start fresh.
+export function sessionMode(payload) {
+  const s = payload?.session;
+  if (!s || typeof s !== 'object') return { mode: 'none', id: null };
+  const id = typeof s.id === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(s.id) ? s.id : null;
+  if ((s.mode === 'resume' || s.mode === 'compact') && id) return { mode: s.mode, id };
+  return { mode: 'fresh', id: null };
 }
 // The run log's text for one stream-json line of Claude Code: what it says, the commands it runs and what they print.
 export function logLines(line, outputChars = 4000) {
@@ -1507,6 +1534,7 @@ class Agent {
         run = await this.runClaude(job, w, ac.signal, onProgress, runLog);
         result.coder = 'claude';
         result.coderModel = run.model ?? '';
+        if (run.session) result.session = run.session;
       }
       run ??= { ok: false, text: '', usage: null };
       result.outcome = run.ok ? 'success' : ac.signal.aborted ? 'cancelled' : 'failure';
@@ -1763,30 +1791,60 @@ class Agent {
     }
   }
   // Claude Code headless with the machine's own login. Reports progress per tool call.
-  runClaude(job, w, signal, onProgress, runLog = null) {
-    const prompt = buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict);
+  // OP #721: the feature's session is resumed when the job says so (one session per feature, size is the only reset). A resume the
+  // CLI refuses runs once more fresh, with the seed; the result says which session ran and how big its context is.
+  async runClaude(job, w, signal, onProgress, runLog = null) {
+    const want = sessionMode(job.payload);
+    let mode = want.mode, id = want.id, compacted = false, note = '';
+    if (mode === 'compact') {
+      runLog?.line('Feature session is large: compacting it first');
+      const c = await this.claudeOnce(job, w, signal, null, '/compact', id, null);
+      if (c.ok && !c.noSession) { compacted = true; id = c.sessionId || id; mode = 'resume'; }
+      else { note = 'compact failed, fresh session'; runLog?.line(`Compacting did not work (${c.text.slice(0, 120)}); starting a fresh session`); mode = 'fresh'; id = null; }
+    }
+    const resuming = mode === 'resume' && !!id;
+    let run = await this.claudeOnce(job, w, signal, onProgress, buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict, resuming ? 'resume' : 'fresh'), resuming ? id : null, runLog);
+    let resumed = resuming;
+    if (resuming && run.noSession && !signal.aborted) {
+      runLog?.line('The feature session could not be resumed; this task starts a fresh one');
+      note = 'resume failed, fresh session';
+      resumed = false;
+      run = await this.claudeOnce(job, w, signal, onProgress, buildPrompt({ payload: job.payload }, w.briefFile, w.prFile, w.conflict, 'fresh'), null, runLog);
+    }
+    if (mode !== 'none' && run.sessionId) run.session = { id: run.sessionId, contextTokens: run.contextTokens || 0, resumed, ...(compacted ? { compacted } : {}), ...(note ? { note } : {}) };
+    return run;
+  }
+
+  claudeOnce(job, w, signal, onProgress, prompt, resumeId, runLog) {
     const tools = `Bash,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite${job.payload.webTools ? ',WebFetch,WebSearch' : ''}`;
     // Subscription: the login on this machine, so a stray API key in the environment must not be used. Key mode only when chosen.
     const env = { ...process.env };
     if (this.authMode() !== 'api_key') delete env.ANTHROPIC_API_KEY;
-    const proc = spawn(process.env.CLAUDE_BIN || 'claude', claudeArgs(prompt, tools, job.payload), { cwd: w.dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    const proc = spawn(process.env.CLAUDE_BIN || 'claude', claudeArgs(prompt, tools, job.payload, resumeId), { cwd: w.dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     stopTreeOnAbort(proc, signal);
     return new Promise((resolve, reject) => {
-      let buf = '', final = { ok: false, text: '', usage: null }, err = '';
+      let buf = '', final = { ok: false, text: '', usage: null }, err = '', sessionId = null, contextTokens = 0;
       proc.stdout.on('data', (d) => {
         buf += d;
         let i;
         while ((i = buf.indexOf('\n')) >= 0) {
           const raw = buf.slice(0, i); buf = buf.slice(i + 1);
           if (runLog) for (const l of logLines(raw)) runLog.line(l);
+          sessionId = sessionIdOf(raw) ?? sessionId;
+          contextTokens = contextTokensOf(raw) ?? contextTokens;
           const ev = readStreamLine(raw);
-          if (ev?.kind === 'tools') for (const t of ev.tools) void onProgress({ kind: 'tool', tool: t.tool, description: t.description });
+          if (ev?.kind === 'tools' && onProgress) for (const t of ev.tools) void onProgress({ kind: 'tool', tool: t.tool, description: t.description });
           if (ev?.kind === 'result') final = ev;
         }
       });
       proc.stderr.on('data', (d) => { err = (err + d).slice(-2000); runLog?.line(String(d).trimEnd()); });
       proc.on('error', (e) => reject(new Error(e.code === 'ENOENT' ? 'Claude Code is not installed on this machine (npm i -g @anthropic-ai/claude-code, then claude login).' : e.message)));
-      proc.on('close', () => { if (!final.text && err) final.text = err; resolve(final); });
+      proc.on('close', () => {
+        if (!final.text && err) final.text = err;
+        // "No conversation found with session ID": nothing ran, the stream has no result.
+        const noSession = !!resumeId && !sessionId && !final.ok && /no conversation found|session.*(not found|does not exist)/i.test(`${err}\n${final.text}`);
+        resolve({ ...final, sessionId: final.sessionId || sessionId, contextTokens, noSession });
+      });
     });
   }
 
@@ -2000,8 +2058,8 @@ export function jobModel(payload) {
   const m = typeof payload?.model === 'string' ? payload.model.trim() : '';
   return /^[a-z0-9][a-z0-9.\-[\]]{1,80}$/i.test(m) ? m : DEFAULT_MODEL;
 }
-export function claudeArgs(prompt, tools, payload) {
-  return ['-p', prompt, '--model', jobModel(payload), '--output-format', 'stream-json', '--verbose', '--allowedTools', tools, '--max-turns', '300'];
+export function claudeArgs(prompt, tools, payload, resumeId = null) {
+  return ['-p', prompt, ...(resumeId ? ['--resume', resumeId] : []), '--model', jobModel(payload), '--output-format', 'stream-json', '--verbose', '--allowedTools', tools, '--max-turns', '300'];
 }
 
 // ---- self-update (OP #524) ---------------------------------------------------------------------------------------------
