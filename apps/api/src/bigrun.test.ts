@@ -1,3 +1,4 @@
+import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { afterBigRun, applyRunAnswer, capReached, initialProgress, nextStep, parseProgress, renderProgress, shouldHandOver, withProgress } from './bigrun.js';

@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // OP #695 (part E of OP #655): features and their tasks follow GitHub. Reads pull requests and the production run, writes through
 // the same tables the engine uses, never merges, reverts or deploys. Idempotent: a second pass finds nothing to change.
 import { config } from './config.js';
@@ -84,7 +85,7 @@ async function reconcileFeature(project: Project, r: Release): Promise<number> {
       const hit = pulls?.find((p) => p.merged && p.base === r.branch);
       if (hit) merged = { prNumber: hit.number, sha: hit.mergeSha };
     }
-    tasks.push({ taskId: rt.taskId, ref: t?.ref ?? `#${rt.taskId}`, state: rt.state, mergedIntoFeature: merged });
+    tasks.push({ taskId: rt.taskId, ref: t?.ref ?? idRef(rt.taskId), state: rt.state, mergedIntoFeature: merged });
   }
   // A release pull request merged before the feature was last reopened (a whole-feature revert) is history, not the result.
   const events = await listReleaseEvents(r.id);

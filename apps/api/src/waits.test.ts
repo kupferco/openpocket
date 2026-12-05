@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { waitsOf, waitsLine, type WaitTarget } from './waits.js';
@@ -8,22 +9,22 @@ const find = (id: number) => world.get(id);
 const dep = (...ids: number[]) => ids.map((taskId) => ({ taskId, criterion: 'after_live' as const }));
 
 test('never names a live task and drops its reason', () => {
-  const w = waitsOf({ state: 'awaiting', dependsOn: dep(500, 501), waitReason: 'Waits for #500 because it is a big rename or move running alone.' }, find)!;
+  const w = waitsOf({ state: 'awaiting', dependsOn: dep(500, 501), waitReason: 'Waits for OP-500 because it is a big rename or move running alone.' }, find)!;
   assert.deepEqual(w.items.map((i) => i.id), [501]);
   assert.equal(w.reason, null);
-  assert.equal(waitsLine(w), 'Waits for #501 Guides, needs you');
+  assert.equal(waitsLine(w), 'Waits for OP-501 Guides, needs you');
 });
 test('keeps the reason while the named task is not live', () => {
-  const w = waitsOf({ state: 'awaiting', dependsOn: dep(555), waitReason: 'Waits for #555 because it is a big rename or move running alone.' }, find)!;
-  assert.equal(waitsLine(w), 'Waits for #555 Features engine, going live');
+  const w = waitsOf({ state: 'awaiting', dependsOn: dep(555), waitReason: 'Waits for OP-555 because it is a big rename or move running alone.' }, find)!;
+  assert.equal(waitsLine(w), 'Waits for OP-555 Features engine, going live');
   assert.match(w.reason!, /big rename/);
 });
 test('approved deploy after', () => {
-  assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: [], deployAfter: [535] }, find)), 'Approved, deploys after #535 Grok as coding agent, awaiting');
+  assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: [], deployAfter: [535] }, find)), 'Approved, deploys after OP-535 Grok as coding agent, awaiting');
 });
 test('several waits: closest to done first, then +n more', () => {
   const w = waitsOf({ state: 'awaiting', dependsOn: dep(535, 560, 501, 555) }, find)!;
-  assert.equal(waitsLine(w), 'Waits for #555 Features engine, going live; #501 Guides, needs you +2 more');
+  assert.equal(waitsLine(w), 'Waits for OP-555 Features engine, going live; OP-501 Guides, needs you +2 more');
 });
 test('nothing left, or not awaiting', () => {
   assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: dep(500) }, find)), null);
@@ -38,6 +39,6 @@ test('a merged-only wait ends at merge and reads "to be merged"', () => {
   // after_live still waits for it
   assert.equal(waitsOf({ state: 'awaiting', dependsOn: dep(570) }, f)!.items.length, 1);
   const w = waitsOf({ state: 'awaiting', dependsOn: [{ taskId: 501, criterion: 'after_merged' }] }, f)!;
-  assert.equal(waitsLine(w), 'Waits for #501 Guides, needs you to be merged');
-  assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: [], deployAfter: [501], afterMerged: true }, f)), 'Approved, deploys after #501 Guides, needs you to be merged');
+  assert.equal(waitsLine(w), 'Waits for OP-501 Guides, needs you to be merged');
+  assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: [], deployAfter: [501], afterMerged: true }, f)), 'Approved, deploys after OP-501 Guides, needs you to be merged');
 });

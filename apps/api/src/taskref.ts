@@ -30,13 +30,13 @@ export function parseTaskRef(input: unknown): TaskRefInput | null {
 export const formatRef = (code: string | null | undefined, number: number | string): string => `${code ?? 'PRJ'}-${number}`;
 
 // What a person sees for a task: its ref, or `#id` only when no ref is known.
-export const refText = (t: { ref?: string | null; id?: number; number?: number }): string => t.ref || `#${t.number ?? t.id ?? '?'}`;
+export const refText = (t: { ref?: string | null; id?: number; number?: number }): string => t.ref || 'a task';
 
 // The MCP argument keys that hold a task id (a number as before, or a ref string like "OP-12").
 export const TASK_ID_KEYS = ['task_id', 'fix_task_id', 'task_ids', 'chain', 'after', 'after_merged', 'goes_live_with'] as const;
 
 // The ref when the object carries one (a full task does), else `#id`: for code that only sees a slim view of a task.
-export const refOrId = (t: { id: number; ref?: string | null }): string => t.ref || `#${t.id}`;
+export const refOrId = (t: { id: number; ref?: string | null }): string => t.ref || idRef(t.id);
 
 // Refs of tasks seen by this process, so messages that only hold a task id can still say the ref.
 // Filled every time a task is read (repos/tasks.ts); a code rename clears it.
@@ -44,7 +44,44 @@ const seen = new Map<number, string>();
 export const rememberRef = (id: number, ref: string): void => { seen.set(id, ref); };
 export const forgetRefs = (): void => seen.clear();
 /** The ref of a task known only by id (`OP-625`), or `#id` when it has not been read yet. */
-export const idRef = (id: number): string => seen.get(id) ?? `#${id}`;
+export const idRef = (id: number): string => seen.get(id) ?? DELETED_TASK;
+
+/** What a sentence says for a task that is unknown or gone. Never a number. */
+export const DELETED_TASK = 'a deleted task';
+
+/**
+ * The one way to name a task in a sentence a person reads: its ref, with its short title when asked
+ * (`OP-704 "Legacy features show their true stage"`), and "a deleted task" when it is unknown or gone.
+ * Never the internal id: that stays in URLs, API fields, workflow inputs and the OpenPocket-Task trailer.
+ */
+export function refOf(t: { id?: number | null; ref?: string | null; title?: string | null } | null | undefined, opts: { title?: boolean } = {}): string {
+  if (!t) return DELETED_TASK;
+  const ref = t.ref || (t.id != null ? seen.get(t.id) : undefined);
+  if (!ref) return t.id != null && !t.title ? DELETED_TASK : 'a task';
+  return opts.title && t.title ? `${ref} "${t.title}"` : ref;
+}
+
+/** Like `refOf` for a task known only by id (and maybe a title read elsewhere). */
+export const taskLabel = (id: number | null | undefined, title?: string | null): string =>
+  id == null ? DELETED_TASK : refOf({ id, ref: seen.get(id), title }, { title: !!title });
+
+/**
+ * Text stored before refs were used ("Conflicts with #196 (merged)", "Touches files that task 7 is also changing", "Waits for #12 ...")
+ * shown with the refs of the tasks it names, where those are known. Display only: nothing stored is changed.
+ */
+export function showRefs(text: string | null | undefined): string | null {
+  if (!text) return text ?? null;
+  const one = (n: string): string => seen.get(Number(n)) ?? DELETED_TASK_PENDING + n;
+  const out = text
+    .replace(/\b(Conflicts with|Waits for|Waiting for) #(\d+)/g, (_m, lead, n) => `${lead} ${one(n)}`)
+    .replace(/\bthat tasks? ((?:\d+, )*\d+(?: and \d+)?) (is|are)\b/g, (_m, list: string, v: string) => `that ${list.replace(/\d+/g, (n) => one(n))} ${v}`)
+    .replace(/#(\d+)(?= \()/g, (_m, n) => one(n));
+  return out.replace(new RegExp(DELETED_TASK_PENDING + '(\\d+)', 'g'), (_m, n) => `#${n}`);
+}
+const DELETED_TASK_PENDING = '\u0000';
+
+/** "There's no task OP-12." when the ref is known, else "That task was deleted." */
+export const missingTask = (id: number): string => (seen.has(id) ? `There's no task ${seen.get(id)}.` : 'That task was deleted.');
 
 /** The value of `?task=` in a link for a task known only by id: its ref when it has been read, else the id (the address is rewritten once opened). */
 export const idParam = (id: number): string => { const r = seen.get(id); return r ? encodeURIComponent(r) : String(id); };

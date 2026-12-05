@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { blockMessage, checkDep, depsText, normalizeDeps, wouldCycle, type BlockerView } from './deps.js';
@@ -23,7 +24,7 @@ test('a closed, failed or archived blocker parks the task with a message', () =>
     assert.equal(checkDep(live, b(o)).kind, 'blocked');
   }
   const r = checkDep(live, b({ state: 'closed' }));
-  assert.equal(r.kind === 'blocked' && blockMessage([r.why]), '#47 was closed. Start anyway, re-link or close?');
+  assert.equal(r.kind === 'blocked' && blockMessage([r.why]), 'OP-47 was closed. Start anyway, re-link or close?');
   assert.equal(checkDep(live, null).kind, 'blocked');
 });
 
@@ -35,19 +36,19 @@ test('loops are found', () => {
 
 test('default criterion is after_live and tasks are not repeated', () => {
   assert.deepEqual(normalizeDeps([{ task_id: 5 }, { task_id: 5, criterion: 'after_ready' }]), [{ taskId: 5, criterion: 'after_ready' }]);
-  assert.equal(depsText(normalizeDeps([{ task_id: 47 }])), '#47 (live)');
+  assert.equal(depsText(normalizeDeps([{ task_id: 47 }])), 'OP-47 (live)');
 });
 
 test('status: Awaiting, and Needs attention when blocked', () => {
   const base = { state: 'awaiting', runActive: false, lastNote: null, summary: null, followups: 0, previewUrl: null, checks: null, checksDetail: null, conflicts: false, dependsOn: [live] };
   const a = taskStatus(base);
   assert.equal(a.stage, 'Awaiting');
-  assert.equal(a.reason, '#47 (live)');
+  assert.equal(a.reason, 'OP-47 (live)');
   assert.equal(a.waiting, null);
-  const blocked = taskStatus({ ...base, depBlock: '#47 was closed. Start anyway, re-link or close?' });
+  const blocked = taskStatus({ ...base, depBlock: 'OP-47 was closed. Start anyway, re-link or close?' });
   assert.equal(blocked.stage, 'Needs you');
   assert.equal(blocked.label, 'Needs attention');
-  assert.match(blocked.waiting ?? '', /#47 was closed/);
+  assert.match(blocked.waiting ?? '', /OP-47 was closed/);
 });
 
 test('a backlog task is its own status and keeps its dependencies for later', () => {
@@ -57,7 +58,7 @@ test('a backlog task is its own status and keeps its dependencies for later', ()
   });
   assert.equal(s.key, 'backlog');
   assert.equal(s.stage, 'Not started');
-  assert.match(s.reason ?? '', /#47 \(live\)/);
+  assert.match(s.reason ?? '', /OP-47 \(live\)/);
 });
 
 test('a failed blocker being fixed keeps the dependent awaiting; otherwise it is flagged', () => {
@@ -70,7 +71,7 @@ test('a failed blocker being fixed keeps the dependent awaiting; otherwise it is
 });
 
 test('a dependency on another project names the project; the check is the same', () => {
-  assert.equal(depsText([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha #314 (live), #5 (ready)');
+  assert.equal(depsText([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha OP-314 (live), OP-5 (ready)');
   const r = checkDep({ taskId: 314, criterion: 'after_live', project: 'Alpha' }, b({ id: 314, state: 'closed' }));
   assert.equal(r.kind, 'blocked');
   assert.equal(checkDep({ taskId: 314, criterion: 'after_ready', project: 'Alpha' }, b({ id: 314, state: 'preview_ready', statusKey: 'ready' })).kind, 'met');
@@ -96,7 +97,7 @@ test('after_merged still parks the task when the blocker is closed, failed or go
 });
 
 test('after_merged reads as "merged" and is never the default', () => {
-  assert.equal(depsText([{ taskId: 47, criterion: 'after_merged' }]), '#47 (merged)');
+  assert.equal(depsText([{ taskId: 47, criterion: 'after_merged' }]), 'OP-47 (merged)');
   assert.equal(normalizeDeps([{ task_id: 47 }])[0]!.criterion, 'after_live');
   assert.equal(normalizeDeps([{ task_id: 47, criterion: 'after_merged' }])[0]!.criterion, 'after_merged');
 });

@@ -949,7 +949,7 @@ admin.post('/sketches/:id/keep', sketchAct(async (id, _b, sc) => {
 }));
 admin.post('/sketches/:id/make-real', sketchAct(async (id, body, sc) => {
   const r = await sc.sketches.makeReal([id], typeof body.extra === 'string' ? body.extra : '');
-  return r.ok ? { ok: true, text: `Started #${r.value.task.id} from "${r.value.sketches[0]!.title}".` } : r;
+  return r.ok ? { ok: true, text: `Started ${r.value.task.ref} from "${r.value.sketches[0]!.title}".` } : r;
 }));
 admin.post('/sketches/:id/discard', sketchAct(async (id, _b, sc) => {
   const r = await sc.sketches.discard(id);
