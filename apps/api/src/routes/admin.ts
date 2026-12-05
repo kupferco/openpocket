@@ -34,9 +34,7 @@ import { NotFound, currentUserId, scope, type Scope } from '../scope.js';
 import type { BulkOutcome } from '../service.js';
 import { unpackSession } from '../githubapp.js';
 import { freshLoginEnabled } from '../previewfresh.js';
-import { loadConversion } from '../conversionstore.js';
-import { passwordLoginAllowed } from '../conversion.js';
-import { pool } from '../db.js';
+import { passwordLoginOpen } from '../passwordlogin.js';
 import { SESSION_COOKIE, clearCookie, cookie as ghCookie } from './githubauth.js';
 import { revokeAllTokens } from '../account.js';
 import { pgAccountStore } from '../accountstore.js';
@@ -161,13 +159,6 @@ const patchProject = z.object({
   trainMaxWaitSeconds: z.number().int().min(0).max(1800).optional(),
   trainDeployDeadlineSeconds: z.number().int().min(300).max(7200).optional(),
 });
-
-// Only a converted instance (a `conversion` row) turns the web password off, and only after the claim. A preview keeps its test login.
-async function passwordLoginOpen(): Promise<boolean> {
-  if (config.isPreview) return true;
-  const rec = await loadConversion(pool);
-  return rec === null ? true : passwordLoginAllowed(config.mode, rec);
-}
 
 export const admin = Router();
 admin.use(csrfGuard);

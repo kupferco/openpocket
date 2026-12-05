@@ -10,7 +10,7 @@ const rec = (o: Partial<ConversionRecord> = {}): ConversionRecord => ({ state: '
 const one = { id: 1, githubId: null };
 
 test('plan: only a plain single database with an owner login converts', () => {
-  const base = { mode: 'multi' as const, recorded: 'single' as const, record: null, users: [one], ownerLogin: 'dani' };
+  const base = { mode: 'multi' as const, recorded: 'single' as const, record: null, users: [one], ownerLogin: 'owner-login' };
   assert.equal(planConversion(base).action, 'convert');
   assert.match(JSON.stringify(planConversion({ ...base, ownerLogin: '' })), /OWNER_GITHUB_LOGIN/);
   assert.equal(planConversion({ ...base, ownerLogin: 'not a login!' }).action, 'refuse');
@@ -87,38 +87,38 @@ test('conversion on a copy of seeded single data: dry run changes nothing, real 
     assert.equal(await loadConversion(db), null);
 
     // Dry run: report says what it found, database unchanged.
-    const dry = await convertToMulti(db, { ownerLogin: 'dani', dryRun: true });
+    const dry = await convertToMulti(db, { ownerLogin: 'owner-login', dryRun: true });
     assert.equal(dry!.rolledBack, true);
     assert.equal(dry!.counts.projects, Number(before.p));
     assert.equal(await loadConversion(db), null);
     assert.equal((await db.query("SELECT value FROM instance_settings WHERE key = 'mode'")).rows[0].value, 'single');
 
     // The real conversion: all rows stay on user 1.
-    const done = await convertToMulti(db, { ownerLogin: 'dani' });
+    const done = await convertToMulti(db, { ownerLogin: 'owner-login' });
     assert.equal(done!.rolledBack, false);
     assert.deepEqual(await snapshot(), before);
     assert.equal((await db.query("SELECT value FROM instance_settings WHERE key = 'mode'")).rows[0].value, 'multi');
     assert.equal((await loadConversion(db))!.state, 'converting');
-    assert.equal(await convertToMulti(db, { ownerLogin: 'dani' }), null); // once
+    assert.equal(await convertToMulti(db, { ownerLogin: 'owner-login' }), null); // once
 
     // Revert before the claim is a one-liner and leaves the data alone.
     await revertConversion(db);
     assert.equal(await loadConversion(db), null);
     assert.equal((await db.query("SELECT value FROM instance_settings WHERE key = 'mode'")).rows[0].value, 'single');
     assert.deepEqual(await snapshot(), before);
-    await convertToMulti(db, { ownerLogin: 'dani' });
+    await convertToMulti(db, { ownerLogin: 'owner-login' });
 
     // A stranger signing in during the window never gets user 1; the owner does, by login and numeric id.
-    assert.equal(await claimOwner(db, { gh: { id: 99, login: 'stranger' }, ownerLogin: 'dani' }), false);
-    assert.equal(await claimOwner(db, { gh: { id: 5, login: 'dani', name: 'Dani' }, ownerLogin: 'dani', ownerId: 6 }), false);
-    assert.equal(await claimOwner(db, { gh: { id: 5, login: 'Dani', name: 'Dani' }, ownerLogin: 'dani', ownerId: 5 }), true);
+    assert.equal(await claimOwner(db, { gh: { id: 99, login: 'stranger' }, ownerLogin: 'owner-login' }), false);
+    assert.equal(await claimOwner(db, { gh: { id: 5, login: 'owner-login', name: 'Owner-Login' }, ownerLogin: 'owner-login', ownerId: 6 }), false);
+    assert.equal(await claimOwner(db, { gh: { id: 5, login: 'Owner-Login', name: 'Owner-Login' }, ownerLogin: 'owner-login', ownerId: 5 }), true);
     const u1 = (await db.query('SELECT github_id, login, name FROM users WHERE id = 1')).rows[0];
-    assert.deepEqual(u1, { github_id: '5', login: 'Dani', name: 'Dani' });
+    assert.deepEqual(u1, { github_id: '5', login: 'Owner-Login', name: 'Owner-Login' });
     assert.equal((await loadConversion(db))!.state, 'claimed');
     assert.deepEqual(await snapshot(), before);
 
     // After the claim: no second claim, no revert, password login off, command-line recovery reopens it for a while.
-    assert.equal(await claimOwner(db, { gh: { id: 77, login: 'dani' }, ownerLogin: 'dani' }), false);
+    assert.equal(await claimOwner(db, { gh: { id: 77, login: 'owner-login' }, ownerLogin: 'owner-login' }), false);
     await assert.rejects(revertConversion(db), /backup/);
     assert.equal(passwordLoginAllowed('multi', await loadConversion(db)), false);
     await openRecovery(db);
@@ -138,7 +138,7 @@ test('conversion is refused when another user exists', { skip: !url }, async () 
     await db.query(sql);
     await db.query(`INSERT INTO instance_settings (key, value) VALUES ('mode', '"single"') ON CONFLICT (key) DO UPDATE SET value = '"single"'`);
     await db.query("INSERT INTO users (github_id, login) VALUES (3, 'other')");
-    await assert.rejects(convertToMulti(db, { ownerLogin: 'dani' }), /more than one user/);
+    await assert.rejects(convertToMulti(db, { ownerLogin: 'owner-login' }), /more than one user/);
     assert.equal((await db.query("SELECT value FROM instance_settings WHERE key = 'mode'")).rows[0].value, 'single');
   } finally {
     await db.end();
