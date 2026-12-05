@@ -2,7 +2,7 @@ import { idRef } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
 import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
@@ -56,7 +56,7 @@ import { designRules, designFollowUp } from './design.js';
 import { listComments, type TaskComment } from './repos/comments.js';
 import { autoWait, briefSaysExclusive, mergeDeps, tooManyFiles, type Peer } from './serial.js';
 import { cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
-import { blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
+import { readyNow, blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
 import { announce, quietAutoRound, settleOutcome } from './activity.js';
 import { cannotGoLiveWith, checkGoesLive, goesLiveDroppedNote, goesLiveLine } from './goeslive.js';
 import { missingFromLive, missingNote } from './livecheck.js';
@@ -646,6 +646,11 @@ export async function editBacklogTask(taskId: number, e: { plan?: string; title?
   return `Updated backlog task ${idRef(taskId)} "${title}" on ${project.name}.`;
 }
 
+// Is the blocker's pull request merged into its feature's branch (In feature)? It then counts as ready and merged, never live (deps.ts).
+async function inFeatureNow(taskId: number): Promise<boolean> {
+  return (await getReleaseTask(taskId).catch(() => null))?.state === 'in_feature';
+}
+
 // What the blockers of an awaiting task say: start, keep waiting, or stop and ask.
 async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' | 'blocked' | 'gone'> {
   const task = await getTask(taskId);
@@ -656,8 +661,9 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
   const results = await Promise.all(
     task.dependsOn.map(async (d) => {
       const b = await getTask(d.taskId);
-      const r = checkDep(d, b && { id: b.id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0 });
-      return { d, b, r };
+      const inFeature = b ? await inFeatureNow(b.id) : false;
+      const r = checkDep(d, b && { id: b.id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0, inFeature });
+      return { d, b, r, inFeature };
     }),
   );
   const blocked = results.flatMap((x) => (x.r.kind === 'blocked' ? [x.r.why] : []));
@@ -670,6 +676,10 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
     return 'blocked';
   }
   if (results.some((x) => x.r.kind === 'waiting')) {
+    // The Awaiting line names each task by its ref and says where it is now; a change reaches the board through the task push.
+    const inFeatureIds = new Set(results.filter((x) => x.inFeature).map((x) => x.d.taskId));
+    const shown = task.dependsOn.map((d) => ({ ...d, now: inFeatureIds.has(d.taskId) ? 'In feature' : results.find((x) => x.d.taskId === d.taskId)?.b?.status.label ?? d.now }));
+    if (shown.some((d, i) => d.now !== task.dependsOn[i]!.now)) await updateTask(task.id, { dependsOn: shown, ...(task.depBlock ? {} : { lastNote: `Awaiting ${depsText(shown)}` }) });
     if (task.depBlock) await updateTask(task.id, { depBlock: null, lastNote: `Awaiting ${depsText(task.dependsOn)}` });
     return 'waiting';
   }
@@ -1654,6 +1664,8 @@ export async function refresh(taskId: number): Promise<Status> {
   }
 
   await settleNotice(fresh, project);
+  // OP #746: it just became Ready: whatever waits for "ready" starts now, not at the next sweep.
+  if (readyNow(task.status.key, fresh.status.key)) await releaseDependentsOf(fresh.id).catch((err) => console.error(`release after #${fresh.id} became ready failed`, err));
   return { task: fresh, summary, commits: progress.aheadBy, checks: ci };
 }
 
