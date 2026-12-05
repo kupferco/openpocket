@@ -43,7 +43,7 @@ const READY_STATES = new Set(['preview_ready', 'on_staging', 'prod_queued', 'mer
 export type DepResult = { kind: 'met' } | { kind: 'waiting' } | { kind: 'blocked'; why: string };
 
 export function checkDep(dep: Dep, b: BlockerView | null): DepResult {
-  if (!b) return { kind: 'blocked', why: `#${dep.taskId} no longer exists` };
+  if (!b) return { kind: 'blocked', why: `${idRef(dep.taskId)} no longer exists` };
   if (isLiveStage(b)) return { kind: 'met' };
   // Merged (into main, or into its feature) is enough: whatever the deploy does afterwards does not matter here.
   if (dep.criterion === 'after_merged' && isMergedStage(b)) return { kind: 'met' };

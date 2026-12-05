@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
@@ -381,7 +381,7 @@ async function validateDeps(project: Project, taskId: number | null, deps: Dep[]
   const loaded = new Map<number, Task>();
   for (const d of deps) {
     const t = await getTask(d.taskId);
-    if (!t) throw new Error(`There's no task ${idRef(d.taskId)} to wait for.`);
+    if (!t) throw new Error(`${missingTask(d.taskId)} It cannot be waited for.`);
     if (t.projectId !== project.id) d.project = t.projectName;
     else delete d.project;
     if (taskId !== null && d.taskId === taskId) throw new Error('A task cannot wait for itself.');
@@ -555,7 +555,7 @@ const peersOf = (tasks: Task[]): Peer[] => {
 // Owner's one-tap override: run this task in parallel after all, or flag it exclusive again.
 export async function setTaskExclusive(taskId: number, exclusive: boolean): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   await updateTask(taskId, { exclusive, exclusiveOff: !exclusive });
   if (exclusive) return `${idRef(taskId)} now runs alone: tasks started from now on wait until it is Live.`;
   // Nothing has to wait for it any more, and it does not have to wait for the others.
@@ -597,7 +597,7 @@ export function deriveTitle(plan: string): string {
 // Starts a backlog task: now, or as Awaiting when it has dependencies.
 export async function startBacklogTask(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'backlog') throw new Error(`${idRef(taskId)} isn't in the backlog.`);
   const project = (await getProject(task.projectId))!;
   if (!project.enabled) throw new Error(`${project.name} is switched off in OpenPocket.`);
@@ -628,7 +628,7 @@ export async function startBacklogTask(taskId: number): Promise<string> {
 // Edits a backlog task: brief, title, project and what it will wait for.
 export async function editBacklogTask(taskId: number, e: { plan?: string; title?: string; projectId?: number; depends?: { task_id: number; criterion?: Criterion }[]; kind?: Kind | null }): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'backlog') throw new Error(`${idRef(taskId)} isn't in the backlog, so it can't be edited here.`);
   if (task.backlogPrevState) throw new Error(`${idRef(taskId)} was parked with its work. Bring it back to change it.`);
   const project = (await getProject(e.projectId ?? task.projectId))!;
@@ -759,7 +759,7 @@ export async function scheduleTask(taskId: number, depends: { task_id: number; c
 // Takes a scheduled task out of Awaiting, back to the stage it was in. Nothing runs.
 export async function unscheduleTask(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.schedulePrevState) throw new Error(`${idRef(taskId)} isn't scheduled after other tasks.`);
   const claimed = await claimScheduled(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} was released meanwhile.`);
@@ -774,7 +774,7 @@ export async function chainTasks(ids: number[], instruction?: string | null, cri
   if (chain.length < 2) throw new Error('Pick at least two tasks to chain.');
   const loaded = await Promise.all(chain.map((c) => getTask(c.taskId)));
   loaded.forEach((t, i) => {
-    if (!t) throw new Error(`There's no task #${chain[i]!.taskId}.`);
+    if (!t) throw new Error(missingTask(chain[i]!.taskId));
     const why = cannotSchedule({ id: t.id, state: t.state, runActive: t.runActive, followups: t.followups.length });
     // The first one is not waiting on anything: it only has to be a task that can take the follow-up first.
     if (why && i > 0) throw new Error(why);
@@ -866,7 +866,7 @@ export async function checkGoesLiveTask(taskId: number): Promise<'live' | 'waiti
 // Links a merged task with a failed prod deploy to the task that fixes it, or removes the link (no fixId).
 export async function goesLiveWith(taskId: number, fixId?: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (!fixId) {
     if (!task.goesLiveWith) return `${idRef(taskId)} isn't waiting for a fix.`;
     await updateTask(taskId, { goesLiveWith: null, lastNote: `No longer goes live with ${idRef(task.goesLiveWith)}` });
@@ -884,7 +884,7 @@ export async function goesLiveWith(taskId: number, fixId?: number): Promise<stri
 // Start an awaiting task now, whatever it waits for. Builds on main.
 export async function startAwaitingNow(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting') throw new Error(`${idRef(taskId)} isn't awaiting anything.`);
   if (task.deployAfter) throw new Error(`${idRef(taskId)} is waiting to deploy after ${idsText(task.deployAfter.ids)}. Cancel that to decide again.`);
   if (task.sendAfter) throw new Error(`${idRef(taskId)} has a follow-up waiting for ${idsText(task.sendAfter.ids)}. Cancel that to decide again.`);
@@ -903,7 +903,7 @@ export async function startAwaitingNow(taskId: number): Promise<string> {
 // Change or remove what an awaiting task waits for. An empty list starts it.
 export async function setTaskDependencies(taskId: number, depends: { task_id: number; criterion?: Criterion }[]): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting') throw new Error(`${idRef(taskId)} isn't awaiting anything, so there is nothing to change.`);
   if (task.deployAfter) throw new Error(`${idRef(taskId)} is waiting to deploy after ${idsText(task.deployAfter.ids)}. Cancel that to decide again.`);
   if (task.sendAfter) throw new Error(`${idRef(taskId)} has a follow-up waiting for ${idsText(task.sendAfter.ids)}. Cancel that to decide again.`);
@@ -1009,7 +1009,7 @@ export async function renameTask(taskId: number, raw: unknown): Promise<string> 
   const checked = checkTitle(raw);
   if (!checked.ok) throw new Error(checked.error);
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.title === checked.title) return `${task.ref} is already called "${task.title}".`;
   await setTaskTitle(task.id, checked.title);
   await addRound({ taskId: task.id, kind: 'kind', brief: renamedLine(task.title, checked.title), outcome: 'done' });
@@ -1018,7 +1018,7 @@ export async function renameTask(taskId: number, raw: unknown): Promise<string> 
 
 async function loadTask(taskId: number): Promise<{ task: Task; project: Project }> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   if (!project.enabled) throw new Error(`${project.name} is switched off in OpenPocket.`);
   if (task.state === 'merged') throw new Error('That task is already merged. Start a new one instead.');
@@ -1359,7 +1359,7 @@ export async function reconcileStaleChecks(): Promise<number> {
 
 export async function refresh(taskId: number): Promise<Status> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`No task ${taskId}`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   const repo = repoOf(project);
 
@@ -2719,7 +2719,7 @@ async function queueDeployAfter(project: Project, task: Task, pr: github.PullReq
 // The owner changes their mind: the deploy is not queued, nothing is merged, the task is Ready again.
 export async function cancelDeployAfter(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.deployAfter) throw new Error(`${idRef(taskId)} isn't waiting to deploy after other tasks.`);
   const claimed = await claimDeployAfter(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} went ahead meanwhile.`);
@@ -2734,7 +2734,7 @@ async function validateAfter(project: Project, task: Task, ids: number[], what: 
   const byId = new Map(all.map((t) => [t.id, t]));
   for (const id of ids) {
     const b = byId.get(id);
-    if (!b) return `There's no task ${idRef(id)}.`;
+    if (!b) return missingTask(id);
     const r = checkDep({ taskId: id, criterion: criterionOf(id, criterion, mergedIds) }, { id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0 });
     if (r.kind === 'blocked') return `It can't ${what === 'send' ? 'wait for' : 'deploy after'} ${idRef(id)}: ${r.why}.`;
   }
@@ -2784,7 +2784,7 @@ async function queueSendAfter(project: Project, task: Task, text: string, ids: n
 
 export async function cancelSendAfter(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.sendAfter) throw new Error(`${idRef(taskId)} has no follow-up waiting for other tasks.`);
   const claimed = await claimSendAfter(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} went ahead meanwhile.`);
@@ -2952,7 +2952,7 @@ export async function deployManyToProd(taskIds: number[], code?: string, force =
   let project: Project | null = null;
   for (const id of ids) {
     const found = await getTask(id);
-    if (!found) return `There's no task ${idRef(id)}. Nothing went live.`;
+    if (!found) return `${missingTask(id)} Nothing went live.`;
     const p = (await getProject(found.projectId))!;
     if (project && p.id !== project.id) return 'Those tasks belong to different projects. Bulk deploy takes one project at a time; nothing was deployed.';
     project = p;
@@ -3284,7 +3284,7 @@ async function onTrainEvents(batch: Batch, events: TrainEvent[]): Promise<void> 
     } else if (e.type === 'held') {
       // One quiet line when the train starts waiting, not one per look.
       const t = await getTask(e.taskId);
-      const note = `Waiting for #${e.taskId}'s checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} min`;
+      const note = `Waiting for ${idRef(e.taskId)}'s checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} min`;
       if (t?.state === 'prod_queued' && t.lastNote !== note) {
         await updateTask(t.id, { lastNote: note });
         await addRound({ taskId: t.id, kind: 'prod', brief: 'Go live', outcome: 'running', detail: `The prod train is waiting for this task's checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} minutes.` });
@@ -4159,7 +4159,7 @@ export async function findOutWhatFailed(taskId: number): Promise<{ text: string;
   const onMachine = await diagnoseMachineRun(taskId).catch((err) => { console.error(`machine log of task ${taskId} not read`, err); return false; });
   await refresh(taskId);
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   let readError: string | null = null;
   const prev = task.failure;
@@ -4325,7 +4325,7 @@ export async function rerunFailedChecks(taskId: number, origin: 'owner' | 'auto'
 // skips loadTask, which refuses merged tasks.
 export async function markLive(taskId: number, override = false): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const blocker = markLiveBlocker(task);
   if (blocker) return blocker;
   const project = (await getProject(task.projectId))!;
@@ -4348,7 +4348,7 @@ export async function markLive(taskId: number, override = false): Promise<string
 // What GitHub then reports (cancelled) is shown as a failed deploy with Retry deploy; nothing is merged or reverted.
 export async function stopDeploy(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'merged' || task.prodState === 'live') return 'Only a task that is going live has a deploy to stop.';
   const project = (await getProject(task.projectId))!;
   const sha = task.deploySha ?? task.prodMergeSha;
@@ -4488,7 +4488,7 @@ export async function checkStuck(): Promise<number> {
 // The one button on a stuck card: clear the mark and do the safe action again now.
 export async function retryStuck(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (!task.stuck) return `${idRef(taskId)} is not marked as stuck.`;
   if (isMachineLost(task)) return runAgainAfterLostMachine(task);
   await updateTask(taskId, { stuck: null });
@@ -4969,15 +4969,15 @@ async function replaceWithComputer(project: Project, computerId: number, replace
   for (const id of replaced) {
     const t = await getTask(id);
     if (t && t.projectId === project.id && ['awaiting', 'backlog'].includes(t.state)) {
-      await updateTask(id, { state: 'closed', lastNote: `Replaced by #${computerId} (done on the computer)` });
-      await addRound({ taskId: id, kind: 'close', brief: `Replaced by #${computerId} (done on the computer)`, outcome: 'stopped' });
+      await updateTask(id, { state: 'closed', lastNote: `Replaced by ${idRef(computerId)} (done on the computer)` });
+      await addRound({ taskId: id, kind: 'close', brief: `Replaced by ${idRef(computerId)} (done on the computer)`, outcome: 'stopped' });
     }
   }
   for (const t of await listTasks({ projectId: project.id, limit: 500 })) {
     if (t.id === computerId || replaced.includes(t.id) || !t.dependsOn?.some((d) => replaced.includes(d.taskId))) continue;
     const sw = switchReplacedDeps(t.dependsOn, replaced, computerId);
     const had = t.dependsOn.some((d) => replaced.includes(d.taskId) && d.criterion === 'after_ready');
-    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for #${computerId} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for #${computerId}` });
+    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for ${idRef(computerId)} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for ${idRef(computerId)}` });
   }
 }
 
@@ -5015,7 +5015,7 @@ export async function computerPushed(taskId: number): Promise<string> {
 // document), so a task cannot become or stop being one here.
 export async function setTaskKind(taskId: number, kind: Kind): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const isPlanning = task.kind === 'planning' || task.taskType === 'planning';
   if (kind === 'diagnosis' || task.taskType === 'diagnosis') throw new Error('A diagnosis is decided when it is started: a change task cannot become one, and a diagnosis cannot become another kind.');
   if ((kind === 'planning') !== isPlanning) {

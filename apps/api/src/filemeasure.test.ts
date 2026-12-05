@@ -1,3 +1,4 @@
+import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { declaredFirst, isRunning, measureLines, measureOverlaps, overlapTiming } from './filemeasure.js';
@@ -87,7 +88,7 @@ test('status lines list the files and the overlaps with task numbers', () => {
     workingOn: 'a.ts, b.ts, c.ts',
     overlaps: [{ taskId: 12, shared: ['a.ts'] }],
   };
-  assert.deepEqual(fileLines(v, false), ['Working on: a.ts, b.ts, c.ts', 'Overlaps: task 12 (a.ts).']);
+  assert.deepEqual(fileLines(v, false), ['Working on: a.ts, b.ts, c.ts', 'Overlaps: OP-12 (a.ts).']);
   const full = fileLines(v, true).join('\n');
   assert.match(full, /- a\.ts \(declared, edited\)/);
   assert.match(full, /- b\.ts \(edited, not declared first\)/);

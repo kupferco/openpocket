@@ -321,3 +321,6 @@ export const taskAbandoned = (t: { state: string; prNumber: number | null; updat
 /** A task recorded as merged although its pull request only merged into an open feature's branch: it is In feature, not Live. */
 export const wronglyMergedIntoFeature = (t: { state: string }, release: { state: string } | null, merged: { base: string; merged: boolean }[], defaultBranch: string, releaseBranch: string): boolean =>
   t.state === 'merged' && release?.state === 'open' && merged.some((p) => p.merged && p.base === releaseBranch) && !merged.some((p) => mergedIntoDefault(p, defaultBranch));
+
+// One way to name a task in a sentence a person reads (OP #745): its ref, never the internal id. See taskref.ts.
+export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref.js';

@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { DELETED_TASK, idRef } from './taskref.js';
 import { destinationFor } from './notifychannels.js';
 import { codeChannelFor, type CodeChannelName } from './codechannels.js';
 
@@ -19,8 +20,8 @@ export interface Subject {
 
 export function formatTitle(s: Subject, status: string): string {
   if (s.ref) return `${s.ref} ${s.project}: ${status}`;
-  if (s.taskId) return `#${s.taskId} ${s.project}: ${status}`;
-  return `${s.project}${s.taskId ? ` #${s.taskId}` : ''} — ${status}`;
+  if (s.taskId && idRef(s.taskId) !== DELETED_TASK) return `${idRef(s.taskId)} ${s.project}: ${status}`;
+  return `${s.project} — ${status}`;
 }
 
 // HTTP headers are ASCII; ntfy reads RFC 2047 "=?UTF-8?B?...?=" for the rest.

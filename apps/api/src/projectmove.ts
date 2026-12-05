@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // Moving a project to another repository (OP #652, part 2 of plan #650). Pure rules; the wiring is in projectmovewire.ts.
 
 export interface RepoRef { owner: string; name: string }
@@ -19,7 +20,7 @@ export function addPreviousRepo(list: string[], old: RepoRef, next: RepoRef): st
   return [...keep, repoKey(old)];
 }
 
-export interface MoveTask { id: number; number?: number | null; state: string; prodState?: string | null; runActive?: boolean }
+export interface MoveTask { id: number; ref?: string | null; number?: number | null; state: string; prodState?: string | null; runActive?: boolean }
 
 // Only these tasks hold nothing running: waiting for the owner, finished, parked, or closed.
 const IDLE = new Set(['backlog', 'pr_open', 'preview_ready', 'closed', 'failed', 'no_changes', 'stopped', 'prod_skipped']);
@@ -41,7 +42,7 @@ export function taskBlocker(t: MoveTask): string | null {
 export function moveBlockers(tasks: MoveTask[]): string[] {
   return tasks.flatMap((t) => {
     const why = taskBlocker(t);
-    return why ? [`#${t.number ?? t.id} ${why}`] : [];
+    return why ? [`${t.ref ?? idRef(t.id)} ${why}`] : [];
   });
 }
 
