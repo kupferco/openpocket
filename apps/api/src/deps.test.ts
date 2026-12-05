@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blockMessage, checkDep, depsText, normalizeDeps, wouldCycle, type BlockerView } from './deps.js';
+import { readyNow, blockMessage, checkDep, depsText, normalizeDeps, wouldCycle, type BlockerView } from './deps.js';
 import { taskStatus } from './status.js';
 
 const b = (o: Partial<BlockerView>): BlockerView => ({ id: 47, state: 'working', statusKey: 'working', ...o });
@@ -137,8 +137,7 @@ test('the release is wired to both moments, not only to Live', () => {
   assert.match(readFileSync(new URL('./releaseengine.ts', import.meta.url), 'utf8'), /deps\.taskApproved/);
 });
 
-test('readyNow fires when a task first becomes Ready or on staging', async () => {
-  const { readyNow } = await import('./service.js');
+test('readyNow fires when a task first becomes Ready or on staging', () => {
   assert.equal(readyNow('working', 'ready'), true);
   assert.equal(readyNow('ready', 'staging'), true);
   assert.equal(readyNow('ready', 'ready'), false);

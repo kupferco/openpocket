@@ -109,3 +109,6 @@ export function shouldHaveStarted(t: Waiter, byId: (id: number) => { state: stri
   const merged = t.deployAfter?.mergedIds ?? [];
   return ids.every((id) => (merged.includes(id) ? isMerged : ok)(byId(id)));
 }
+
+// A task newly Ready (or on staging): dependents that wait for "ready" can start (OP #746).
+export const readyNow = (was: string, now: string): boolean => was !== now && (now === 'ready' || now === 'staging');

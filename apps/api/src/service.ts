@@ -56,7 +56,7 @@ import { designRules, designFollowUp } from './design.js';
 import { listComments, type TaskComment } from './repos/comments.js';
 import { autoWait, briefSaysExclusive, mergeDeps, tooManyFiles, type Peer } from './serial.js';
 import { cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
-import { blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
+import { readyNow, blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
 import { announce, quietAutoRound, settleOutcome } from './activity.js';
 import { cannotGoLiveWith, checkGoesLive, goesLiveDroppedNote, goesLiveLine } from './goeslive.js';
 import { missingFromLive, missingNote } from './livecheck.js';
@@ -645,9 +645,6 @@ export async function editBacklogTask(taskId: number, e: { plan?: string; title?
   else if (plan !== task.plan) await setPredictedKind(taskId, plan, task.taskType);
   return `Updated backlog task ${idRef(taskId)} "${title}" on ${project.name}.`;
 }
-
-// A task newly Ready (or on staging): dependents that wait for "ready" can start. Pure, so a test can pin it.
-export const readyNow = (was: string, now: string): boolean => was !== now && (now === 'ready' || now === 'staging');
 
 // Is the blocker's pull request merged into its feature's branch (In feature)? It then counts as ready and merged, never live (deps.ts).
 async function inFeatureNow(taskId: number): Promise<boolean> {
