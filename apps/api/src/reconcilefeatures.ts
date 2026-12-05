@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // OP #695 (part E of OP #655): features and their tasks follow GitHub. Reads pull requests and the production run, writes through
 // the same tables the engine uses, never merges, reverts or deploys. Idempotent: a second pass finds nothing to change.
 import { config } from './config.js';
@@ -51,6 +52,16 @@ async function apply(r: Release, fix: FeatureFix): Promise<void> {
       }
       return;
     }
+    case 'contained': {
+      await updateRelease(r.id, { state: 'live', stage: 'live', prodState: 'live', goingOutAt: null, deploySha: r.deploySha ?? fix.sha });
+      await event('live', fix.line);
+      const deps = await realDeps();
+      for (const rt of await listReleaseTasks(r.id)) {
+        const t = rt.state === 'in_feature' ? await getTask(rt.taskId) : null;
+        if (t && deps.taskLive) await deps.taskLive(t, r, fix.sha);
+      }
+      return;
+    }
     case 'note': {
       // Said once per sentence: the last correction already says it.
       const last = (await listReleaseEvents(r.id)).filter((e) => e.body?.startsWith(CORRECTED)).pop();
@@ -74,7 +85,7 @@ async function reconcileFeature(project: Project, r: Release): Promise<number> {
       const hit = pulls?.find((p) => p.merged && p.base === r.branch);
       if (hit) merged = { prNumber: hit.number, sha: hit.mergeSha };
     }
-    tasks.push({ taskId: rt.taskId, ref: t?.ref ?? `#${rt.taskId}`, state: rt.state, mergedIntoFeature: merged });
+    tasks.push({ taskId: rt.taskId, ref: t?.ref ?? idRef(rt.taskId), state: rt.state, mergedIntoFeature: merged });
   }
   // A release pull request merged before the feature was last reopened (a whole-feature revert) is history, not the result.
   const events = await listReleaseEvents(r.id);
@@ -83,9 +94,15 @@ async function reconcileFeature(project: Project, r: Release): Promise<number> {
   const pr = pulls?.filter((p) => p.base === target && (!p.merged || !reopened || Date.parse(p.mergedAt!) > Date.parse(reopened))).sort((a, b) => Number(b.merged) - Number(a.merged) || b.number - a.number)[0] ?? null;
   let run: { fact: FeatureRunFact; url: string | null } = { fact: 'none', url: null };
   if (pr?.merged && pr.mergeSha) run = await prodRunFact(project, pr.mergeSha);
+  // Only worth two reads when nothing merged the release pull request and every task is in: the branch may still be in main some other way.
+  let branchInMain: { mainSha: string } | null = null;
+  if (!pr?.merged && tasks.length && tasks.every((t) => t.state === 'in_feature' || t.mergedIntoFeature)) {
+    const [branchSha, mainSha] = await Promise.all([github.headSha(repo, r.branch), github.headSha(repo, target)]);
+    if (branchSha && mainSha && await github.contains(repo, branchSha, mainSha).catch(() => false)) branchInMain = { mainSha };
+  }
   const fixes = featureReconcile({
     number: r.number, state: r.state, prodState: r.prodState, deploySha: r.deploySha, tasks,
-    releasePr: pr ? { number: pr.number, merged: pr.merged, mergeSha: pr.mergeSha } : null, run: run.fact, runUrl: run.url,
+    releasePr: pr ? { number: pr.number, merged: pr.merged, mergeSha: pr.mergeSha } : null, run: run.fact, runUrl: run.url, branchInMain,
   });
   for (const fix of fixes) await apply(r, fix);
   return fixes.length;

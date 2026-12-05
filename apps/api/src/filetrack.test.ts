@@ -1,3 +1,4 @@
+import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyReport, cleanPath, cleanPaths, effectiveFiles, holdsFiles, neverMechanical, neverMechanicalIn, overlapsOf, pathsOverlap, relativeTo, workingOn, MAX_FILES_PER_TASK } from './filetrack.js';
@@ -53,7 +54,7 @@ test('the PR diff is added to what a session reported and old folder rows are dr
 
 test('the heads-up reads declared files, so it shows before any PR exists', () => {
   const mine = effectiveFiles([{ path: 'service.ts', source: 'declared' }], null).paths;
-  assert.equal(overlapNote(mine, [{ id: 612, files: ['service.ts'] }]), 'Touches files that task 612 is also changing (service.ts).');
+  assert.equal(overlapNote(mine, [{ id: 612, files: ['service.ts'] }]), 'Touches files that OP-612 is also changing (service.ts).');
 });
 
 test('reported files plus the PR files; the PR files alone when nothing was reported', () => {

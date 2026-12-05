@@ -61,9 +61,9 @@ test('tool arguments: refs in task keys become ids, other fields are left alone'
   assert.ok(TASK_ID_KEYS.includes('task_id'));
 });
 
-test('ids with a known ref are said as the ref, others as #id', () => {
+test('ids with a known ref are said as the ref, others as a deleted task', () => {
   forgetRefs();
-  assert.equal(idRef(663), '#663');
+  assert.equal(idRef(663), 'a deleted task');
   rememberRef(663, 'OP-625');
   assert.equal(idRef(663), 'OP-625');
   forgetRefs();
@@ -71,7 +71,7 @@ test('ids with a known ref are said as the ref, others as #id', () => {
 
 test('notification titles lead with the ref, never #n when the ref is known', () => {
   assert.equal(formatTitle({ project: 'OpenPocket', taskId: 663, ref: 'OP-625' }, 'Preview ready'), 'OP-625 OpenPocket: Preview ready');
-  assert.equal(formatTitle({ project: 'OpenPocket', taskId: 663 }, 'Preview ready'), '#663 OpenPocket: Preview ready');
+  assert.equal(formatTitle({ project: 'OpenPocket', taskId: 663 }, 'Preview ready'), 'OpenPocket — Preview ready');
   assert.equal(formatTitle({ project: 'OpenPocket' }, 'Backlog'), 'OpenPocket — Backlog');
 });
 

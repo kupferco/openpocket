@@ -38,3 +38,30 @@ test('the reconcile runs at start, under the backfill lock, and never deletes a 
   assert.match(s, /withBackfillLock/);
   assert.match(s, /f\.state === 'open' && f\.tasks === 0/);
 });
+
+import { bucketFeatures } from './boardcleanup.js';
+import { taskAbandoned } from './taskrules.js';
+
+test('buckets: live stays live, all-not-started and empty are Backlog, the rest Active', () => {
+  const b = bucketFeatures([
+    { title: 'A', state: 'live', tasksTotal: 2, notStarted: 0 }, { title: 'B', state: 'open', tasksTotal: 2, notStarted: 2 },
+    { title: 'C', state: 'open', tasksTotal: 3, notStarted: 1 }, { title: 'D', state: 'open', tasksTotal: 0, notStarted: 0 },
+  ]);
+  assert.deepEqual(b, { live: ['A'], backlog: ['B', 'D'], active: ['C'] });
+});
+
+test('an abandoned one-task container (no PR, over 3 days old) is not started, a fresh or busy one is not', () => {
+  const now = Date.parse('2026-12-05T00:00:00Z');
+  const old = '2026-11-20T00:00:00Z', fresh = '2026-12-04T00:00:00Z';
+  assert.equal(taskAbandoned({ state: 'no_changes', prNumber: null, updatedAt: old }, 1, now), true);
+  assert.equal(taskAbandoned({ state: 'no_changes', prNumber: null, updatedAt: fresh }, 1, now), false);
+  assert.equal(taskAbandoned({ state: 'no_changes', prNumber: null, updatedAt: old }, 2, now), false);
+  assert.equal(taskAbandoned({ state: 'pr_open', prNumber: 5, updatedAt: old }, 1, now), false);
+  assert.equal(taskAbandoned({ state: 'merged', prNumber: null, updatedAt: old }, 1, now), false);
+});
+
+test('the reconcile detaches stale tasks before deleting empty features, so a second run finds nothing', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  assert.ok(s.indexOf('await detachStaleTasks()') < s.indexOf('deleteFeatures)'));
+});

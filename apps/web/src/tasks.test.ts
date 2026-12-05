@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { forgetRefs, rememberRef } from '../../api/src/taskref.ts';
 import assert from 'node:assert/strict';
 import { ACTION_LABEL, actionsFor, matchesView, taskKind, kindText, matchesKind, linkLabel, scheduleLine, chainText, viewLabel, phaseLabel, kindLabel, taskOpenPlace } from './tasks.ts';
 import type { Task } from './api.ts';
@@ -212,9 +213,11 @@ test('bulk deploy notice follows the tasks from queued to live or failed', () =>
 import { runSpawn } from './tasks.ts';
 
 test('runSpawn lists the created tasks on success', async () => {
-  const r = await runSpawn(async () => ({ text: 'Created 2 change tasks: #5, #6.', ids: [5, 6] }), ['A', 'B']);
+  rememberRef(5, 'OP-5'); rememberRef(6, 'OP-6');
+  const r = await runSpawn(async () => ({ text: 'Created 2 change tasks: OP-5, OP-6.', ids: [5, 6] }), ['A', 'B']);
+  forgetRefs();
   assert.equal(r.ok, true);
-  assert.match(r.text, /#5 A; #6 B/);
+  assert.match(r.text, /OP-5 A; OP-6 B/);
 });
 
 test('runSpawn reports an error on failure', async () => {
@@ -252,11 +255,13 @@ test('Run after… is offered on idle tasks; a scheduled one can be released or 
   const idle = task('ready', { state: 'preview_ready' });
   assert.ok(actionsFor(idle).includes('run_after'));
   assert.ok(!actionsFor(task('working', { state: 'working', runActive: true })).includes('run_after'));
+  rememberRef(124, 'OP-124'); rememberRef(1, 'OP-1'); rememberRef(2, 'OP-2');
   const sched = task('awaiting', { state: 'awaiting', schedulePrevState: 'pr_open', dependsOn: [{ taskId: 124, criterion: 'after_live' }] });
   const keys = actionsFor(sched);
   assert.ok(keys.includes('unschedule') && !keys.includes('run_after'));
-  assert.equal(scheduleLine(sched)?.startsWith('Runs after #124 is live'), true);
-  assert.equal(chainText([{ taskId: 1, criterion: 'after_live' }, { taskId: 2, criterion: 'after_ready' }]), 'after #1 is live and #2 is ready');
+  assert.equal(scheduleLine(sched)?.startsWith('Runs after OP-124 is live'), true);
+  assert.equal(chainText([{ taskId: 1, criterion: 'after_live' }, { taskId: 2, criterion: 'after_ready' }]), 'after OP-1 is live and OP-2 is ready');
+  forgetRefs();
 });
 
 test('Needs action holds only real decisions: merged, closed and unknown states', () => {
@@ -359,7 +364,8 @@ test('pickers group tasks by project, own project first; cross-project waits nam
   const c = task('ready', { id: 3, projectId: 2, projectName: 'Beta' });
   const g = groupByProject([a, b, c], 2);
   assert.deepEqual(g.map((x) => [x.projectName, x.tasks.map((t) => t.id)]), [['Beta', [1, 3]], ['Alpha', [2]]]);
-  assert.equal(depsLabelX([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha #314 (live), #5 (ready)');
+  rememberRef(314, 'OP-314'); rememberRef(5, 'OP-5');
+  assert.equal(depsLabelX([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha OP-314 (live), OP-5 (ready)');
   assert.deepEqual(parseDepsX('Alpha #314 live, 5 ready'), [{ task_id: 314, criterion: 'after_live' }, { task_id: 5, criterion: 'after_ready' }]);
 });
 
@@ -618,7 +624,6 @@ test('every approve offers the now/after sheet, with wording per type (#624)', (
 
 // OP #665: the per-project ref is the one number people see and type.
 import { matchesSearch } from './tasks.ts';
-import { forgetRefs, rememberRef } from '../../api/src/taskref.ts';
 
 test('search finds a task by its ref in any spoken form, and a bare number by id or per-project number', () => {
   const t = task('working', { id: 663, ref: 'OP-625', title: 'Site or landing folder decision' } as Partial<Task>);
@@ -627,10 +632,10 @@ test('search finds a task by its ref in any spoken form, and a bare number by id
   assert.equal(matchesSearch(t, 'landing'), true);
 });
 
-test('dependency text names tasks by ref once the ref is known, else #id', () => {
+test('dependency text names tasks by ref once the ref is known, else a deleted task', () => {
   forgetRefs();
   const deps = [{ taskId: 663, criterion: 'after_live' as const }];
-  assert.equal(chainText(deps), 'after #663 is live');
+  assert.equal(chainText(deps), 'after a deleted task is live');
   rememberRef(663, 'OP-625');
   assert.equal(chainText(deps), 'after OP-625 is live');
   forgetRefs();

@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conflictLine, conflictType } from './conflicts.js';
@@ -27,7 +28,7 @@ test('aiSyncNote marks an AI resolution for a look; other notes pass through', a
 
 test('conflictWithNote names the other task and files', async () => {
   const { conflictWithNote } = await import('./conflicts.js');
-  assert.equal(conflictWithNote(['a.ts', 'b.ts'], [{ id: 5, files: ['a.ts'], state: 'pr_open' }, { id: 9, files: ['b.ts', 'c.ts'], state: 'merged' }]), 'Conflicts with #9 (merged), in b.ts; #5 (still open), in a.ts.');
+  assert.equal(conflictWithNote(['a.ts', 'b.ts'], [{ id: 5, files: ['a.ts'], state: 'pr_open' }, { id: 9, files: ['b.ts', 'c.ts'], state: 'merged' }]), 'Conflicts with OP-9 (merged), in b.ts; OP-5 (still open), in a.ts.');
   assert.equal(conflictWithNote(['a.ts'], [{ id: 5, files: ['z.ts'], state: 'merged' }]), null);
   assert.equal(conflictWithNote([], []), null);
 });

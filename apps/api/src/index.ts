@@ -16,7 +16,7 @@ import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
 import { backfillFeatures } from './releaseengine.js';
-import { reconcileBoard } from './boardcleanup.js';
+import { reconcileBoard, detachStaleTasks } from './boardcleanup.js';
 import { realDeps as featureRealDeps } from './releasewire.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
@@ -193,6 +193,8 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
   await runSteps([
     // First: the net for dependents that Live did not release must not wait behind the slow refresh below.
     ['missed releases', releaseMissedDependents],
+    // OP #746: every wait (ready, merged, live) is judged right after, not behind the slow refresh of every task.
+    ['awaiting', checkAwaiting],
     ['stale checks', reconcileStaleChecks],
     ['run flags', reconcileRunFlags],
     ['transient retries', retryTransientRuns],
@@ -207,7 +209,6 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['stuck safety net', checkStuck],
     ['project contracts', throttled(30 * 60_000, sweepContracts)],
     ['usage limits', checkUsageLimits],
-    ['awaiting', checkAwaiting],
     ['machines', checkMachines],
     ['preview host offline prompt', throttled(60_000, checkHostOffline)],
     ['preview host variable', throttled(60_000, syncPreviewHostVariables)],
@@ -217,6 +218,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['archive', archiveClosedTasks],
     ['prod lock', healProdLocks],
     ['features follow GitHub', throttled(60_000, reconcileFeatures)],
+    ['stale tasks leave their feature', throttled(300_000, detachStaleTasks)],
     ['merged into a feature is not live', throttled(300_000, healFeatureMergedTasks)],
     ['prod train jobs', ensureTrainJobs],
     ['prod train invariant', checkProdInvariant],

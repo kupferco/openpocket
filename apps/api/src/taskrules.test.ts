@@ -168,3 +168,11 @@ test('OP #733: a not-started task sits in Needs action, there is no Backlog grou
   assert.ok(!(TASK_GROUPS as string[]).includes('backlog'));
   assert.equal(groupOf({ status: { key: 'backlog', waiting: null } as never, updatedAt: new Date().toISOString() }), 'needs_action');
 });
+
+test('OP #742: a feature has work when it has a task and not all of them are unstarted', async () => {
+  const { featureHasWork } = await import('./taskrules.js');
+  assert.equal(featureHasWork({ tasksTotal: 0, notStarted: 0 }), false);
+  assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 2 }), false);
+  assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 1 }), true);
+  assert.equal(featureHasWork({ tasksTotal: 1, notStarted: 0 }), true);
+});

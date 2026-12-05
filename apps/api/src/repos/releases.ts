@@ -86,7 +86,9 @@ export async function countReleaseTasks(releaseIds: number[]): Promise<Map<numbe
   if (!releaseIds.length) return out;
   const { rows } = await pool.query(
     `SELECT rt.release_id, count(*) AS total, count(*) FILTER (WHERE rt.state = 'in_feature') AS in_feature,
-            count(*) FILTER (WHERE t.state = 'backlog') AS not_started
+            count(*) FILTER (WHERE t.state = 'backlog'
+              OR (t.state IN ('awaiting', 'no_changes', 'failed', 'stopped') AND t.pr_number IS NULL AND t.updated_at < now() - interval '3 days'
+                  AND (SELECT count(*) FROM release_tasks o WHERE o.release_id = rt.release_id) = 1)) AS not_started
        FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
       WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
       GROUP BY rt.release_id`, [releaseIds]);

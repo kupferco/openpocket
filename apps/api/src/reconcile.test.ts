@@ -95,3 +95,19 @@ test('OP #695: idempotent. Live, closed, or already corrected records give no fi
   const after = { ...f34, tasks: f34.tasks.map((t) => ({ ...t, state: 'in_feature', mergedIntoFeature: null })) };
   assert.deepEqual(featureReconcile({ ...after, run: 'none', releasePr: null }).map((x) => x.kind), ['note']);
 });
+
+test('OP #742: a feature whose tasks are all in and whose branch is already in main becomes Live, even with no release pull request', () => {
+  const facts: FeatureFacts = { number: 28, state: 'open', prodState: null, deploySha: null, tasks: [{ taskId: 1, ref: 'OP-1', state: 'in_feature', mergedIntoFeature: null }], releasePr: null, run: 'none', branchInMain: { mainSha: 'abcdef1234' } };
+  const fixes = featureReconcile(facts);
+  assert.deepEqual(fixes.map((x) => x.kind), ['contained']);
+  assert.ok(fixes[0]!.kind === 'contained' && fixes[0]!.line.startsWith(CORRECTED) && fixes[0]!.sha === 'abcdef1234');
+  assert.deepEqual(featureReconcile(facts).length, 1);
+  assert.deepEqual(featureReconcile({ ...facts, state: 'live' }), [], 'idempotent: a Live feature is left alone');
+});
+
+test('OP #742: a new feature branch (no task in it) or one with a task still waiting is never Live because it is "in main"', () => {
+  const base: FeatureFacts = { number: 9, state: 'open', prodState: null, deploySha: null, tasks: [], releasePr: null, run: 'none', branchInMain: { mainSha: 'abcdef1234' } };
+  assert.deepEqual(featureReconcile(base), []);
+  const waiting = featureReconcile({ ...base, tasks: [{ taskId: 1, ref: 'OP-1', state: 'in_feature', mergedIntoFeature: null }, { taskId: 2, ref: 'OP-2', state: 'waiting', mergedIntoFeature: null }] });
+  assert.ok(!waiting.some((x) => x.kind === 'contained'));
+});
