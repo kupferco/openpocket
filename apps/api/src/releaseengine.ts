@@ -1,6 +1,8 @@
 // Features engine (OP #555, plan #554 part 1): the work. Pure rules are in releases.ts, storage in repos/releases.ts.
 // Everything that touches GitHub goes through `GitOps`, so the flows are tested with a fake and the real one is `githubOps`.
 // Features are always on for every project (OP #669): there is no switch.
+import { featureRef } from './taskrules.js';
+import { featureTitle, featureMergeSubject } from './runnames.js';
 import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
@@ -435,8 +437,9 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
   const repo = repoOf(project);
   const target = r.targetBranch ?? project.defaultBranch;
   try {
-    const pr = await deps.git.openPull(repo, r.branch, target, `Feature #${r.number}: ${r.title}`, `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
-    const merged = await deps.git.mergePull(repo, pr.number, `Feature #${r.number}: ${r.title}`, reason ? `Reason: ${reason}` : undefined);
+    const fref = featureRef(project.code, r.number);
+    const pr = await deps.git.openPull(repo, r.branch, target, featureTitle(fref, r.title), `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
+    const merged = await deps.git.mergePull(repo, pr.number, featureMergeSubject(fref, r.title, target), reason ? `Reason: ${reason}` : undefined);
     if (!merged.ok) {
       await updateRelease(r.id, { state: 'open', goingOutAt: null });
       if (merged.conflict) {
@@ -588,8 +591,8 @@ async function mergeToStaging(r: Release, project: NonNullable<Awaited<ReturnTyp
   const giveUp = async (): Promise<void> => void (await updateRelease(r.id, { stagingState: null, stagingRequestedAt: null }));
   try {
     await deps.git.ensureBranch(repo, STAGING_BRANCH, project.defaultBranch);
-    const pr = await deps.git.openPull(repo, r.branch, STAGING_BRANCH, stagingPullTitle(r.number, r.title), `Feature #${r.number} (${r.title}) to staging for testing.${reason ? `\n\nReason: ${reason}` : ''}`);
-    const merged = await deps.git.mergePull(repo, pr.number, stagingPullTitle(r.number, r.title), reason ? `Reason: ${reason}` : undefined);
+    const pr = await deps.git.openPull(repo, r.branch, STAGING_BRANCH, stagingPullTitle(featureRef(project.code, r.number), r.title), `Feature #${r.number} (${r.title}) to staging for testing.${reason ? `\n\nReason: ${reason}` : ''}`);
+    const merged = await deps.git.mergePull(repo, pr.number, stagingPullTitle(featureRef(project.code, r.number), r.title), reason ? `Reason: ${reason}` : undefined);
     if (!merged.ok) {
       await giveUp();
       if (merged.conflict) {

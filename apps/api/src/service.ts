@@ -99,6 +99,7 @@ import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFe
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
+import { taskRunName } from './runnames.js';
 import { mergeCloseBlocker, openQuestions } from './mergeclose.js';
 import { diffTrain } from './prodinvariant.js';
 import { batchHandler, batchJobKey, boardTask, enqueueTick, finishDeploy as finishTrainDeploy, leaveTrain, LIVE_MEMBER, type Batch, type CheckRead, type Member, type TrainEvent } from './prodtrain.js';
@@ -275,7 +276,8 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
   }
   const inputs: Record<string, string> = {
     task_id: String(task.id),
-    title: task.title.slice(0, 100),
+    // The run's name on the Actions page (runnames.ts): kind, human ref, title. The workflow's run-name is this input as it is.
+    title: taskRunName(task.ref || idRef(task.id), task.title.slice(0, 100), { followUp: op === 'continue' }),
     branch: task.branch,
     brief: text,
     web_tools: project.webSearch ? 'true' : 'false',
