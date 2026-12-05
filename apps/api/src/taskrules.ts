@@ -25,6 +25,10 @@ export const NEEDS_HINT: Record<NeedsGroup, string> = {
 export const STUCK_ACTION = { key: 'retry_stuck', label: 'Retry', path: 'retry-stuck' } as const;
 export const isStuck = (t: { state: string; stuck?: { marked?: boolean } | null }): boolean => !!t.stuck?.marked && !['closed', 'backlog'].includes(t.state);
 
+// A task is never "in the Backlog": the task state `backlog` means "not started" and shows in Needs action. The FEATURE is what is
+// Backlog: it has at least one task and every one of them has not started (OP #733). Empty features are not Backlog. One rule, API and web.
+export const featureIsBacklog = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted === f.tasksTotal;
+
 export const CHIP_LABEL: Record<Chip, string> = { database: 'Database', code: 'Code', workflow: 'Workflow' };
 
 // What both the API row and the web task have in common, as plain fields.
