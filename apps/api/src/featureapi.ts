@@ -1,6 +1,7 @@
 // Features UI and tools (OP #558, plan #554 part 4): the one place the web, the REST routes and MCP read and change features.
 // The engine (releaseengine.ts) does the work; this checks who may, shapes what the screens need and keeps the words plain.
-import { featureWaitingLine } from './featurechecks.js';
+import { featureWaitingLine, showsChecks, type FeatureChecksView } from './featurechecks.js';
+import { createChecksReader } from './featurechecksread.js';
 import { loadMembers } from './repos/approvals.js';
 import type { Member } from './approvals.js';
 import { can, type Action, type Role } from './permissions.js';
@@ -17,7 +18,7 @@ import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
-import { approveButton, checksStateOf, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type ChecksState, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
+import { approveButton, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
@@ -39,12 +40,19 @@ export interface FeatureTaskView {
   /** Waiting for the owner's decision: waiting and ready for review (taskrules `featureTaskWaitsForOwner`). */
   waitsForOwner: boolean;
 }
+/** One reader for the process: the checks of a branch head are kept for a few seconds and shared (OP #744). */
+const checksReader = createChecksReader({ runsForSha: github.runsForSha, failedJobLabel: github.failedJobLabel });
+/** How long a page waits for GitHub's checks before it says "Checking…" and lets the next poll fill it in. */
+const CHECKS_WAIT_MS = 1200;
+
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
   tasksIn: number; tasksTotal: number; /** Tasks that have not started (taskrules `featureIsBacklog`). */ notStarted: number; going: boolean; prodState: string | null; createdAt: string;
   /** True when the feature is empty and open, so Delete works (OP #704). */
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
+  /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
+  checks?: FeatureChecksView | null;
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
@@ -141,11 +149,9 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       return { runUrl: shown?.url ?? null, pending: active.map((x) => x.name) };
     } catch { return { runUrl: null, pending: [] }; }
   };
-  /** The checks of an open feature's branch head, for the Approve button (OP #740). */
-  const branchChecks = async (r: Release, project: Project): Promise<{ state: ChecksState; url: string | null }> => {
-    if (r.state !== 'open' || !r.headSha) return { state: 'none', url: null };
-    try { return checksStateOf((await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, r.headSha)) ?? null); } catch { return { state: 'none', url: null }; }
-  };
+  /** The checks of a feature's branch head (OP #740, #744): cached, and a page waits for GitHub at most CHECKS_WAIT_MS. */
+  const branchChecks = async (r: Release, project: Project): Promise<FeatureChecksView | null> =>
+    showsChecks(r.state) ? checksReader.read({ owner: project.repoOwner, name: project.repoName }, r.headSha, CHECKS_WAIT_MS).catch(() => null) : null;
   /** The runs to stop or re-run for a feature: its head (checks) or its merge commit (deploy). */
   const runsOf = async (r: Release, sha: string | null) => {
     const project = (await getProject(r.projectId))!;
@@ -201,14 +207,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       warning = goFirstWarning(r.number, goFirstOverlap(mine, others), first.map((q) => q.number));
     }
     return {
-      ...(await view(r, project.name, project.code)),
+      ...(await view(r, project.name, project.code)), checks: bc,
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
-      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, ...(nextId === 'live' ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: bc.state, checksUrl: bc.url }) } : {}) } : null,
+      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, ...(nextId === 'live' ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: bc && bc.state !== 'unknown' ? bc.state : 'none', checksUrl: bc?.url ?? null }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
@@ -241,7 +247,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        for (const r of rs) out.push(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 }));
+        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
+        out.push(...rows);
       }
       return out;
     },
