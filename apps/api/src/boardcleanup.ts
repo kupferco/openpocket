@@ -8,6 +8,8 @@ import { claimParked } from './repos/tasks.js';
 import { deleteRelease, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
 import { taskIsGone } from './releases.js';
+import { featureHasWork, featureIsBacklog } from './taskrules.js';
+import { countReleaseTasks } from './repos/releases.js';
 import { addRound } from './repos/rounds.js';
 
 export interface CleanupFeature { id: number; title: string; state: string; tasks: number }
@@ -24,11 +26,34 @@ export function planCleanup(features: CleanupFeature[], tasks: CleanupTask[]): C
   };
 }
 
-export interface CleanupReport { deletedFeatures: string[]; movedTasks: string[]; featuresMade: string[] }
+export interface CleanupReport { deletedFeatures: string[]; movedTasks: string[]; featuresMade: string[]; detachedTasks: string[] }
+
+export interface BoardFeature { title: string; state: string; tasksTotal: number; notStarted: number }
+/** Pure (OP #743): where each feature sits on the Features table. Live is Live; the rest is Backlog (nothing started) or Active (real work). */
+export function bucketFeatures(fs: BoardFeature[]): { live: string[]; backlog: string[]; active: string[] } {
+  const out = { live: [] as string[], backlog: [] as string[], active: [] as string[] };
+  for (const f of fs) {
+    if (f.state === 'closed') continue;
+    if (f.state === 'live') out.live.push(f.title);
+    else if (featureHasWork(f) && !featureIsBacklog(f)) out.active.push(f.title);
+    else out.backlog.push(f.title);
+  }
+  return out;
+}
+
+/** The current buckets, read from the database with the same counts the Features table uses. */
+export async function boardBuckets(): Promise<ReturnType<typeof bucketFeatures>> {
+  const { rows } = await pool.query(`SELECT id, title, state FROM releases ORDER BY id`);
+  const counts = await countReleaseTasks(rows.map((r) => Number(r.id)));
+  return bucketFeatures(rows.map((r) => {
+    const c = counts.get(Number(r.id));
+    return { title: r.title as string, state: r.state as string, tasksTotal: c?.total ?? 0, notStarted: c?.notStarted ?? 0 };
+  }));
+}
 
 export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null): Promise<CleanupReport> {
   const done = await withBackfillLock(async () => {
-    const report: CleanupReport = { deletedFeatures: [], movedTasks: [], featuresMade: [] };
+    const report: CleanupReport = { deletedFeatures: [], movedTasks: [], featuresMade: [], detachedTasks: [] };
     const taskRows = async (): Promise<CleanupTask[]> => (await pool.query(
       `SELECT id, title, state, backlog_prev_state, release_id FROM tasks WHERE state = 'backlog'`)).rows
       .map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, backlogPrevState: (r.backlog_prev_state as string | null) ?? null, releaseId: r.release_id === null ? null : Number(r.release_id) }));
@@ -44,6 +69,8 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
     for (const t of first.needFeature) {
       try { await featureFor(t.id, null, null, deps); report.featuresMade.push(t.title); } catch (err) { console.error(`board cleanup: feature for task ${t.id} failed`, err); }
     }
+    // OP #743: closed or archived tasks that never merged leave their feature first, so a feature they emptied is deleted in the same pass.
+    report.detachedTasks = await detachStaleTasks();
     const { rows } = await pool.query(
       `SELECT r.id, r.title, r.state,
               (SELECT count(*) FROM release_tasks rt WHERE rt.release_id = r.id) + (SELECT count(*) FROM tasks t WHERE t.release_id = r.id) AS tasks
@@ -54,7 +81,7 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
     }
     return report;
   });
-  return done ?? { deletedFeatures: [], movedTasks: [], featuresMade: [] };
+  return done ?? { deletedFeatures: [], movedTasks: [], featuresMade: [], detachedTasks: [] };
 }
 
 /**
