@@ -55,7 +55,7 @@ import { commentsBrief } from './comments.js';
 import { designRules, designFollowUp } from './design.js';
 import { listComments, type TaskComment } from './repos/comments.js';
 import { autoWait, briefSaysExclusive, mergeDeps, tooManyFiles, type Peer } from './serial.js';
-import { cannotParkInBacklog, cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
+import { cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
 import { blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
 import { announce, quietAutoRound, settleOutcome } from './activity.js';
 import { cannotGoLiveWith, checkGoesLive, goesLiveDroppedNote, goesLiveLine } from './goeslive.js';
@@ -3014,37 +3014,6 @@ export async function archiveMany(taskIds: number[], reason?: string | null, out
   }
   if (out) { out.ids = done; out.skipped = skipped.map((x) => ({ id: Number(/^#(\d+)/.exec(x)?.[1]), reason: x.replace(/^#\d+: /, '') })); }
   return `${done.length ? `Archived ${plural(done.length, 'task')}: ${listIds(done)}.` : 'Nothing was archived.'}${skipped.length ? ` Skipped: ${skipped.join('; ')}.` : ''}`;
-}
-
-// Parks any idle task in the Backlog: it leaves Needs action, keeps branch, PR, preview and history,
-// and start_backlog_task brings it back to the stage it was in.
-export async function moveToBacklog(taskId: number, reason?: string | null): Promise<string> {
-  const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
-  const why = cannotParkInBacklog({ id: task.id, state: task.state, runActive: task.runActive, followups: task.followups.length });
-  if (why) throw new Error(why);
-  const blocked = archiveBlocker(task);
-  if (blocked) throw new Error(blocked);
-  if (task.state === 'merged' || task.status.key === 'deploying') throw new Error(`${idRef(taskId)} is deploying, so it can't be moved to the backlog.`);
-  const note = reason?.trim().slice(0, 500) || null;
-  await updateTask(taskId, { state: 'backlog', backlogPrevState: task.state, backlogReason: note, lastNote: note ? `Parked in the backlog: ${note}` : 'Parked in the backlog' });
-  await addRound({ taskId, kind: 'backlog', brief: 'Moved to backlog by you', outcome: 'done', ...(note ? { detail: `Reason: ${note}` } : {}) });
-  return `Moved ${idRef(taskId)} "${task.title}" to the backlog${note ? ` (${note})` : ''}. It keeps its branch, PR and history; start_backlog_task brings it back.`;
-}
-
-export async function moveToBacklogMany(taskIds: number[], reason?: string | null, out?: BulkOutcome): Promise<string> {
-  const done: number[] = [];
-  const skipped: string[] = [];
-  for (const id of [...new Set(taskIds)]) {
-    try {
-      await moveToBacklog(id, reason);
-      done.push(id);
-    } catch (err) {
-      skipped.push(`${idRef(id)}: ${(err as Error).message}`);
-    }
-  }
-  if (out) { out.ids = done; out.skipped = skipped.map((x) => ({ id: Number(/^#(\d+)/.exec(x)?.[1]), reason: x.replace(/^#\d+: /, '') })); }
-  return `${done.length ? `Moved ${plural(done.length, 'task')} to the backlog: ${listIds(done)}.` : 'Nothing was moved.'}${skipped.length ? ` Skipped: ${skipped.join('; ')}.` : ''}`;
 }
 
 // Takes a task out of its batch while the window is still open.

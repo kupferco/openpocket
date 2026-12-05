@@ -50,12 +50,3 @@ export function chainText(deps: Dep[]): string {
   return 'after ' + (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '');
 }
 
-// Moving an existing task to the Backlog: same states as scheduling (nothing running, it has work to keep).
-export function cannotParkInBacklog(t: SchedulableView): string | null {
-  if (t.state === 'backlog') return `${refOrId(t)} is already in the backlog.`;
-  if (t.state === 'awaiting') return `${refOrId(t)} is waiting on other tasks. Cancel that first (or close it), then move it.`;
-  if (t.state === 'merged' || t.state === 'closed') return `${refOrId(t)} is already ${t.state === 'merged' ? 'merged' : 'closed'}; archive it instead.`;
-  if (t.runActive || t.followups > 0 || t.state === 'working' || t.state === 'queued' || t.state === 'prod_queued') return `${refOrId(t)} is running or queued right now, so it can't be moved to the backlog yet. Stop it first, or wait for it to finish.`;
-  if (!(SCHEDULABLE_STATES as readonly string[]).includes(t.state)) return `${refOrId(t)} can't be moved to the backlog from its current stage.`;
-  return null;
-}

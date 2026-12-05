@@ -45,14 +45,13 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'mcp:set_machine_projects': ['projects.find', 'machines.update'], 'mcp:set_project_placement': ['projects.find', 'machines.setPlacement'],
   'GET /autopilot/templates': ['autopilotTemplates.list'], 'POST /autopilot/templates': ['autopilotTemplates.save'],
   'DELETE /autopilot/templates/:id': ['autopilotTemplates.remove'], 'POST /autopilot/templates/:id/apply': ['projects.applyAutopilotTemplate'],
-  'POST /tasks/:id/to-backlog': ['svc.moveToBacklog'], 'POST /bulk/to-backlog': ['svc.moveToBacklogMany'],
   'mcp:delete_my_account': PUBLIC, // only returns the web link
   'mcp:usage_summary': ['projects.find', 'usage.totals', 'usage.report', 'tasks.list'],
   'mcp:get_autopilot': ['projects.find', 'projects.list'], 'mcp:set_autopilot': ['projects.find', 'projects.setAutopilot'],
   'mcp:list_autopilot_templates': ['autopilotTemplates.list'], 'mcp:save_autopilot_template': ['projects.find', 'autopilotTemplates.save'],
   'mcp:apply_autopilot_template': ['projects.find', 'autopilotTemplates.find', 'projects.applyAutopilotTemplate'],
   'mcp:delete_autopilot_template': ['autopilotTemplates.find', 'autopilotTemplates.remove'],
-  'mcp:set_auto_wait': ['tasks.get', 'tasks.update'], 'mcp:move_to_backlog': ['svc.moveToBacklog'],
+  'mcp:set_auto_wait': ['tasks.get', 'tasks.update'],
   'GET /tasks/:id/comments': ['comments.list'], 'POST /tasks/:id/comments': ['comments.add'], 'DELETE /tasks/:id/comments/:commentId': ['comments.remove'], 'mcp:add_task_comment': ['comments.add'],
   // OP #496: orgs, members, workspaces, profile. Always the caller's own org (the principal), a project id is checked against it.
   'GET /orgs': ['orgs.mine'], 'POST /orgs': ['orgs.create'], 'POST /orgs/current': ['orgs.canSwitchTo'], 'PATCH /orgs/current': ['orgs.rename'], 'GET /orgs/current/members': ['orgs.members'],
@@ -336,7 +335,6 @@ test('every scope function the matrix names is probed against another user', { s
       'usage.previewSavings': async () => assert.equal(typeof B.usage.previewSavings, 'function'),
       'usage.raiseLimit': async () => assert.equal(typeof B.usage.raiseLimit, 'function'),
       'usage.actions': async () => assert.equal(typeof B.usage.actions, 'function'),
-      'svc.moveToBacklogMany': () => rejects(B.svc.moveToBacklogMany([1])),
       'svc.settleProdTasks': async () => assert.equal(await B.svc.settleProdTasks([]), false),
       'tasks.get': () => nothing(B.tasks.get(1)),
       // OP #665: a ref of another user's task resolves to nothing, as if it did not exist.
