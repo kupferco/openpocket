@@ -8,6 +8,7 @@
 //  - with staging on and QA off, "both" is allowed: prod first, then staging catches up;
 //  - QA can view, approve and send back (an optional reason each); prod is locked until QA approves when QA is required;
 //  - a send back or Back to Building reverts the feature off `staging` (the swap), the next queued feature is merged in after.
+import { featureMergeSubject } from './runnames.js';
 import type { ReleaseState, Rules } from './releases.js';
 
 export const STAGES = ['building', 'ready_for_qa', 'qa_approved', 'on_staging', 'live'] as const;
@@ -97,7 +98,7 @@ export const queuePosition = (all: SlotView[], id: number): number | null => {
 
 // ---- Merges and messages -----------------------------------------------------------------------------------------------
 
-export const stagingPullTitle = (number: number, title: string): string => `Feature #${number}: ${title} (to staging)`;
+export const stagingPullTitle = (ref: string, title: string): string => featureMergeSubject(ref, title, 'staging');
 export const stagingRevertTitle = (number: number): string => `Take feature #${number} off staging`;
 export const catchUpMessage = (main: string): string => `Bring ${STAGING_BRANCH} up to date with ${main} after prod`;
 
