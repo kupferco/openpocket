@@ -20,6 +20,7 @@ import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
 import { approveButton, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { featurePrUrl } from './featurepr.js';
 import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
@@ -51,6 +52,8 @@ export interface FeatureView {
   /** True when the feature is empty and open, so Delete works (OP #704). */
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
+  /** OP #748: the feature's pull request on GitHub (or the compare page); null while the release branch holds nothing. Built from stored data only. */
+  prUrl: string | null;
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
   checks?: FeatureChecksView | null;
 }
@@ -117,12 +120,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
-  const view = async (r: Release, projectName: string, code: string | null, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
+  const view = async (r: Release, projectName: string, code: string | null, repo: { repoOwner: string; repoName: string }, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
+    const { repoOwner, repoName } = repo;
     const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
+      prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
   };
 
@@ -207,7 +212,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       warning = goFirstWarning(r.number, goFirstOverlap(mine, others), first.map((q) => q.number));
     }
     return {
-      ...(await view(r, project.name, project.code)), checks: bc,
+      ...(await view(r, project.name, project.code, project)), checks: bc,
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
@@ -247,7 +252,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
+        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
         out.push(...rows);
       }
       return out;
@@ -279,7 +284,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const id of taskIds) await sc.requireTask(id);
       try {
         const r = await engine.createFeature(projectId, title, await actor(projectId, role), taskIds);
-        return view(r, project.name, project.code);
+        return view(r, project.name, project.code, project);
       } catch (err) {
         return bad((err as Error).message);
       }
