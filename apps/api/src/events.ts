@@ -118,7 +118,8 @@ export function normaliseGithub(name: string, p: Payload, delivery: string | nul
     if (!pr?.head?.ref) return null;
     const branch = String(pr.head.ref);
     const at = String(pr.merged_at ?? pr.updated_at ?? now);
-    if (p.action === 'closed' && pr.merged === true) {
+    // Merged into a feature's release branch (not the default branch): the task is In feature, never merged or Live (OP #730).
+    if (p.action === 'closed' && pr.merged === true && (!pr.base?.ref || String(pr.base.ref) === dflt)) {
       return { ...base, type: 'pr.merged', at, branch, sha: pr.merge_commit_sha ?? undefined, prNumber: Number(pr.number), mergeSha: pr.merge_commit_sha ?? null };
     }
     return { ...base, type: 'pr.changed', at, branch, sha: pr.head?.sha, prNumber: Number(pr.number), action: String(p.action ?? ''), closed: p.action === 'closed' };

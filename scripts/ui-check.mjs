@@ -100,18 +100,33 @@ const openAdmin = async (page, section) => {
   else await page.locator('.tm-sidelist').getByRole('button', { name: section, exact: true }).click();
 };
 // Board stages (task 540): the desktop board shows every column at once; a phone shows one, chosen by its tab.
-// Backlog is a scope of the Active / Backlog / Archive switch; Live is a stage chip of the Active list.
-const STAGE_NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live'];
+// Live is a stage chip of the Active list.
+const STAGE_NAMES = ['Needs action', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live'];
+// A phone has no List/Board tabs (OP #737): the list is all there is.
+const toList = async (page) => {
+  const tab = page.getByRole('tab', { name: 'List', exact: true });
+  if (await tab.count()) await tab.click();
+};
 const toLiveChip = async (page) => {
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-  await page.getByRole('tab', { name: 'List', exact: true }).click();
+  await toList(page);
   await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Live/ }).click();
 };
 // There is no All chip: forget the saved stage (keeping List / Board) so the default stage view (every stage) comes back.
 const resetStage = async (page) => {
-  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('openpocket_tasks_view:')) { const v = JSON.parse(localStorage.getItem(k) || '{}'); delete v.stage; localStorage.setItem(k, JSON.stringify(v)); } });
+  // The stage lives in the address (#t.stage=live) first, then in the per-browser copies (OP #736): clear all three.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith('openpocket_tasks_view:') && !k.startsWith('openpocket_list:tasks:')) continue;
+      const v = JSON.parse(localStorage.getItem(k) || '{}'); delete v.stage; localStorage.setItem(k, JSON.stringify(v));
+    }
+    const q = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+    q.delete('t.stage');
+    const h = q.toString();
+    history.replaceState(history.state, '', location.pathname + location.search + (h ? '#' + h : ''));
+  });
   await page.reload();
-  await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
+  await page.getByRole('group', { name: 'Show' }).waitFor();
 };
 // The Live chip is a list: Board and the phone's stage tabs need the default stage view back.
 const leaveLive = async (page) => {
@@ -121,15 +136,16 @@ const leaveLive = async (page) => {
 };
 const toBoard = async (page) => {
   await leaveLive(page);
+  // OP #737: on a phone there is no Board and no switch; the plain list stays.
+  if (!(await page.getByRole('tab', { name: 'Board', exact: true }).count())) return;
   await page.getByRole('tab', { name: 'Board', exact: true }).click();
 };
 const go = async (page, re) => {
   const name = STAGE_NAMES.find((n) => re.test(n)) ?? 'Needs action';
-  if (name === 'Backlog') { await page.getByRole('button', { name, exact: true }).click(); return; }
   if (name === 'Live') { await toLiveChip(page); return; }
   // Live (a list) left the board, so stage names are reached from the board again.
   await toBoard(page);
-  if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('tab', { name: new RegExp('^' + name) }).click();
+  if ((page.viewportSize()?.width ?? 1000) <= 700) await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: new RegExp('^' + name) }).click();
 };
 const TASKS_SEL = '.tm-task, tr.click, .bd-row, .card.task, .tgroup';
 const openFirst = async (page) => { await page.getByRole('button', { name: /^Show details for [A-Z][A-Z0-9]+-\d+/ }).first().click(); await page.getByRole('dialog').waitFor(); };
@@ -226,20 +242,21 @@ async function run() {
     }
 
     // Tasks, collapsed. Show everything so long titles and all pills are covered.
-    // Board and List are underlined tabs, Active / Backlog / Archive a segmented switch on the same line (Live is a stage chip, not a switch).
-    await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
-    for (const l of ['Active', 'Backlog', 'Archive']) {
-      if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: l, exact: true }).count() !== 1) fail(`${tag}: missing switch ${l}`);
+    // Board and List are underlined tabs, Active / Stale a segmented switch on the same line (Live is a stage chip, not a switch).
+    await page.getByRole('group', { name: 'Show' }).waitFor();
+    if (!desktop && await page.getByRole('tablist', { name: 'View' }).count()) fail(`${tag}: no List/Board switch on a phone`);
+    for (const l of ['Active', 'Stale']) {
+      if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: new RegExp(`^${l}`) }).count() !== 1) fail(`${tag}: missing switch ${l}`);
     }
     if (await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Live', exact: true }).count() !== 0) fail(`${tag}: Live is still in the top switch`);
     if (await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Live/ }).count() !== 1) fail(`${tag}: Live is not a stage chip`);
-    {
+    if (desktop) {
       const bt = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
       const sw = await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).boundingBox();
-      if (Math.abs((bt.y + bt.height / 2) - (sw.y + sw.height / 2)) > 20) fail(`${tag}: Board/List tabs and the Active/Backlog/Archive switch are not on one line`);
+      if (Math.abs((bt.y + bt.height / 2) - (sw.y + sw.height / 2)) > 20) fail(`${tag}: Board/List tabs and the Active/Stale switch are not on one line`);
     }
     // List is first and the default; Board is second.
-    {
+    if (desktop) {
       const views = await page.getByRole('tablist', { name: 'View' }).getByRole('tab').allInnerTexts();
       if (views.join() !== 'List,Board') fail(`${tag}: view tabs are ${views}, want List,Board`);
       if ((await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be the default view`);
@@ -298,7 +315,7 @@ async function run() {
         await page.waitForTimeout(150);
         await noOverflow(page, `${tag} board ${w}px`);
         await page.screenshot({ path: `${shots}${file}-tasks-board-${w}.png` });
-        await page.getByRole('tab', { name: 'List', exact: true }).click();
+        await toList(page);
         await page.waitForTimeout(150);
         await noOverflow(page, `${tag} list ${w}px`);
         await page.screenshot({ path: `${shots}${file}-tasks-list-${w}.png` });
@@ -308,7 +325,8 @@ async function run() {
       deviceWidth = p.ctx.viewport.width;
       await page.waitForTimeout(100);
     } else {
-      await page.getByRole('tab', { name: /^Needs action/ }).waitFor();
+      // OP #737: a phone shows the plain list with stage chips, not stage tabs.
+      await page.getByRole('group', { name: 'Filter by stage' }).getByRole('button', { name: /^Needs action/ }).waitFor();
     }
     await noOverflow(page, `${tag} board`);
     await contrast(page, `${tag} board`);
@@ -399,28 +417,20 @@ async function run() {
     }
     await page.evaluate(() => window.scrollTo(0, 0));
     // Live: a list, the Board tab greyed and disabled but still in place.
-    const boardBefore = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
+    const boardBefore = desktop ? await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox() : null;
     await go(page, /^Live/);
     await page.locator(TASKS_SEL).first().waitFor();
-    if (!(await page.getByRole('tab', { name: 'Board', exact: true }).isDisabled())) fail(`${tag}: Board must be disabled in Live`);
-    if ((await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be selected in Live`);
-    const boardAfter = await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox();
-    if (Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1) fail(`${tag}: the tabs jumped when Live was selected`);
+    if (desktop && !(await page.getByRole('tab', { name: 'Board', exact: true }).isDisabled())) fail(`${tag}: Board must be disabled in Live`);
+    if (desktop && (await page.getByRole('tab', { name: 'List', exact: true }).getAttribute('aria-selected')) !== 'true') fail(`${tag}: List must be selected in Live`);
+    const boardAfter = desktop ? await page.getByRole('tab', { name: 'Board', exact: true }).boundingBox() : null;
+    if (desktop && (Math.abs(boardBefore.x - boardAfter.x) > 1 || Math.abs(boardBefore.y - boardAfter.y) > 1)) fail(`${tag}: the tabs jumped when Live was selected`);
     await noOverflow(page, `${tag} tasks collapsed`);
     await contrast(page, `${tag} tasks collapsed`);
     await page.screenshot({ path: `${shots}${file}-tasks-collapsed.png` });
-    // Archive: a list too, project and search still there.
-    await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Archive', exact: true }).click();
-    await page.getByText('Tasks move here 7 days after going live or being closed').waitFor();
-    if (await page.getByLabel('Project').count() !== 1 || await page.getByLabel('Search tasks').count() !== 1) fail(`${tag}: project and search must stay in the archive view`);
-    await noOverflow(page, `${tag} archive view`);
-    await contrast(page, `${tag} archive view`);
-    await page.screenshot({ path: `${shots}${file}-tasks-archived.png` });
-    await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-    await page.getByRole('tab', { name: 'Board', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Show' }).waitFor();
     // The list: a table on desktop, compact rows on a phone, with the stage filter row.
     await leaveLive(page);
-    await page.getByRole('tab', { name: 'List', exact: true }).click();
+    await toList(page);
     await page.getByRole('group', { name: 'Filter by stage' }).waitFor();
     if (desktop && await page.locator('.bd-table th').allInnerTexts().then((t) => t.join() !== 'Task,Project,Feature,Stage,Status,Updated,Where,Type,Links')) fail(`${tag}: list columns are wrong`);
     await noOverflow(page, `${tag} list`);
@@ -457,9 +467,14 @@ async function run() {
       await page.setViewportSize({ width: 390, height: 800 });
       deviceWidth = 390;
       await page.getByRole('tab', { name: 'Features', exact: true }).click();
-      await page.locator('.ft-li, .ft .empty, .ft h1').first().waitFor();
+      await page.locator('.ft .bd-table, .ft .empty, .ft h1').first().waitFor();
       await page.waitForTimeout(800);
-      const first = page.locator('.ft-li').first();
+      // Features list on the shared table (OP #713): chips Building / Deploying / Live, the Active / Backlog / Archive switch, search and refresh.
+      for (const n of ['Building', 'Deploying', 'Live']) if (await page.locator('.ft .bd-filters .bd-f', { hasText: n }).count() !== 1) fail(`${tag}: Features list has no ${n} chip`);
+      if (await page.locator('.ft .bd-seg button', { hasText: 'Archive' }).count() !== 1) fail(`${tag}: Features list has no Archive switch`);
+      if (await page.getByRole('button', { name: 'Refresh now' }).count() < 1) fail(`${tag}: Features list has no refresh button`);
+      await noOverflow(page, `${tag} features list 390px`);
+      const first = page.locator('.ft .bd-table tbody tr[id^="feature-"]').first();
       if (await first.count()) {
         await first.click();
         const row = page.locator('.ft .bd-table tbody tr[id^="task-"]').first();
@@ -487,7 +502,7 @@ async function run() {
       } }));
       await go(page, /^Coding/);
       // A Coding card: title, number and only the where / type / link chips (no stage chip, no status sentence).
-      const card = page.locator('.bd-card', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
+      const card = page.locator('.bd-card, .bd-row', { has: page.locator('.bd-where:has-text("Agent: ")') }).first();
       await card.waitFor();
       if (!/[A-Z][A-Z0-9]+-\d+/.test(await card.locator('.tnum').innerText())) fail(`${tag}: running card lost its task ref`);
       if (!(await card.locator('.ttitle').innerText()).trim()) fail(`${tag}: running card lost its title`);
@@ -845,6 +860,7 @@ async function firstRun(browser, p, theme, tag, file) {
   if (!(await page.getByText(/^Set up Bakery orders$/).count())) fail(`${tag} first run: the first task is not "Set up Bakery orders"`);
   // The tour on the real board: every step shows a tip, then it closes.
   let shown = 0;
+  const boardSteps = /desktop/.test(tag) ? 7 : 6; // the List/Board step is left out on a phone
   for (let i = 0; i < 12; i++) {
     const tip = page.locator('.ob-tour');
     if (!(await tip.count())) { await tip.waitFor({ timeout: 3000 }).catch(() => undefined); if (!(await tip.count())) break; }
@@ -852,13 +868,13 @@ async function firstRun(browser, p, theme, tag, file) {
     await page.waitForTimeout(300);
     await noOverflow(page, `${tag} tour step ${shown}`);
     // Board steps (1 to 7) always point at real UI: a highlighted target, never a tip floating over unrelated parts of the page.
-    if (shown <= 7 && !(await page.locator('.ob-hl').count())) fail(`${tag} tour step ${shown}: nothing is highlighted, the tip is floating`);
+    if (shown <= boardSteps && !(await page.locator('.ob-hl').count())) fail(`${tag} tour step ${shown}: nothing is highlighted, the tip is floating`);
     if (shown === 1) await page.screenshot({ path: `${shots}${file}-firstrun-tour-board.png` });
     if (shown === 4) await page.screenshot({ path: `${shots}${file}-firstrun-tour-task.png` });
     // Never over unrelated parts of the page: after the welcome, the box sits right beside the thing it points at.
     const box = await tip.boundingBox();
     const hl = page.locator('.ob-hl').first();
-    if (shown > 1 && shown <= 7) {
+    if (shown > 1 && shown <= boardSteps) {
       const r = (await hl.count()) ? await hl.boundingBox() : null;
       if (!r || !box) fail(`${tag} tour step ${shown}: nothing is highlighted`);
       else if (box.y > r.y + r.height + 40 || box.y + box.height < r.y - 40) fail(`${tag} tour step ${shown}: the box is not next to what it points at`);
@@ -874,7 +890,7 @@ async function firstRun(browser, p, theme, tag, file) {
     await next.click();
     if (label === 'Done') break;
   }
-  if (shown < 7) fail(`${tag} first run: the tour showed ${shown} steps, expected the full tour (7 board steps at least)`);
+  if (shown < boardSteps) fail(`${tag} first run: the tour showed ${shown} steps, expected the full tour (${boardSteps} board steps at least)`);
   else console.log(`ok   ${tag} first run: full tour of ${shown} steps on a new account`);
   if (await page.locator('.ob-tour').count()) fail(`${tag} first run: the tour did not close`);
   await page.getByRole('group', { name: 'Show' }).or(page.getByRole('tab', { name: /^Live/ })).or(page.getByRole('button', { name: 'Live', exact: true })).first().waitFor({ timeout: 10000 }).catch(() => fail(`${tag} first run: not on the real board after the tour`));
@@ -882,7 +898,7 @@ async function firstRun(browser, p, theme, tag, file) {
 }
 
 // What the three changes do, clicked through once per device.
-const toTasks = async (page) => { if (await page.getByRole('dialog').count()) await closeDialog(page); if (await page.locator('.tm-adminm').count()) { const sub = page.locator('.tm-adminm .tm-backbtn', { hasText: 'Admin' }); if (await sub.count()) await sub.click(); await page.locator('.tm-adminm .tm-backbtn', { hasText: 'Tasks' }).click(); return; } const back = page.getByRole('button', { name: /Back to tasks/ }); if (await back.count()) await back.first().click(); if (await page.locator('.tm-adminm, .tm-sidelist').count() === 0 && await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).count() === 0) await page.locator('.tm-crumb').click(); };
+const toTasks = async (page) => { if (await page.getByRole('dialog').count()) await closeDialog(page); if (await page.locator('.tm-adminm').count()) { const sub = page.locator('.tm-adminm .tm-backbtn', { hasText: 'Admin' }); if (await sub.count()) await sub.click(); await page.waitForTimeout(300); const toT = page.locator('.tm-adminm .tm-backbtn', { hasText: 'Tasks' }); if (await toT.count()) await toT.click(); return; } const back = page.getByRole('button', { name: /Back to tasks/ }); if (await back.count()) await back.first().click(); if (await page.locator('.tm-adminm, .tm-sidelist').count() === 0 && await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).count() === 0) await page.locator('.tm-crumb').click(); };
 async function behaviour(page, name) {
   // "View history (n rounds)" opens History on that task only, one row per round.
   await toTasks(page);
@@ -965,36 +981,12 @@ async function behaviour(page, name) {
     );
   }
 
-  // Manual archive, then unarchive, with confirmation.
-  await toTasks(page);
-  await go(page, /^Live/);
-  await page.getByPlaceholder('Search tasks').fill('Holiday banner');
-  await openFirst(page);
-  const toScope = (n) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name: n, exact: true }).click();
-  const archiveCount = async () => { if (await page.getByRole('dialog').count()) await closeDialog(page); await page.getByPlaceholder('Search tasks').fill(''); await toScope('Archive'); await page.getByText('Tasks move here 7 days after going live or being closed').waitFor(); await page.waitForTimeout(300); return page.locator('tr.click, .bd-row').count(); };
-  const before = await archiveCount();
-  await toLiveChip(page);
-  await page.getByPlaceholder('Search tasks').fill('Holiday banner');
-  await openFirst(page);
-  await moreAction(page, 'Archive');
-  if (await page.getByRole('dialog').count()) await closeDialog(page);
-  let after = await archiveCount();
-  for (let i = 0; i < 20 && after !== before + 1; i++) { await page.waitForTimeout(500); after = await archiveCount(); }
-  if (after !== before + 1) fail(`${name}: archive moved ${after - before} tasks`);
-  await page.getByPlaceholder('Search tasks').fill('Holiday banner');
-  await openFirst(page);
-  await page.getByRole('dialog').getByRole('button', { name: 'Unarchive', exact: true }).click();
-  await page.getByRole('dialog').waitFor({ state: 'detached' }).catch(() => undefined);
-  if (await page.getByRole('dialog').count()) await closeDialog(page);
-  let restored = await archiveCount();
-  for (let i = 0; i < 20 && restored !== before; i++) { await page.waitForTimeout(500); restored = await archiveCount(); }
-  if (restored !== before) fail(`${name}: unarchive left ${restored} archived, expected ${before}`);
-  else console.log(`ok   ${name}: archive and unarchive`);
+  // Archive lives on Features only (OP-F71); a task is archived by the sweep or from the card, not browsed here.
 
   // The stage filter is remembered: pick a pill, reload, and again after a trip to Admin.
   await toTasks(page);
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Active', exact: true }).click();
-  await page.getByRole('tab', { name: 'List', exact: true }).click();
+  await toList(page);
   const pills = page.getByRole('group', { name: 'Filter by stage' });
   await pills.waitFor({ timeout: 10000 }).catch(() => fail(`${name}: stage filter pills missing`));
   if (await pills.count()) {
@@ -1007,10 +999,10 @@ async function behaviour(page, name) {
     await toTasks(page);
     await pills.waitFor();
     if (await picked() !== 'true') fail(`${name}: stage filter not kept after Admin and back`);
-    // Backlog, Live and Archive and back: the Active choice comes back unchanged.
+    // Stale and back: the Active choice comes back unchanged.
     const show = page.getByRole('group', { name: 'Show' });
-    for (const other of ['Backlog', 'Archive']) {
-      await show.getByRole('button', { name: other, exact: true }).click();
+    for (const other of ['Stale']) {
+      await show.getByRole('button', { name: new RegExp(`^${other}`) }).click();
       await show.getByRole('button', { name: 'Active', exact: true }).click();
       await pills.waitFor();
       if (await picked() !== 'true') fail(`${name}: stage filter lost after ${other} and back`);
@@ -1026,7 +1018,7 @@ async function behaviour(page, name) {
     await pills.waitFor();
     if (await livePicked() !== 'true') fail(`${name}: Live chip not kept after Admin and back`);
     await pills.getByRole('button', { name: /^Needs action/ }).click();
-    console.log(`ok   ${name}: stage filter kept after reload, Admin and Backlog/Archive; Live chip kept`);
+    console.log(`ok   ${name}: stage filter kept after reload, Admin and Archive; Live chip kept`);
   }
 
   // Theme: the top bar button switches light and dark, Admin > AI and keys shows the choice.

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { forgetRefs, rememberRef } from '../../api/src/taskref.ts';
 import assert from 'node:assert/strict';
 import { ACTION_LABEL, actionsFor, matchesView, taskKind, kindText, matchesKind, linkLabel, scheduleLine, chainText, viewLabel, phaseLabel, kindLabel, taskOpenPlace } from './tasks.ts';
 import type { Task } from './api.ts';
@@ -16,20 +17,20 @@ test('a paused task shows under Paused, even a month later, and nowhere else', (
   assert.equal(matchesView(t, 'paused'), true);
   assert.equal(matchesView(t, 'working'), false);
   assert.equal(matchesView(t, 'waiting'), false);
-  assert.equal(matchesView(t, 'archived'), false);
+  assert.equal(matchesView(t, 'stale'), false);
 });
 
 test('a paused task offers Continue, Close and Archive; continuing it puts it back in Coding', () => {
-  assert.deepEqual(actionsFor(task('paused')), ['continue', 'close', 'run_after', 'to_backlog', 'archive']);
+  assert.deepEqual(actionsFor(task('paused')), ['continue', 'close', 'run_after', 'archive']);
   // After continue_task the task is working again: it moves to In progress.
   const resumed = task('working', { runActive: true, updatedAt: new Date().toISOString() });
   assert.equal(matchesView(resumed, 'coding'), true);
   assert.equal(matchesView(resumed, 'paused'), false);
 });
 
-test('the nine board columns are in order, with Backlog and Live outside the board; Next step is never blank', async () => {
+test('the nine board columns are in order, with Live outside the board and no Backlog; Next step is never blank', async () => {
   const { VIEWS, nextHint } = await import('./tasks');
-  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Backlog', 'Live']);
+  assert.deepEqual(VIEWS.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused', 'Live']);
   const { BOARD_STAGES } = await import('./tasks');
   assert.deepEqual(BOARD_STAGES.map((v) => v.label), ['Needs action', 'In feature', 'Coding', 'Checking', 'Previewing', 'To staging', 'Going live', 'Awaiting', 'Paused']);
   assert.equal(nextHint({ status: { key: 'backlog' } } as never), 'Start when ready');
@@ -212,9 +213,11 @@ test('bulk deploy notice follows the tasks from queued to live or failed', () =>
 import { runSpawn } from './tasks.ts';
 
 test('runSpawn lists the created tasks on success', async () => {
-  const r = await runSpawn(async () => ({ text: 'Created 2 change tasks: #5, #6.', ids: [5, 6] }), ['A', 'B']);
+  rememberRef(5, 'OP-5'); rememberRef(6, 'OP-6');
+  const r = await runSpawn(async () => ({ text: 'Created 2 change tasks: OP-5, OP-6.', ids: [5, 6] }), ['A', 'B']);
+  forgetRefs();
   assert.equal(r.ok, true);
-  assert.match(r.text, /#5 A; #6 B/);
+  assert.match(r.text, /OP-5 A; OP-6 B/);
 });
 
 test('runSpawn reports an error on failure', async () => {
@@ -252,11 +255,13 @@ test('Run after… is offered on idle tasks; a scheduled one can be released or 
   const idle = task('ready', { state: 'preview_ready' });
   assert.ok(actionsFor(idle).includes('run_after'));
   assert.ok(!actionsFor(task('working', { state: 'working', runActive: true })).includes('run_after'));
+  rememberRef(124, 'OP-124'); rememberRef(1, 'OP-1'); rememberRef(2, 'OP-2');
   const sched = task('awaiting', { state: 'awaiting', schedulePrevState: 'pr_open', dependsOn: [{ taskId: 124, criterion: 'after_live' }] });
   const keys = actionsFor(sched);
   assert.ok(keys.includes('unschedule') && !keys.includes('run_after'));
-  assert.equal(scheduleLine(sched)?.startsWith('Runs after #124 is live'), true);
-  assert.equal(chainText([{ taskId: 1, criterion: 'after_live' }, { taskId: 2, criterion: 'after_ready' }]), 'after #1 is live and #2 is ready');
+  assert.equal(scheduleLine(sched)?.startsWith('Runs after OP-124 is live'), true);
+  assert.equal(chainText([{ taskId: 1, criterion: 'after_live' }, { taskId: 2, criterion: 'after_ready' }]), 'after OP-1 is live and OP-2 is ready');
+  forgetRefs();
 });
 
 test('Needs action holds only real decisions: merged, closed and unknown states', () => {
@@ -269,9 +274,9 @@ test('Needs action holds only real decisions: merged, closed and unknown states'
   const unknown = merged(null, 'deploying');
   assert.equal(matchesView(unknown, 'deploying'), true);
   assert.equal(matchesView(unknown, 'waiting'), false);
-  // closed without merging → archived, never Needs action, even when fresh
-  const closed = task('closed', { state: 'closed', updatedAt: recent });
-  assert.equal(matchesView(closed, 'archived'), true);
+  // closed without merging → off the board (Stale when it is in no feature), never Needs action, even when fresh
+  const closed = task('closed', { state: 'closed', updatedAt: recent, feature: { id: 1 } } as never);
+  assert.equal(matchesView(closed, 'stale'), false);
   assert.equal(matchesView(closed, 'waiting'), false);
   // kept active by hand: still not a decision
   assert.equal(matchesView(task('closed', { state: 'closed', updatedAt: recent, archiveOverride: 'active' } as never), 'waiting'), false);
@@ -347,7 +352,7 @@ test('board groups follow the status: a live run is Coding, Checking or Previewi
   assert.equal(at('ready', 'Awaiting approval: deploy to prod'), 'waiting');
   assert.equal(at('working', null), 'coding');
   assert.equal(at('awaiting', null), 'awaiting');
-  assert.equal(at('backlog', null), 'backlog');
+  assert.equal(at('backlog', null), 'waiting'); // not started: Needs action
   assert.equal(at('queued_prod', null), 'deploying');
   assert.equal(at('blocked', 'The run ended without a result'), 'waiting');
 });
@@ -359,7 +364,8 @@ test('pickers group tasks by project, own project first; cross-project waits nam
   const c = task('ready', { id: 3, projectId: 2, projectName: 'Beta' });
   const g = groupByProject([a, b, c], 2);
   assert.deepEqual(g.map((x) => [x.projectName, x.tasks.map((t) => t.id)]), [['Beta', [1, 3]], ['Alpha', [2]]]);
-  assert.equal(depsLabelX([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha #314 (live), #5 (ready)');
+  rememberRef(314, 'OP-314'); rememberRef(5, 'OP-5');
+  assert.equal(depsLabelX([{ taskId: 314, criterion: 'after_live', project: 'Alpha' }, { taskId: 5, criterion: 'after_ready' }]), 'Alpha OP-314 (live), OP-5 (ready)');
   assert.deepEqual(parseDepsX('Alpha #314 live, 5 ready'), [{ task_id: 314, criterion: 'after_live' }, { task_id: 5, criterion: 'after_ready' }]);
 });
 
@@ -374,11 +380,10 @@ test('no task ever offers a run-it-again button; a Do it task has the single act
   assert.equal(actionLabel('manual_done', task('manual', { manual: { env: 'agent' } } as never)), 'Done');
 });
 
-test('an idle task can be moved to the backlog; a parked one can only be brought back', () => {
-  const ready = task('ready', { state: 'preview_ready' });
-  assert.ok(actionsFor(ready).includes('to_backlog'));
-  assert.ok(!actionsFor(task('working', { state: 'working', runActive: true })).includes('to_backlog'));
-  assert.ok(!actionsFor(task('deploying', { state: 'merged' })).includes('to_backlog'));
+test('no task can be moved to a backlog; a not-started task can be started, edited or closed', async () => {
+  assert.ok(!actionsFor(task('ready', { state: 'preview_ready' })).includes('to_backlog' as never));
+  const { SCOPES } = await import('./tasks');
+  assert.deepEqual(SCOPES.map((s) => s.key), ['active', 'stale'], 'the Tasks table is Active and Stale only');
   const parked = task('backlog', { state: 'backlog', backlogPrevState: 'preview_ready' });
   assert.deepEqual(actionsFor(parked).filter((a) => a !== 'archive'), ['start_backlog']);
   assert.deepEqual(actionsFor(task('backlog', { state: 'backlog' })).slice(0, 3), ['start_backlog', 'edit_backlog', 'close']);
@@ -619,7 +624,6 @@ test('every approve offers the now/after sheet, with wording per type (#624)', (
 
 // OP #665: the per-project ref is the one number people see and type.
 import { matchesSearch } from './tasks.ts';
-import { forgetRefs, rememberRef } from '../../api/src/taskref.ts';
 
 test('search finds a task by its ref in any spoken form, and a bare number by id or per-project number', () => {
   const t = task('working', { id: 663, ref: 'OP-625', title: 'Site or landing folder decision' } as Partial<Task>);
@@ -628,10 +632,10 @@ test('search finds a task by its ref in any spoken form, and a bare number by id
   assert.equal(matchesSearch(t, 'landing'), true);
 });
 
-test('dependency text names tasks by ref once the ref is known, else #id', () => {
+test('dependency text names tasks by ref once the ref is known, else a deleted task', () => {
   forgetRefs();
   const deps = [{ taskId: 663, criterion: 'after_live' as const }];
-  assert.equal(chainText(deps), 'after #663 is live');
+  assert.equal(chainText(deps), 'after a deleted task is live');
   rememberRef(663, 'OP-625');
   assert.equal(chainText(deps), 'after OP-625 is live');
   forgetRefs();
@@ -678,4 +682,14 @@ test('a task already in its feature, or rejected, has no approve button; a legac
   const legacy = task('ready');
   assert.equal(actionsFor(legacy)[0], 'deploy_prod');
   assert.equal(ACTION_LABEL.deploy_prod, 'Approve');
+});
+
+// OP #730 / #738: Stale is the Tasks table's only place for a finished, never-merged task; there is no Tasks Archive.
+test('a closed, never-merged task with no feature is Stale; in a feature or merged it is not stale', () => {
+  const closed = task('closed', { state: 'closed', feature: null } as Partial<Task>);
+  assert.equal(matchesView(closed, 'stale'), true);
+  const inFeature = task('closed', { state: 'closed', feature: { id: 1 } } as unknown as Partial<Task>);
+  assert.equal(matchesView(inFeature, 'stale'), false);
+  const merged = task('live', { state: 'merged', archiveOverride: 'archived', feature: null } as Partial<Task>);
+  assert.equal(matchesView(merged, 'stale'), false);
 });

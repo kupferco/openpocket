@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // "Do it on your computer" (#446, plan #418 section 4). The task sits in `awaiting_push` (Needs action, Do it) with a ready Claude Code
 // prompt until the owner pushes the branch. Never reminded, never auto-cancelled. When the branch appears OpenPocket opens the PR itself
 // and tracks it like any task. Pure helpers here; service.ts does the GitHub and database work.
@@ -26,7 +27,7 @@ export function stepSummaries(subjects: string[], steps: { n: number; title: str
 }
 
 export function computerPrBody(taskId: number, planTaskId: number | null, summaries: string[]): string {
-  return [`Built on your computer and pushed. OpenPocket opened this pull request (task #${taskId}${planTaskId ? `, from plan #${planTaskId}` : ''}).`, ``, `## Steps`, ...summaries].join('\n');
+  return [`Built on your computer and pushed. OpenPocket opened this pull request (task ${idRef(taskId)}${planTaskId ? `, from plan ${idRef(planTaskId)}` : ''}).`, ``, `## Steps`, ...summaries].join('\n');
 }
 
 // Tasks that waited for a replaced task "after ready" switch to "after live": the computer task has no run that makes it Ready first.

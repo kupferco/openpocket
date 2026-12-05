@@ -53,7 +53,8 @@ test('removeTask makes no feature and the tool message does not say it goes to p
 
 test('the feature counts, Next and Delete all read markGone, so a closed task never counts', () => {
   const a = read('featureapi.ts');
-  assert.match(a, /markGone\(await listReleaseTasks\(r\.id\)\)\)\.filter/); // tasksIn / tasksTotal
+  assert.match(a, /countReleaseTasks\(/); // tasksIn / tasksTotal: one grouped query that leaves out closed and archived tasks
+  assert.match(read('repos/releases.ts'), /t\.state <> 'closed' AND t\.archive_override IS DISTINCT FROM 'archived'/);
   assert.match(a, /nextHeldBy\(openRts\)/);
   assert.match(a, /openRts\.filter\(\(x\) => !x\.gone\)\.length/); // delete gate in the detail
   assert.match(a, /rows\.filter\(\(x\) => !x\.gone\)\.length/); // delete itself

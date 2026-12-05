@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // "Do it": a step only the owner can do (owner access, a secret
 // only he can set). Pure helpers: reading the marker an app's pipeline
 // prints, and writing the prompt he pastes into Claude Code.
@@ -258,7 +259,7 @@ export function buildGuide(t: PromptTask, m: Manual): ManualGuide {
 export function buildPrompt(t: PromptTask, m: Manual): string {
   const where = m.env === 'prod' ? 'production' : 'staging';
   const lines = m.env === 'agent' ? [
-    `I need your help with a manual step for ${t.projectName} (${t.repo}), task #${t.id} ${t.title}.`,
+    `I need your help with a manual step for ${t.projectName} (${t.repo}), task ${idRef(t.id)} ${t.title}.`,
     `Pull request: ${t.prUrl ?? 'none'}`,
     '',
     m.reason,
@@ -273,7 +274,7 @@ export function buildPrompt(t: PromptTask, m: Manual): string {
     '',
     `Workspace: ${workspaceName(t.projectName)} (${t.repo})`,
     `Branch: ${t.branch}. Before anything else check \`git branch --show-current\`; if it is not ${t.branch}, run \`git fetch && git checkout ${t.branch}\` (and \`npm install\` if packages changed).`,
-    `Task: #${t.id} ${t.title}`,
+    `Task: ${idRef(t.id)} ${t.title}`,
     `Pull request: ${t.prUrl ?? 'none'}`,
     `Failed deploy run: ${m.runUrl}`,
     '',

@@ -1,8 +1,8 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease } from './repos/releases.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
 import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
@@ -55,8 +55,8 @@ import { commentsBrief } from './comments.js';
 import { designRules, designFollowUp } from './design.js';
 import { listComments, type TaskComment } from './repos/comments.js';
 import { autoWait, briefSaysExclusive, mergeDeps, tooManyFiles, type Peer } from './serial.js';
-import { cannotParkInBacklog, cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
-import { blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
+import { cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
+import { readyNow, blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
 import { announce, quietAutoRound, settleOutcome } from './activity.js';
 import { cannotGoLiveWith, checkGoesLive, goesLiveDroppedNote, goesLiveLine } from './goeslive.js';
 import { missingFromLive, missingNote } from './livecheck.js';
@@ -95,7 +95,7 @@ import { keyError, tailLog, taskDetailsFull } from './details.js';
 import { DONE_BRIEF, RERUN_BRIEF, stuckAfterDone, buildManual, buildAgentManual, detectMissingSecrets, parseAgentManual, ownerCommands, parseMarker, type ManualReport } from './manual.js';
 import { diagnosisRules, diagnosisHeader, diagnosisFolderFor, parseFindings, diagnosisBrief, fixTaskBrief, type Findings, type SuggestedFix } from './diagnosis.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
-import { taskHref } from './taskrules.js';
+import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
@@ -181,7 +181,6 @@ async function freeBranch(project: Project, title: string): Promise<string> {
  * Falls back to the default branch only when the feature branch cannot be made; `refresh` points the PR at it once that works.
  */
 export async function taskPrBase(project: Project, task: Task): Promise<string> {
-  if (task.taskType !== 'change') return project.defaultBranch;
   const r = await releaseOfTask(task.id).catch(() => null);
   if (!r) return project.defaultBranch;
   try {
@@ -382,7 +381,7 @@ async function validateDeps(project: Project, taskId: number | null, deps: Dep[]
   const loaded = new Map<number, Task>();
   for (const d of deps) {
     const t = await getTask(d.taskId);
-    if (!t) throw new Error(`There's no task ${idRef(d.taskId)} to wait for.`);
+    if (!t) throw new Error(`${missingTask(d.taskId)} It cannot be waited for.`);
     if (t.projectId !== project.id) d.project = t.projectName;
     else delete d.project;
     if (taskId !== null && d.taskId === taskId) throw new Error('A task cannot wait for itself.');
@@ -556,7 +555,7 @@ const peersOf = (tasks: Task[]): Peer[] => {
 // Owner's one-tap override: run this task in parallel after all, or flag it exclusive again.
 export async function setTaskExclusive(taskId: number, exclusive: boolean): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   await updateTask(taskId, { exclusive, exclusiveOff: !exclusive });
   if (exclusive) return `${idRef(taskId)} now runs alone: tasks started from now on wait until it is Live.`;
   // Nothing has to wait for it any more, and it does not have to wait for the others.
@@ -598,7 +597,7 @@ export function deriveTitle(plan: string): string {
 // Starts a backlog task: now, or as Awaiting when it has dependencies.
 export async function startBacklogTask(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'backlog') throw new Error(`${idRef(taskId)} isn't in the backlog.`);
   const project = (await getProject(task.projectId))!;
   if (!project.enabled) throw new Error(`${project.name} is switched off in OpenPocket.`);
@@ -629,7 +628,7 @@ export async function startBacklogTask(taskId: number): Promise<string> {
 // Edits a backlog task: brief, title, project and what it will wait for.
 export async function editBacklogTask(taskId: number, e: { plan?: string; title?: string; projectId?: number; depends?: { task_id: number; criterion?: Criterion }[]; kind?: Kind | null }): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'backlog') throw new Error(`${idRef(taskId)} isn't in the backlog, so it can't be edited here.`);
   if (task.backlogPrevState) throw new Error(`${idRef(taskId)} was parked with its work. Bring it back to change it.`);
   const project = (await getProject(e.projectId ?? task.projectId))!;
@@ -647,6 +646,11 @@ export async function editBacklogTask(taskId: number, e: { plan?: string; title?
   return `Updated backlog task ${idRef(taskId)} "${title}" on ${project.name}.`;
 }
 
+// Is the blocker's pull request merged into its feature's branch (In feature)? It then counts as ready and merged, never live (deps.ts).
+async function inFeatureNow(taskId: number): Promise<boolean> {
+  return (await getReleaseTask(taskId).catch(() => null))?.state === 'in_feature';
+}
+
 // What the blockers of an awaiting task say: start, keep waiting, or stop and ask.
 async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' | 'blocked' | 'gone'> {
   const task = await getTask(taskId);
@@ -657,8 +661,9 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
   const results = await Promise.all(
     task.dependsOn.map(async (d) => {
       const b = await getTask(d.taskId);
-      const r = checkDep(d, b && { id: b.id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0 });
-      return { d, b, r };
+      const inFeature = b ? await inFeatureNow(b.id) : false;
+      const r = checkDep(d, b && { id: b.id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0, inFeature });
+      return { d, b, r, inFeature };
     }),
   );
   const blocked = results.flatMap((x) => (x.r.kind === 'blocked' ? [x.r.why] : []));
@@ -671,6 +676,10 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
     return 'blocked';
   }
   if (results.some((x) => x.r.kind === 'waiting')) {
+    // The Awaiting line names each task by its ref and says where it is now; a change reaches the board through the task push.
+    const inFeatureIds = new Set(results.filter((x) => x.inFeature).map((x) => x.d.taskId));
+    const shown = task.dependsOn.map((d) => ({ ...d, now: inFeatureIds.has(d.taskId) ? 'In feature' : results.find((x) => x.d.taskId === d.taskId)?.b?.status.label ?? d.now }));
+    if (shown.some((d, i) => d.now !== task.dependsOn[i]!.now)) await updateTask(task.id, { dependsOn: shown, ...(task.depBlock ? {} : { lastNote: `Awaiting ${depsText(shown)}` }) });
     if (task.depBlock) await updateTask(task.id, { depBlock: null, lastNote: `Awaiting ${depsText(task.dependsOn)}` });
     return 'waiting';
   }
@@ -750,7 +759,7 @@ export async function scheduleTask(taskId: number, depends: { task_id: number; c
 // Takes a scheduled task out of Awaiting, back to the stage it was in. Nothing runs.
 export async function unscheduleTask(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.schedulePrevState) throw new Error(`${idRef(taskId)} isn't scheduled after other tasks.`);
   const claimed = await claimScheduled(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} was released meanwhile.`);
@@ -765,7 +774,7 @@ export async function chainTasks(ids: number[], instruction?: string | null, cri
   if (chain.length < 2) throw new Error('Pick at least two tasks to chain.');
   const loaded = await Promise.all(chain.map((c) => getTask(c.taskId)));
   loaded.forEach((t, i) => {
-    if (!t) throw new Error(`There's no task #${chain[i]!.taskId}.`);
+    if (!t) throw new Error(missingTask(chain[i]!.taskId));
     const why = cannotSchedule({ id: t.id, state: t.state, runActive: t.runActive, followups: t.followups.length });
     // The first one is not waiting on anything: it only has to be a task that can take the follow-up first.
     if (why && i > 0) throw new Error(why);
@@ -857,7 +866,7 @@ export async function checkGoesLiveTask(taskId: number): Promise<'live' | 'waiti
 // Links a merged task with a failed prod deploy to the task that fixes it, or removes the link (no fixId).
 export async function goesLiveWith(taskId: number, fixId?: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (!fixId) {
     if (!task.goesLiveWith) return `${idRef(taskId)} isn't waiting for a fix.`;
     await updateTask(taskId, { goesLiveWith: null, lastNote: `No longer goes live with ${idRef(task.goesLiveWith)}` });
@@ -875,7 +884,7 @@ export async function goesLiveWith(taskId: number, fixId?: number): Promise<stri
 // Start an awaiting task now, whatever it waits for. Builds on main.
 export async function startAwaitingNow(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting') throw new Error(`${idRef(taskId)} isn't awaiting anything.`);
   if (task.deployAfter) throw new Error(`${idRef(taskId)} is waiting to deploy after ${idsText(task.deployAfter.ids)}. Cancel that to decide again.`);
   if (task.sendAfter) throw new Error(`${idRef(taskId)} has a follow-up waiting for ${idsText(task.sendAfter.ids)}. Cancel that to decide again.`);
@@ -894,7 +903,7 @@ export async function startAwaitingNow(taskId: number): Promise<string> {
 // Change or remove what an awaiting task waits for. An empty list starts it.
 export async function setTaskDependencies(taskId: number, depends: { task_id: number; criterion?: Criterion }[]): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting') throw new Error(`${idRef(taskId)} isn't awaiting anything, so there is nothing to change.`);
   if (task.deployAfter) throw new Error(`${idRef(taskId)} is waiting to deploy after ${idsText(task.deployAfter.ids)}. Cancel that to decide again.`);
   if (task.sendAfter) throw new Error(`${idRef(taskId)} has a follow-up waiting for ${idsText(task.sendAfter.ids)}. Cancel that to decide again.`);
@@ -1000,7 +1009,7 @@ export async function renameTask(taskId: number, raw: unknown): Promise<string> 
   const checked = checkTitle(raw);
   if (!checked.ok) throw new Error(checked.error);
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.title === checked.title) return `${task.ref} is already called "${task.title}".`;
   await setTaskTitle(task.id, checked.title);
   await addRound({ taskId: task.id, kind: 'kind', brief: renamedLine(task.title, checked.title), outcome: 'done' });
@@ -1009,7 +1018,7 @@ export async function renameTask(taskId: number, raw: unknown): Promise<string> 
 
 async function loadTask(taskId: number): Promise<{ task: Task; project: Project }> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   if (!project.enabled) throw new Error(`${project.name} is switched off in OpenPocket.`);
   if (task.state === 'merged') throw new Error('That task is already merged. Start a new one instead.');
@@ -1350,7 +1359,7 @@ export async function reconcileStaleChecks(): Promise<number> {
 
 export async function refresh(taskId: number): Promise<Status> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`No task ${taskId}`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   const repo = repoOf(project);
 
@@ -1369,7 +1378,7 @@ export async function refresh(taskId: number): Promise<Status> {
   }
 
   // OP #696: an open task PR that targets anything but its feature branch is pointed at it, once and quietly.
-  if (task.state === 'pr_open' && task.prNumber && task.taskType === 'change') {
+  if (task.state === 'pr_open' && task.prNumber) {
     const rel = await releaseOfTask(task.id).catch(() => null);
     if (rel && rel.state === 'open') await retargetTaskPull(task, rel, await featureDeps()).catch((err) => console.error(`retarget of task ${task.id} failed`, (err as Error).message));
   }
@@ -1458,7 +1467,9 @@ export async function refresh(taskId: number): Promise<Status> {
   let prChecks: 'passed' | 'running' | 'failed' | null = null;
   let state: TaskState = task.state;
   // A batch's merge is not Live: only a successful prod deploy of the batch's commit makes it so.
-  if (pr?.merged) state = 'merged';
+  // Live means merged into the default branch. A PR merged into a feature's release branch leaves the task where it was: In feature (OP #730).
+  if (pr && mergedIntoOtherBranch(pr, project.defaultBranch)) { /* the feature carries it; the state is not touched */ }
+  else if (pr && mergedIntoDefault(pr, project.defaultBranch)) state = 'merged';
   else if (pr?.state === 'closed') state = 'closed';
   else if (state === 'stopped') {
     // Stays stopped until a follow-up starts it again (a stopped run whose
@@ -1653,6 +1664,8 @@ export async function refresh(taskId: number): Promise<Status> {
   }
 
   await settleNotice(fresh, project);
+  // OP #746: it just became Ready: whatever waits for "ready" starts now, not at the next sweep.
+  if (readyNow(task.status.key, fresh.status.key)) await releaseDependentsOf(fresh.id).catch((err) => console.error(`release after #${fresh.id} became ready failed`, err));
   return { task: fresh, summary, commits: progress.aheadBy, checks: ci };
 }
 
@@ -2706,7 +2719,7 @@ async function queueDeployAfter(project: Project, task: Task, pr: github.PullReq
 // The owner changes their mind: the deploy is not queued, nothing is merged, the task is Ready again.
 export async function cancelDeployAfter(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.deployAfter) throw new Error(`${idRef(taskId)} isn't waiting to deploy after other tasks.`);
   const claimed = await claimDeployAfter(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} went ahead meanwhile.`);
@@ -2721,7 +2734,7 @@ async function validateAfter(project: Project, task: Task, ids: number[], what: 
   const byId = new Map(all.map((t) => [t.id, t]));
   for (const id of ids) {
     const b = byId.get(id);
-    if (!b) return `There's no task ${idRef(id)}.`;
+    if (!b) return missingTask(id);
     const r = checkDep({ taskId: id, criterion: criterionOf(id, criterion, mergedIds) }, { id, state: b.state, prodState: b.prodState, statusKey: b.status.key, archiveOverride: b.archiveOverride, fixing: b.runActive || b.followups.length > 0 });
     if (r.kind === 'blocked') return `It can't ${what === 'send' ? 'wait for' : 'deploy after'} ${idRef(id)}: ${r.why}.`;
   }
@@ -2771,7 +2784,7 @@ async function queueSendAfter(project: Project, task: Task, text: string, ids: n
 
 export async function cancelSendAfter(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'awaiting' || !task.sendAfter) throw new Error(`${idRef(taskId)} has no follow-up waiting for other tasks.`);
   const claimed = await claimSendAfter(taskId);
   if (!claimed) throw new Error(`${idRef(taskId)} went ahead meanwhile.`);
@@ -2939,7 +2952,7 @@ export async function deployManyToProd(taskIds: number[], code?: string, force =
   let project: Project | null = null;
   for (const id of ids) {
     const found = await getTask(id);
-    if (!found) return `There's no task ${idRef(id)}. Nothing went live.`;
+    if (!found) return `${missingTask(id)} Nothing went live.`;
     const p = (await getProject(found.projectId))!;
     if (project && p.id !== project.id) return 'Those tasks belong to different projects. Bulk deploy takes one project at a time; nothing was deployed.';
     project = p;
@@ -3013,37 +3026,6 @@ export async function archiveMany(taskIds: number[], reason?: string | null, out
   }
   if (out) { out.ids = done; out.skipped = skipped.map((x) => ({ id: Number(/^#(\d+)/.exec(x)?.[1]), reason: x.replace(/^#\d+: /, '') })); }
   return `${done.length ? `Archived ${plural(done.length, 'task')}: ${listIds(done)}.` : 'Nothing was archived.'}${skipped.length ? ` Skipped: ${skipped.join('; ')}.` : ''}`;
-}
-
-// Parks any idle task in the Backlog: it leaves Needs action, keeps branch, PR, preview and history,
-// and start_backlog_task brings it back to the stage it was in.
-export async function moveToBacklog(taskId: number, reason?: string | null): Promise<string> {
-  const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
-  const why = cannotParkInBacklog({ id: task.id, state: task.state, runActive: task.runActive, followups: task.followups.length });
-  if (why) throw new Error(why);
-  const blocked = archiveBlocker(task);
-  if (blocked) throw new Error(blocked);
-  if (task.state === 'merged' || task.status.key === 'deploying') throw new Error(`${idRef(taskId)} is deploying, so it can't be moved to the backlog.`);
-  const note = reason?.trim().slice(0, 500) || null;
-  await updateTask(taskId, { state: 'backlog', backlogPrevState: task.state, backlogReason: note, lastNote: note ? `Parked in the backlog: ${note}` : 'Parked in the backlog' });
-  await addRound({ taskId, kind: 'backlog', brief: 'Moved to backlog by you', outcome: 'done', ...(note ? { detail: `Reason: ${note}` } : {}) });
-  return `Moved ${idRef(taskId)} "${task.title}" to the backlog${note ? ` (${note})` : ''}. It keeps its branch, PR and history; start_backlog_task brings it back.`;
-}
-
-export async function moveToBacklogMany(taskIds: number[], reason?: string | null, out?: BulkOutcome): Promise<string> {
-  const done: number[] = [];
-  const skipped: string[] = [];
-  for (const id of [...new Set(taskIds)]) {
-    try {
-      await moveToBacklog(id, reason);
-      done.push(id);
-    } catch (err) {
-      skipped.push(`${idRef(id)}: ${(err as Error).message}`);
-    }
-  }
-  if (out) { out.ids = done; out.skipped = skipped.map((x) => ({ id: Number(/^#(\d+)/.exec(x)?.[1]), reason: x.replace(/^#\d+: /, '') })); }
-  return `${done.length ? `Moved ${plural(done.length, 'task')} to the backlog: ${listIds(done)}.` : 'Nothing was moved.'}${skipped.length ? ` Skipped: ${skipped.join('; ')}.` : ''}`;
 }
 
 // Takes a task out of its batch while the window is still open.
@@ -3302,7 +3284,7 @@ async function onTrainEvents(batch: Batch, events: TrainEvent[]): Promise<void> 
     } else if (e.type === 'held') {
       // One quiet line when the train starts waiting, not one per look.
       const t = await getTask(e.taskId);
-      const note = `Waiting for #${e.taskId}'s checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} min`;
+      const note = `Waiting for ${idRef(e.taskId)}'s checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} min`;
       if (t?.state === 'prod_queued' && t.lastNote !== note) {
         await updateTask(t.id, { lastNote: note });
         await addRound({ taskId: t.id, kind: 'prod', brief: 'Go live', outcome: 'running', detail: `The prod train is waiting for this task's checks, up to ${Math.round(project.trainMaxWaitSeconds / 60)} minutes.` });
@@ -3561,27 +3543,31 @@ export async function checkProdInvariant(): Promise<number> {
   return diffs.length;
 }
 
-// OP #660: Close on a finished plan or diagnosis: squash-merge its pull request (a document only, nothing deploys)
+// OP #660: Close on a finished plan or diagnosis: merge its pull request (a document only, nothing deploys)
 // and mark the task done right here, not through a webhook. Open plan questions need `confirmOpen`.
 async function mergeAndClose(task: Task, project: Project, pr: { number: number }, confirmOpen: boolean): Promise<string> {
   const repo = repoOf(project);
   const open = task.taskType === 'planning' ? openQuestions(task) : 0;
-  const m = await github.squashMergePull(repo, pr!.number, mergeSubject([task.id], task.title, pr!.number), await mergeTrailers(task.id, 'prod'));
-  if (!m.ok) throw new Error(m.conflict ? 'The pull request has a merge conflict with main. Send it back to fix.' : `GitHub would not merge it: ${m.message}`);
+  // OP #714: into the task's feature branch with a merge commit, never into the default branch. The document reaches main with the feature.
+  const rel = (await releaseOfTask(task.id)) ?? (await featureFor(task.id, null, project.userId, await featureDeps()));
+  const actor = { userId: project.userId, member: { userId: project.userId, agent: false, role: 'owner' as const, riskLimit: null, kinds: null, legs: null, canOverride: true } };
+  const a = await approveIntoFeature(task.id, actor, await featureDeps(), undefined);
+  if (!a.ok) throw new Error(a.reason);
+  const featureLabel = `feature #${rel.number}`;
   await takeFollowups(task.id);
   await dropQueued(task.id);
-  await updateTask(task.id, { state: 'merged', prodQueuedAt: null, prodRunUrl: null, codeChanged: false, ...(m.sha ? { prodMergeSha: m.sha } : {}) });
+  await updateTask(task.id, { state: 'merged', prodQueuedAt: null, prodRunUrl: null, codeChanged: false, ...(a.sha ? { prodMergeSha: a.sha } : {}) });
   await setProdState({ ...task, state: 'merged', prodState: null }, project, 'live', null, { reset: true, quiet: true });
   const what = task.taskType === 'planning' ? 'plan' : 'findings';
-  await updateTask(task.id, { lastNote: `The ${what} ${task.taskType === 'planning' ? 'is' : 'are'} on ${project.defaultBranch}${task.planPath ? ` at ${task.planPath}` : ''}. Nothing to put live.${open ? ` Merged with ${open} open question${open === 1 ? '' : 's'}: the assumed defaults stand.` : ''}` });
+  await updateTask(task.id, { lastNote: `The ${what} ${task.taskType === 'planning' ? 'is' : 'are'} merged into ${featureLabel} (${rel.branch})${task.planPath ? ` at ${task.planPath}` : ''}. It reaches ${project.defaultBranch} when the feature does. Nothing to put live.${open ? ` Merged with ${open} open question${open === 1 ? '' : 's'}: the assumed defaults stand.` : ''}` });
   await github.deleteBranch(repo, task.branch).catch(() => undefined);
-  await addRound({ taskId: task.id, kind: 'prod', brief: `Merge ${what} to main and close`, outcome: 'deployed', detail: open ? `Merged with ${open} open question${open === 1 ? '' : 's'} (confirmed)` : undefined });
-  await announce({ projectId: project.id, taskId: task.id, kind: 'live', status: task.taskType === 'planning' ? 'Plan added' : 'Findings added', title: `${project.name}: ${task.title} is done`, summary: `The ${what} is on main.`, action: 'Nothing to do.', body: `The ${what} is on ${project.defaultBranch}. Nothing to put live.`, link: task.prUrl ?? undefined, quietByDefault: true }, true);
-  return `Merged pull request #${pr!.number} into ${project.defaultBranch} and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing was deployed.`;
+  await addRound({ taskId: task.id, kind: 'prod', brief: `Merge ${what} into ${featureLabel} and close`, outcome: 'deployed', detail: open ? `Merged with ${open} open question${open === 1 ? '' : 's'} (confirmed)` : undefined });
+  await announce({ projectId: project.id, taskId: task.id, kind: 'live', status: task.taskType === 'planning' ? 'Plan added' : 'Findings added', title: `${project.name}: ${task.title} is done`, summary: `The ${what} is in ${featureLabel}.`, action: 'Nothing to do.', body: `The ${what} is on ${rel.branch}. Nothing to put live.`, link: task.prUrl ?? undefined, quietByDefault: true }, true);
+  return `Merged pull request #${pr.number} into ${featureLabel} (${rel.branch}) and marked "${task.title}" done.${open ? ` ${open} open question${open === 1 ? ' was' : 's were'} left to their assumed defaults.` : ''} Nothing reached ${project.defaultBranch}; it does when the feature merges.`;
 }
 
 // Closes the task's pull request WITHOUT merging, whatever it contains, except a finished plan or diagnosis:
-// its pull request only adds a document, so Close squash-merges it and marks the task done (OP #660).
+// its pull request only adds a document, so Close merges it and marks the task done (OP #660).
 // A running session is stopped first. The branch is kept, so the PR can be
 // reopened. Closing the PR is what makes the app's pipeline delete the
 // task's preview. Never merges or deploys.
@@ -3639,6 +3625,7 @@ export async function archiveClosedTasks(): Promise<number[]> {
     try {
       const project = await getProject(t.projectId);
       const pr = project && t.prNumber ? await github.findPull(repoOf(project), t.branch) : null;
+      if (pr && project && mergedIntoOtherBranch(pr, project.defaultBranch)) continue; // merged into its feature: not a closed task
       if (pr?.merged) {
         await updateTask(t.id, { state: 'merged' });
         await refresh(t.id);
@@ -3826,6 +3813,16 @@ const settleLast = new Map<number, number>();
 // Lists call this first: merged-not-live and queued-for-prod tasks are read from GitHub like task_status
 // does, so the board never shows Deploying for something that is already live. True = re-list.
 export const settleProdTasks = (tasks: Task[]): Promise<boolean> => settleProd(tasks, refresh, settleLast);
+
+// The background sweep does what `GET /tasks` used to do inline (OP #731): clear run flags GitHub contradicts and read
+// merged-not-live tasks from GitHub, so reading the board never waits on GitHub. Returns how many tasks it looked at.
+export async function settleProdSweep(): Promise<number> {
+  if (config.isPreview) return 0;
+  const tasks = await listTasks({ activeOnly: true, limit: 500 });
+  for (const t of tasks.filter((x) => x.runActive)) await reconcileRun(t.id).catch(() => false);
+  await settleProdTasks(tasks);
+  return tasks.length;
+}
 
 // Returns a short reason when no run was matched (stored in the event log, shown by task_status); nothing when it settled.
 export async function reconcileProd(task: Task, project: Project): Promise<string | void> {
@@ -4162,7 +4159,7 @@ export async function findOutWhatFailed(taskId: number): Promise<{ text: string;
   const onMachine = await diagnoseMachineRun(taskId).catch((err) => { console.error(`machine log of task ${taskId} not read`, err); return false; });
   await refresh(taskId);
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const project = (await getProject(task.projectId))!;
   let readError: string | null = null;
   const prev = task.failure;
@@ -4328,7 +4325,7 @@ export async function rerunFailedChecks(taskId: number, origin: 'owner' | 'auto'
 // skips loadTask, which refuses merged tasks.
 export async function markLive(taskId: number, override = false): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const blocker = markLiveBlocker(task);
   if (blocker) return blocker;
   const project = (await getProject(task.projectId))!;
@@ -4351,7 +4348,7 @@ export async function markLive(taskId: number, override = false): Promise<string
 // What GitHub then reports (cancelled) is shown as a failed deploy with Retry deploy; nothing is merged or reverted.
 export async function stopDeploy(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (task.state !== 'merged' || task.prodState === 'live') return 'Only a task that is going live has a deploy to stop.';
   const project = (await getProject(task.projectId))!;
   const sha = task.deploySha ?? task.prodMergeSha;
@@ -4491,7 +4488,7 @@ export async function checkStuck(): Promise<number> {
 // The one button on a stuck card: clear the mark and do the safe action again now.
 export async function retryStuck(taskId: number): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   if (!task.stuck) return `${idRef(taskId)} is not marked as stuck.`;
   if (isMachineLost(task)) return runAgainAfterLostMachine(task);
   await updateTask(taskId, { stuck: null });
@@ -4972,15 +4969,15 @@ async function replaceWithComputer(project: Project, computerId: number, replace
   for (const id of replaced) {
     const t = await getTask(id);
     if (t && t.projectId === project.id && ['awaiting', 'backlog'].includes(t.state)) {
-      await updateTask(id, { state: 'closed', lastNote: `Replaced by #${computerId} (done on the computer)` });
-      await addRound({ taskId: id, kind: 'close', brief: `Replaced by #${computerId} (done on the computer)`, outcome: 'stopped' });
+      await updateTask(id, { state: 'closed', lastNote: `Replaced by ${idRef(computerId)} (done on the computer)` });
+      await addRound({ taskId: id, kind: 'close', brief: `Replaced by ${idRef(computerId)} (done on the computer)`, outcome: 'stopped' });
     }
   }
   for (const t of await listTasks({ projectId: project.id, limit: 500 })) {
     if (t.id === computerId || replaced.includes(t.id) || !t.dependsOn?.some((d) => replaced.includes(d.taskId))) continue;
     const sw = switchReplacedDeps(t.dependsOn, replaced, computerId);
     const had = t.dependsOn.some((d) => replaced.includes(d.taskId) && d.criterion === 'after_ready');
-    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for #${computerId} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for #${computerId}` });
+    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for ${idRef(computerId)} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for ${idRef(computerId)}` });
   }
 }
 
@@ -5018,7 +5015,7 @@ export async function computerPushed(taskId: number): Promise<string> {
 // document), so a task cannot become or stop being one here.
 export async function setTaskKind(taskId: number, kind: Kind): Promise<string> {
   const task = await getTask(taskId);
-  if (!task) throw new Error(`There's no task ${idRef(taskId)}.`);
+  if (!task) throw new Error(missingTask(taskId));
   const isPlanning = task.kind === 'planning' || task.taskType === 'planning';
   if (kind === 'diagnosis' || task.taskType === 'diagnosis') throw new Error('A diagnosis is decided when it is started: a change task cannot become one, and a diagnosis cannot become another kind.');
   if ((kind === 'planning') !== isPlanning) {
