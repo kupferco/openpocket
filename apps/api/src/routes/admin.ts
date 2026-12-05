@@ -1009,7 +1009,6 @@ admin.post('/tasks/:id/stop', act(async (id, _body, sc) => {
 
 // Filing a finished task away by hand, or bringing it back to Active.
 admin.post('/tasks/:id/archive', act(async (id, body, sc) => ({ text: await sc.svc.archiveTask(id, typeof body.reason === 'string' ? body.reason : null) })));
-admin.post('/tasks/:id/to-backlog', act(async (id, body, sc) => ({ text: await sc.svc.moveToBacklog(id, typeof body.reason === 'string' ? body.reason : null) })));
 admin.post('/tasks/:id/unarchive', act(async (id, _body, sc) => ({ text: await sc.svc.unarchiveTask(id) })));
 
 admin.post('/tasks/:id/rerun-preview', act(async (id, _body, sc) => ({ text: await sc.svc.rerunPreview(id) })));
@@ -1064,7 +1063,7 @@ admin.post('/tasks', async (req, res) => {
     const project = await sc.projects.get(b.projectId);
     if (!project) return void res.status(400).json({ error: 'Pick a project.' });
     const task = await sc.svc.startTask(project, b.title || sc.svc.deriveTitle(b.plan), b.plan, b.dependsOn, b.backlog === true, b.type ?? 'change', b.kind, undefined, undefined, b.featureId ?? null, { symptom: b.symptom, since: b.since });
-    res.json({ text: task.state === 'backlog' ? `Added ${task.ref} to the backlog.` : task.state === 'awaiting' ? `Created ${task.ref}; it starts when what it waits for is done.` : `Started ${task.ref}.`, id: task.id });
+    res.json({ text: task.state === 'backlog' ? `Added ${task.ref}, not started (Needs action).` : task.state === 'awaiting' ? `Created ${task.ref}; it starts when what it waits for is done.` : `Started ${task.ref}.`, id: task.id });
   } catch (err) {
     fail(res, err);
   }
@@ -1167,7 +1166,6 @@ const bulkOut = (): BulkOutcome => ({ ids: [], skipped: [] });
 admin.post('/bulk/deploy', act(async (_id, body, sc) => { const o = bulkOut(); return { text: await sc.svc.deployManyToProd(bulkIds(body), undefined, false, 'web', o), ...o }; }));
 admin.post('/bulk/send-back', act(async (_id, body, sc) => { const o = bulkOut(); return { text: await sc.svc.sendBackManyToUpdate(bulkIds(body), o), ...o }; }));
 admin.post('/bulk/archive', act(async (_id, body, sc) => { const o = bulkOut(); return { text: await sc.svc.archiveMany(bulkIds(body), typeof body.reason === 'string' ? body.reason : null, o), ...o }; }));
-admin.post('/bulk/to-backlog', act(async (_id, body, sc) => { const o = bulkOut(); return { text: await sc.svc.moveToBacklogMany(bulkIds(body), typeof body.reason === 'string' ? body.reason : null, o), ...o }; }));
 
 // Takes a task out of its prod batch while the window is open.
 // OP #652: move the project to another repository (org owner/admin, confirm required).
