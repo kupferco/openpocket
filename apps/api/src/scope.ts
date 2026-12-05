@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 // The one door to user-owned data for route handlers and MCP tools (OP T7).
 //
 // `scope(userId)` returns an object whose every method is limited to that user's
@@ -93,7 +93,7 @@ export function scope(userId: number, orgId?: number) {
   };
   const task = async (id: number): Promise<Task> => {
     const t = Number.isFinite(id) ? await getTask(id, userId, orgId) : null;
-    if (!t) throw new NotFound(`There's no task ${idRef(id)}.`);
+    if (!t) throw new NotFound(missingTask(id));
     return t;
   };
   const detectDatabase = async (taskId: number) => {
@@ -562,11 +562,6 @@ export function scope(userId: number, orgId?: number) {
         return service.setTaskDependencies(id, deps);
       },
       // Bulk actions: every task must be this user's before anything runs.
-      moveToBacklog: byTask(service.moveToBacklog),
-      moveToBacklogMany: async (ids: number[], ...rest: DropFirst<typeof service.moveToBacklogMany>) => {
-        for (const i of ids) await task(i);
-        return service.moveToBacklogMany(ids, ...rest);
-      },
       // Settles only tasks the caller already got from a scoped list.
       settleProdTasks: service.settleProdTasks,
       deployManyToProd: async (ids: number[], ...rest: DropFirst<typeof service.deployManyToProd>) => {

@@ -2,6 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import type { Task } from './api';
 
 export const POLL_MS = 30_000;
+// While something is running the page asks every few seconds: the push only reaches the instance that served it
+// (Cloud Run may run several), so the poll is what makes a start or an end show without pressing refresh.
+export const POLL_BUSY_MS = 5_000;
+
+// Running work: a run flag, a task waiting for or in a run, or checks still going (status key `checking`).
+type Busy = Pick<Task, 'state' | 'runActive'> & { status?: { key?: string } };
+export function isBusy(t: Busy): boolean {
+  return t.runActive || t.state === 'queued' || t.state === 'working' || t.status?.key === 'checking';
+}
+
+export function pollInterval(tasks: Busy[] | null): number {
+  return tasks && tasks.some(isBusy) ? POLL_BUSY_MS : POLL_MS;
+}
 
 export interface LiveHandlers {
   task?: (task: Task) => void;

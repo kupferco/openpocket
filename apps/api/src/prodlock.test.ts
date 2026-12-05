@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -28,7 +29,7 @@ test('a going-out feature is released from its declared run', () => {
 
 test('the wait line names what it waits for and never says 0 s', () => {
   const base = { batchStatus: 'open', windowClosesAt: 1000, now: 5000, waitingForChecks: false, blockedByTask: null, blockedByFeature: null };
-  assert.equal(whyItWaits({ ...base, blockedByTask: 576 }), "Waiting for #576's deploy to finish");
+  assert.equal(whyItWaits({ ...base, blockedByTask: 576 }), "Waiting for OP-576's deploy to finish");
   assert.equal(whyItWaits({ ...base, blockedByFeature: 3 }), 'Waiting for feature #3 to finish going out');
   assert.equal(whyItWaits({ ...base, waitingForChecks: true }), 'Waiting for its checks to pass');
   assert.equal(whyItWaits(base), 'Starting the deploy');
@@ -97,7 +98,7 @@ import { lockHolderLine, stalledReleasable, STALLED_GRACE_MS } from './prodlock.
 
 test('the waiting line names the batch, its tasks and how long it has held the lock', () => {
   const line = lockHolderLine({ batchId: 7, taskIds: [3, 4], status: 'deploying', since: 0 }, 14 * 60_000 + 5000);
-  assert.equal(line, 'Waiting for the prod lock: batch #7 (#3, #4) is deploying, held for 14 min');
+  assert.equal(line, 'Waiting for the prod lock: batch #7 (OP-3, OP-4) is deploying, held for 14 min');
   assert.match(lockHolderLine({ batchId: 7, taskIds: [], status: 'stalled', since: null }, 1), /has not reported$/);
 });
 
@@ -113,7 +114,7 @@ test('a blocked batch says who holds the lock, in the event reason', async () =>
   t += 20_000;
   await tickBatch(repo, deps, (second as { batchId: number }).batchId, 'i');
   const w = events.find((e) => e.type === 'waiting_lock') as Extract<TrainEvent, { type: 'waiting_lock' }>;
-  assert.match(w.reason, /batch #\d+ \(#1\) is deploying, held for 0 min/);
+  assert.match(w.reason, /batch #\d+ \(OP-1\) is deploying, held for 0 min/);
 });
 
 test('a stalled batch is released only with no active run and after the grace period', () => {

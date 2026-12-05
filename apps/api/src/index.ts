@@ -16,6 +16,7 @@ import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
 import { backfillFeatures } from './releaseengine.js';
+import { reconcileBoard, detachStaleTasks } from './boardcleanup.js';
 import { realDeps as featureRealDeps } from './releasewire.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
@@ -49,9 +50,9 @@ import { sketchRoutes } from './routes/sketch.js';
 import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
-import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns } from './service.js';
+import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
-import { reconcileFeatures } from './reconcilefeatures.js';
+import { reconcileFeatures, healFeatureMergedTasks } from './reconcilefeatures.js';
 import { syncAllUntracked } from './untrackedwire.js';
 import { SWEEP_EVERY_MS, runSteps, sweepOnce } from './sweep.js';
 import { syncActionsRuns } from './actionsusage.js';
@@ -165,6 +166,7 @@ await backfillAgentManual().catch((err) => console.error('manual backfill failed
 await backfillRequests().catch((err) => console.error('request backfill failed', err));
 await switchOwnProjectCode().then((d) => d.length && console.log('Task code switched to OP')).catch((err) => console.error('task code switch failed', err));
 await backfillFeatures(config.isPreview || process.env.OPENPOCKET_ENV !== 'production' ? null : await featureRealDeps()).catch((err: unknown) => console.error('feature backfill failed', err));
+await reconcileBoard(config.isPreview || process.env.OPENPOCKET_ENV !== 'production' ? null : await featureRealDeps()).then((r) => { if (r.deletedFeatures.length || r.movedTasks.length) console.log('Board cleanup', JSON.stringify(r)); }).catch((err: unknown) => console.error('board cleanup failed', err));
 if (config.isPreview) {
   const seeded = await seedPreview(pool, process.env.SEED_REV ?? 'dev');
   console.log(seeded ? 'Preview database seeded' : 'Preview database already seeded for this revision');
@@ -191,9 +193,12 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
   await runSteps([
     // First: the net for dependents that Live did not release must not wait behind the slow refresh below.
     ['missed releases', releaseMissedDependents],
+    // OP #746: every wait (ready, merged, live) is judged right after, not behind the slow refresh of every task.
+    ['awaiting', checkAwaiting],
     ['stale checks', reconcileStaleChecks],
     ['run flags', reconcileRunFlags],
     ['transient retries', retryTransientRuns],
+    ['settle prod', settleProdSweep],
     ['tasks', () => sweepOnce({
       list: () => listTasks({ activeOnly: true, limit: 200 }),
       refresh,
@@ -204,7 +209,6 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['stuck safety net', checkStuck],
     ['project contracts', throttled(30 * 60_000, sweepContracts)],
     ['usage limits', checkUsageLimits],
-    ['awaiting', checkAwaiting],
     ['machines', checkMachines],
     ['preview host offline prompt', throttled(60_000, checkHostOffline)],
     ['preview host variable', throttled(60_000, syncPreviewHostVariables)],
@@ -214,6 +218,8 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['archive', archiveClosedTasks],
     ['prod lock', healProdLocks],
     ['features follow GitHub', throttled(60_000, reconcileFeatures)],
+    ['stale tasks leave their feature', throttled(300_000, detachStaleTasks)],
+    ['merged into a feature is not live', throttled(300_000, healFeatureMergedTasks)],
     ['prod train jobs', ensureTrainJobs],
     ['prod train invariant', checkProdInvariant],
     ['sketches', sweepSketches],
@@ -223,6 +229,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
 await startPurge();
 if (!config.isPreview) {
   await ensureTrainJobs().catch((err: unknown) => console.error('prod train jobs check failed', err));
+  await healFeatureMergedTasks().catch((err: unknown) => console.error('merged-into-feature correction at start failed', err));
   await reconcileFeatures().catch((err: unknown) => console.error('feature reconcile at start failed', err));
   // One-off cleanup of existing closed tasks, then kept up by the sweep job.
   await archiveClosedTasks().catch((err) => console.error('closed-task cleanup failed', err));

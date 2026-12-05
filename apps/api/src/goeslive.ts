@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { idRef , missingTask } from './taskref.js';
 import { refOrId } from './taskref.js';
 // "Goes live with": a merged task whose production deploy failed waits for the task that fixes it.
 // When the fix is Live the original is Live too (the fix builds on main, so it contains the original's
@@ -11,7 +11,7 @@ export const goesLiveLine = (fixId: number): string => `Goes live with ${idRef(f
 
 // Why a task can't be linked to a fixing task, or null.
 export function cannotGoLiveWith(t: { id: number; state: string; prodState: string | null; projectId: number }, fix: { id: number; projectId: number } | null, fixId: number): string | null {
-  if (!fix) return `There's no task ${idRef(fixId)}.`;
+  if (!fix) return missingTask(fixId);
   if (fix.id === t.id) return `${refOrId(t)} can't go live with itself.`;
   if (fix.projectId !== t.projectId) return `${idRef(fixId)} is in another project.`;
   if (t.state !== 'merged' || t.prodState !== 'failed') return `${refOrId(t)} is not a merged task whose production deploy failed.`;

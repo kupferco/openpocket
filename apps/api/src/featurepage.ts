@@ -2,6 +2,7 @@
 // Pure rules. The screen only reads what these return; featureapi.ts feeds them facts from the database and GitHub.
 import { pathsOverlap } from './filetrack.js';
 import type { ReleaseState } from './releases.js';
+import { pickChecks, type RunFact } from './featurechecks.js';
 
 /** What the feature is doing on its way out, from `releases.state` + `releases.prod_state` + the queue. null = nothing to say (Building, Live). */
 export type GoingOutKind = 'checking' | 'waiting' | 'deploying' | 'failed';
@@ -92,11 +93,6 @@ export function deleteGate(f: { state: ReleaseState; taskCount: number }): Delet
   return { allowed: true, why: 'Asks you to confirm first. Nothing else changes.' };
 }
 
-/** The empty features: nothing in them, so the owner may delete them (never automatic, OP #704). Merged or closed ones keep their history. */
-export function emptyFeatures<T extends { tasksTotal: number; state: string }>(list: T[]): T[] {
-  return list.filter((f) => f.tasksTotal === 0 && f.state === 'open');
-}
-
 // ---- Release queue ----------------------------------------------------------------------------------------------------
 
 export interface QueueFeature {
@@ -168,4 +164,36 @@ export function goFirstWarning(me: number, overlap: { numbers: number[]; files: 
 export function frontOfQueue(asked: (string | null)[], now: number): Date {
   const times = asked.map((a) => (a ? Date.parse(a) : NaN)).filter((n) => Number.isFinite(n));
   return new Date(times.length ? Math.min(...times) - 1 : now);
+}
+
+// OP #740: the Approve button looks ready only when the feature's checks passed. One rule, read by the API and drawn by the web.
+export type ChecksState = 'running' | 'passed' | 'failed' | 'none';
+
+
+/** The feature branch's checks from its GitHub runs (the rule lives in featurechecks.ts, OP #744). */
+export function checksStateOf(runs: RunFact[] | null): { state: ChecksState; url: string | null } {
+  const { state, run } = pickChecks(runs);
+  return { state, url: run?.url ?? null };
+}
+
+export interface ApproveButton {
+  label: string;
+  /** primary = plain blue, quiet = approve ahead (queued until checks pass), none = disabled. */
+  look: 'primary' | 'quiet' | 'disabled';
+  disabled: boolean;
+  /** The checks next to the button: running, passed, failed (or none reported). */
+  checks: ChecksState;
+  checksText: string | null;
+  checksUrl: string | null;
+  /** Red note under the button, only when the checks failed. */
+  note: string | null;
+}
+
+/** `held` is the existing "tasks still waiting" message: the button stays as it is today for that case. */
+export function approveButton(f: { label: string; held: string | null; checks: ChecksState; checksUrl: string | null }): ApproveButton {
+  const base = { checks: f.checks, checksUrl: f.checksUrl, note: null as string | null };
+  if (f.held) return { ...base, label: f.label, look: 'disabled', disabled: true, checksText: null };
+  if (f.checks === 'failed') return { ...base, label: f.label, look: 'disabled', disabled: true, checksText: 'Checks failed', note: 'Checks failed' };
+  if (f.checks === 'running') return { ...base, label: 'Approve when checks pass', look: 'quiet', disabled: false, checksText: 'Checks running' };
+  return { ...base, label: f.label, look: 'primary', disabled: false, checksText: f.checks === 'passed' ? 'Checks passed' : null };
 }

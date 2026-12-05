@@ -61,7 +61,7 @@ export function autoWait(me: Subject, peers: Peer[]): AutoWait {
   const active = peers.filter((p) => p.id !== me.id && isActive(p));
   // A running exclusive task holds everything back (one line, the first one running).
   const lock = active.filter((p) => p.exclusive).sort((a, b) => a.id - b.id)[0];
-  if (lock) return { deps: auto([lock.id]), reason: `Waits for #${lock.id} because it is a big rename or move running alone.` };
+  if (lock) return { deps: auto([lock.id]), reason: `Waits for ${idRef(lock.id)} because it is a big rename or move running alone.` };
   if (me.exclusive) {
     const ids = active.filter((p) => p.kind !== 'planning' && p.taskType !== 'planning').map((p) => p.id).sort((a, b) => a - b);
     if (ids.length > MAX_AUTO_WAITS) return { deps: [], reason: null, notice: `This is a big rename or move, but ${ids.length} tasks are running (${list(ids.slice(0, 5))}${ids.length > 5 ? ', ...' : ''}), so no waits were added and it starts now. Use "Run after…" if it should wait.` };
@@ -71,7 +71,7 @@ export function autoWait(me: Subject, peers: Peer[]): AutoWait {
   if (me.kind && isHeavy({ kind: me.kind, kindAlso: me.kindAlso })) {
     // Only the one database/workflow task in progress, not every open one.
     const cur = active.filter((p) => p.kind && isHeavy({ kind: p.kind, kindAlso: p.kindAlso })).sort((a, b) => a.id - b.id)[0];
-    if (cur) return { deps: auto([cur.id]), reason: `Waits for #${cur.id} because ${heavyWord(me.kind, me.kindAlso)} changes run one at a time.` };
+    if (cur) return { deps: auto([cur.id]), reason: `Waits for ${idRef(cur.id)} because ${heavyWord(me.kind, me.kindAlso)} changes run one at a time.` };
   }
   return { deps: [], reason: null };
 }

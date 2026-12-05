@@ -146,6 +146,7 @@ function MachineCard({ m, projects, onChange, onPair }: { m: Machine; projects: 
           <CurrentRuns runs={m.currentRuns ?? []} />
           <WatchOnMachine name={m.name} />
           <p className="muted small" data-awake={m.keepAvailable ? (m.awake?.state ?? 'unknown') : 'off'}>{awakeLine(m)}</p>
+          {m.awake?.warning && <p className="muted small" data-sleep-warning>{m.awake.warning}{m.awake.onBattery ? ' (on battery now)' : ''}{m.awake.lidClosed ? ' (lid is closed)' : ''}</p>}
           {restartLine(m) && <p className="muted small" data-restart>{restartLine(m)}</p>}
           {powerLine(m) && <p className="muted small" data-power={m.power?.state ?? 'unknown'}>{powerLine(m)}</p>}
           {m.allowApp && <p className="muted small" data-tunnel={m.tunnel?.state ?? 'unknown'}>{tunnelLine(m)}</p>}

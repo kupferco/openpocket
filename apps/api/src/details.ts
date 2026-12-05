@@ -378,7 +378,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
       : 'No failed jobs, so no logs to show. Pass `job` to read the log of a specific job or step.';
 
   const text = [
-    `Task ${refOrId(task)} (id ${task.id}), ${task.title}: ${summary}`,
+    `Task ${refOrId(task)}, ${task.title}: ${summary}`,
     '',
     prText,
     '',

@@ -2,17 +2,19 @@
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { emptyFeatures } from '../../api/src/featurepage';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
-import { TableChips, TaskTable, type TableRow } from './TaskTable';
-import { FEATURE_COLUMNS, chipCounts, rowsFor, type TableChip } from './tasktablerules';
+import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
+import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
+import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey } from './tasks';
+import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
 import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import { RenameTitle, renameApi } from './RenameTitle';
+import { useViewParams } from './viewstate';
 import './features.css';
 
 export const NEW_FEATURE = -1;
@@ -88,10 +90,10 @@ const STATE_TEXT: Record<FeatureTaskView['state'], string> = { waiting: 'Waiting
 const FEATURE_CHIPS: TableChip[] = [{ key: 'all', label: 'All' }, ...FEATURE_STAGES];
 
 /** The feature's tasks in the shared task table: this screen passes its own chips, columns and rows, and the table does the rest. */
-function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[] | null; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
+function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[]; onAct: (t: FeatureTaskView, a: 'approve' | 'reject' | 'take_out' | 'put_back') => void }) {
   const nav = useContext(FeatureNav);
   const [stage, setStage] = useState<string>('all');
-  const byId = new Map((tasks ?? []).map((t) => [t.id, t]));
+  const byId = new Map(tasks.map((t) => [t.id, t]));
   const all = f.tasks.flatMap((rt) => { const task = byId.get(rt.taskId); return task ? [{ rt, task, key: featureStageKey(task, rt.state) as string }] : []; });
   const shown = rowsFor(stage, all, (r) => r.key);
   const rows: TableRow[] = shown.map(({ rt, task }) => {
@@ -339,9 +341,14 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
-  const [tasks, setTasks] = useState<Task[] | null>(null);
-  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); }, (e: Error) => setErr(e.message)); void api.tasks().then(setTasks, () => setTasks([])); }, [id]);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const now = useTick();
+  const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); }, [id]);
   useEffect(load, [load]);
+  useLive({ task: () => load(), open: () => load() });
+  useVisiblePoll(load, POLL_BUSY_MS * 2);
+  const reading = f?.checks?.state === 'unknown';
+  useEffect(() => { if (!reading) return; const t = setTimeout(load, 3000); return () => clearTimeout(t); }, [reading, f, load]);
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
 
@@ -362,7 +369,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName}</span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · <span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -380,15 +387,24 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             </div>
             <div className="ft-actions">
               <Btn disabled={!f.canBack} onClick={() => void run(() => api.featureMove(f.id, 'back')).catch((e: Error) => setErr(e.message))}>Back</Btn>
-              {f.next && <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>}
+              {f.next && (f.next.button
+                ? <Btn primary={f.next.button.look === 'primary'} disabled={f.next.button.disabled} onClick={() => setAsk({ kind: 'next' })}>{f.next.button.label}</Btn>
+                : <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>)}
               {f.canRevert && <Btn danger onClick={() => setAsk({ kind: 'revert' })}>Revert feature</Btn>}
             </div>
             {f.next?.held && <p className="ft-note">{f.next.held}</p>}
+            {f.checks && (f.state === 'open' || f.state === 'going_out') && (
+              <p className={`ft-note ft-checks ${f.checks.state}`} role="status" aria-live="polite" title={f.checks.detail}>
+                <span className={`ft-dot ${f.checks.state}`} aria-hidden />
+                <b>Checks: </b>{f.checks.url ? <a href={f.checks.url} target="_blank" rel="noreferrer">{f.checks.text}</a> : f.checks.text}
+                <span className="ft-sub"> · {f.checks.failedJob ?? f.checks.detail}</span>
+              </p>
+            )}
             {f.canRevert && <p className="ft-note">Revert adds a commit that undoes the feature and deploys the previous state. The feature reopens as Building.</p>}
           </section>
           <section className="ft-box" aria-label="Tasks in this feature">
             <div className="ft-row"><h3>Tasks in this feature</h3>{waiting > 0 && <Chip>{waiting} waiting</Chip>}{open && <Btn icon="plus" onClick={() => setAdding(true)}>Add task</Btn>}</div>
-            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={tasks} onAct={act} />}
+            {f.tasks.length === 0 ? <Empty icon="board" title="No tasks yet" text="Add tasks, or start a new task in this feature." /> : <FeatureTasks f={f} tasks={f.rows as unknown as Task[]} onAct={act} />}
           </section>
           <section className="ft-box ft-delete" aria-label="Delete feature">
             <div className="ft-row"><Btn danger disabled={!f.deleteGate.allowed} onClick={() => setAsk({ kind: 'delete' })}>Delete feature</Btn><span className="ft-sub">{f.deleteGate.why}</span></div>
@@ -423,42 +439,78 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   );
 }
 
-/** The Features tab: a row per feature with a stage pill and "N of M tasks done". */
+/** The Features tab (OP #713, part 3 of plan #700): the shared table with the Features row type. Chips Building, Deploying, Live with counts,
+ *  the Tasks page's Active / Backlog / Archive switch, search, refresh, and the project filter from the top bar. */
+const FEATURE_LIST_VIEW = { scope: FEATURE_LIST_SCOPES.map((x) => x.key as string), chip: ['', 'building', 'deploying', 'live'], q: 'text' } as const;
+
 export function FeaturesList({ project, projects, onOpen, newFeature, onMessage }: { project: number; projects: Project[]; onOpen: (id: number) => void; newFeature: number; onMessage: (m: string) => void }) {
   const [items, setItems] = useState<FeatureView[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
-  const [onlyEmpty, setOnlyEmpty] = useState(false);
-  const load = useCallback(() => { void api.features(project || undefined).then((l) => { setItems(l); setErr(null); }, (e: Error) => setErr(e.message)); }, [project]);
-  useEffect(load, [load]);
+  // Scope, stage chip and search survive a refresh: address first, then this browser (viewstate.ts).
+  const [fl, setFl] = useViewParams('f', FEATURE_LIST_VIEW, { scope: 'active', chip: '', q: '' }, 'openpocket_list:features');
+  const scope = fl.scope as FeatureScope;
+  const chip = fl.chip || null;
+  const search = fl.q;
+  const setScope = (v: FeatureScope) => setFl({ scope: v });
+  const setChip = (v: string) => setFl({ chip: v });
+  const setSearch = (v: string) => setFl({ q: v });
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const tick = useTick();
+  const load = useCallback((manual = false) => {
+    if (manual) setRefreshing(true);
+    return api.features(project || undefined).then((l) => { setItems(l); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)).finally(() => setRefreshing(false));
+  }, [project]);
+  useEffect(() => { void load(); }, [load]);
+  useLive({ task: () => void load(), open: () => void load() });
+  useVisiblePoll(() => void load(), POLL_BUSY_MS * 2);
+  const reading = !!items?.some((x) => x.checks?.state === 'unknown');
+  useEffect(() => { if (!reading) return; const t = setTimeout(() => void load(), 3000); return () => clearTimeout(t); }, [reading, items, load]);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
+  const now = Date.now();
+  const all = items ?? [];
+  const counts = featureChipCounts(all, now);
+  const scopes = featureScopeCounts(all, now);
+  const chipKey = chip ?? defaultFeatureChip(all, now);
+  const q = search.trim().toLowerCase();
+  const matches = (f: FeatureView) => !q || `${f.ref} ${f.title} ${f.projectName}`.toLowerCase().includes(q);
+  const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
+  const shown = inScope.filter(matches);
+  const rows: FeatureTableRow[] = shown.map((f, i) => ({
+    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt },
+    grey: f.state === 'closed', first: i === 0,
+  }));
+  const empty = items && all.length === 0;
   return (
     <div className="ft">
       <h1 className="tm-large">Features</h1>
       {err && <p className="ft-err" role="alert">{err}</p>}
-      {items && items.length === 0 && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Start one and put tasks in it." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
-      {items && items.length > 0 && (
-        <div className="ft-row">
-          <Btn onClick={() => setOnlyEmpty(!onlyEmpty)}>{onlyEmpty ? 'Show all features' : `Empty features (${emptyFeatures(items).length})`}</Btn>
-          {onlyEmpty && <span className="ft-sub">Features with no tasks. Delete removes the feature; nothing else changes.</span>}
-        </div>
-      )}
-      {items && onlyEmpty && emptyFeatures(items).length === 0 && <p className="ft-sub">No empty features.</p>}
-      <ul className="ft-list">
-        {(onlyEmpty ? emptyFeatures(items ?? []) : items ?? []).map((f) => (
-          <li key={f.id} className="ft-li-wrap">
-            <button type="button" className="ft-li" onClick={() => onOpen(f.id)}>
-              <span className="ft-li-n"><b>{f.title}</b><span>{f.projectName}</span></span>
-              <Chip>{f.stageLabel}</Chip>
-              <span className="ft-li-c">{f.tasksTotal === 0 ? 'No tasks yet' : `${f.tasksIn} of ${f.tasksTotal} tasks done`}</span>
-              <Icon n="chev" size={16} />
+      {empty && <Empty icon="board" title="No features yet" text="A feature groups tasks that go to prod together. Start one and put tasks in it." action={<Btn primary icon="plus" onClick={() => setSheet(true)}>New feature</Btn>} />}
+      {items && !empty && (
+        <>
+          <div className="bd-bar">
+            <div className="bd-seg" role="group" aria-label="Show">
+              {FEATURE_LIST_SCOPES.map((s) => (
+                <button key={s.key} type="button" aria-pressed={scope === s.key} className={scope === s.key ? 'on' : ''} onClick={() => setScope(s.key)}>{s.label} <span className="tm-cnt">{scopes[s.key]}</span></button>
+              ))}
+            </div>
+          </div>
+          <div className="tm-filters">
+            {scope === 'active' && <TableChips chips={counts} active={chipKey} onPick={setChip} label="Filter by stage" />}
+            <label className="tm-search"><Icon n="search" size={14} /><input type="search" placeholder="Search features" aria-label="Search features" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+            <span className="tm-upd muted updated" aria-live="off">{updatedAgo(updatedAt, tick)}</span>
+            <button type="button" className={`tm-ib refresh iconbtn${refreshing ? ' busy' : ''}`} disabled={refreshing} onClick={() => void load(true)} aria-label="Refresh now" data-tip="Refresh" aria-busy={refreshing}>
+              <svg aria-hidden className="tm-ic refresh-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
             </button>
-            {onlyEmpty && f.deletable && <Btn danger onClick={() => void api.featureDelete(f.id).then((r) => { onMessage(r.text); load(); }, (e: Error) => setErr(e.message))}>Delete</Btn>}
-            <span className="ft-li-rn"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }}><span className="rn-sr">{f.title}</span></RenameTitle></span>
-          </li>
-        ))}
-      </ul>
-      {sheet && <NewFeatureSheet projects={projects} projectId={project} onClose={() => setSheet(false)} onDone={(m, id) => { onMessage(m); load(); onOpen(id); }} />}
+          </div>
+          {scope === 'archive' && <p className="muted archive-note">{FEATURE_ARCHIVE_NOTE}</p>}
+          {rows.length === 0
+            ? <p className="ft-sub">{scope === 'backlog' ? 'No feature is waiting to start.' : 'No features here.'}</p>
+            : <TaskTable columns={ROW_TYPES.feature.columns} rows={rows} onOpen={() => undefined} onOpenFeatureRow={onOpen} />}
+        </>
+      )}
+      {sheet && <NewFeatureSheet projects={projects} projectId={project} onClose={() => setSheet(false)} onDone={(m, id) => { onMessage(m); void load(); onOpen(id); }} />}
     </div>
   );
 }

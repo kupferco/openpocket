@@ -44,3 +44,14 @@ test('columns per chip: a chip with its own list uses it, the rest use the base 
   assert.deepEqual(columnsForChip([...base], { coding: [...per.coding] }, 'checking'), ['task', 'status']);
   assert.deepEqual(columnsForChip([...base], undefined, 'coding'), ['task', 'status']);
 });
+
+import { FEATURE_LIST_COLUMNS, ROW_TYPES } from './tasktablerules.ts';
+import { FEATURE_LIST_CHIPS } from './featurelistrules.ts';
+
+test('row types: task keeps its chips and columns, feature has its own', () => {
+  assert.equal(ROW_TYPES.task.chips, LIST_CHIPS);
+  assert.deepEqual(ROW_TYPES.task.columns, listColumns({ selecting: false, showStage: false }));
+  assert.equal(ROW_TYPES.feature.chips, FEATURE_LIST_CHIPS);
+  assert.deepEqual(FEATURE_LIST_COLUMNS, ['featureTitle', 'project', 'stage', 'progress', 'checks', 'updated', 'links']);
+  assert.deepEqual(ROW_TYPES.task.squeeze.low, ['c-type', 'c-feat']);
+});
