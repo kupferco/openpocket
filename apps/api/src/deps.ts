@@ -5,13 +5,14 @@ import { idRef } from './taskref.js';
 export type Criterion = 'after_ready' | 'after_merged' | 'after_live';
 // `auto`: added by the one-at-a-time rules (serial.ts), not chosen by the owner.
 // `project`: the other project's name, set when the task it waits for is in a different project.
-export interface Dep { taskId: number; criterion: Criterion; auto?: boolean; project?: string }
+// `now`: the stage word the task it waits for is in right now ("In feature", "Working"), kept fresh by the release check (OP #746).
+export interface Dep { taskId: number; criterion: Criterion; auto?: boolean; project?: string; now?: string }
 
 export const DEFAULT_CRITERION: Criterion = 'after_live';
 export const CRITERION_WORD: Record<Criterion, string> = { after_ready: 'ready', after_merged: 'merged', after_live: 'live' };
 
 // "#47 (live), #48 (ready)"
-export const depsText = (deps: Dep[]): string => deps.map((d) => `${d.project ? `${d.project} ` : ''}${idRef(d.taskId)} (${CRITERION_WORD[d.criterion]}${d.auto ? ', automatic' : ''})`).join(', ');
+export const depsText = (deps: Dep[]): string => deps.map((d) => `${d.project ? `${d.project} ` : ''}${idRef(d.taskId)} (${CRITERION_WORD[d.criterion]}${d.auto ? ', automatic' : ''}${d.now ? `; now ${d.now}` : ''})`).join(', ');
 
 export interface BlockerView {
   id: number;
@@ -22,7 +23,20 @@ export interface BlockerView {
   archiveOverride?: 'archived' | 'active' | null;
   // A follow-up or retry is running or queued on it, so a failure is being fixed.
   fixing?: boolean;
+  // OP #746: the task's pull request is merged into its feature's release branch (release_tasks.state 'in_feature'), not into main.
+  inFeature?: boolean;
 }
+
+/**
+ * THE definition of "ready", "merged" and "live" for a dependency (OP #746).
+ *  - ready:  the task passed its checks and waits for approval, or is past that (staging, queued, merged, in a feature).
+ *  - merged: its pull request is merged: into main, or, for a task in a feature, into the feature's release branch (In feature).
+ *  - live:   merged into main and deployed. A task In feature is NOT live until the feature goes live.
+ * So an approve into a feature satisfies after_ready and after_merged; only after_live waits for the feature.
+ */
+export const isReadyStage = (b: BlockerView): boolean => !!b.inFeature || READY_STATES.has(b.state) || b.statusKey === 'ready' || b.statusKey === 'staging';
+export const isMergedStage = (b: BlockerView): boolean => b.state === 'merged' || !!b.inFeature;
+export const isLiveStage = (b: BlockerView): boolean => b.state === 'merged' && b.prodState === 'live';
 
 const READY_STATES = new Set(['preview_ready', 'on_staging', 'prod_queued', 'merged']);
 
@@ -30,11 +44,10 @@ export type DepResult = { kind: 'met' } | { kind: 'waiting' } | { kind: 'blocked
 
 export function checkDep(dep: Dep, b: BlockerView | null): DepResult {
   if (!b) return { kind: 'blocked', why: `#${dep.taskId} no longer exists` };
-  const live = b.state === 'merged' && b.prodState === 'live';
-  if (live) return { kind: 'met' };
-  // Merged into main is enough: whatever the production deploy does afterwards does not matter here.
-  if (dep.criterion === 'after_merged' && b.state === 'merged') return { kind: 'met' };
-  if (dep.criterion === 'after_ready' && (READY_STATES.has(b.state) || b.statusKey === 'ready' || b.statusKey === 'staging')) return { kind: 'met' };
+  if (isLiveStage(b)) return { kind: 'met' };
+  // Merged (into main, or into its feature) is enough: whatever the deploy does afterwards does not matter here.
+  if (dep.criterion === 'after_merged' && isMergedStage(b)) return { kind: 'met' };
+  if (dep.criterion === 'after_ready' && isReadyStage(b)) return { kind: 'met' };
   if (b.state === 'closed') return { kind: 'blocked', why: `${idRef(b.id)} was closed` };
   if (b.state === 'failed' && b.fixing) return { kind: 'waiting' };
   if (b.state === 'failed') return { kind: 'blocked', why: `${idRef(b.id)} failed` };

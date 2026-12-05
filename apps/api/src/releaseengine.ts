@@ -66,6 +66,8 @@ export interface EngineDeps {
   sendBackConflict(task: Task, feature: Release, why: string): Promise<void | 'updated'>;
   /** Tasks of a feature that went live: the same one deploy marks each member task live. */
   taskLive?(task: Task, feature: Release, sha: string): Promise<void>;
+  /** OP #746: a task was approved into the feature; what waits for it to be ready or merged can start now. */
+  taskApproved?(taskId: number): Promise<void>;
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string; conflict?: boolean };
@@ -308,6 +310,7 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
   await setReleaseTaskState(taskId, 'in_feature', merged.sha ?? null);
   await updateRelease(r.id, { prNumber: r.prNumber, headSha: merged.sha ?? r.headSha });
   await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'task_approved', taskId, actorUserId: actor.userId, reason });
+  await deps.taskApproved?.(taskId).catch((err) => console.error(`release of what waits for #${taskId} failed`, err));
   return { ok: true, sha: merged.sha ?? null };
 }
 

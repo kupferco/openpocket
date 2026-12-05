@@ -193,6 +193,8 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
   await runSteps([
     // First: the net for dependents that Live did not release must not wait behind the slow refresh below.
     ['missed releases', releaseMissedDependents],
+    // OP #746: every wait (ready, merged, live) is judged right after, not behind the slow refresh of every task.
+    ['awaiting', checkAwaiting],
     ['stale checks', reconcileStaleChecks],
     ['run flags', reconcileRunFlags],
     ['transient retries', retryTransientRuns],
@@ -207,7 +209,6 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['stuck safety net', checkStuck],
     ['project contracts', throttled(30 * 60_000, sweepContracts)],
     ['usage limits', checkUsageLimits],
-    ['awaiting', checkAwaiting],
     ['machines', checkMachines],
     ['preview host offline prompt', throttled(60_000, checkHostOffline)],
     ['preview host variable', throttled(60_000, syncPreviewHostVariables)],

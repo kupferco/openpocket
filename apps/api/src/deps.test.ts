@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { blockMessage, checkDep, depsText, normalizeDeps, wouldCycle, type BlockerView } from './deps.js';
 import { taskStatus } from './status.js';
 
@@ -99,4 +100,39 @@ test('after_merged reads as "merged" and is never the default', () => {
   assert.equal(depsText([{ taskId: 47, criterion: 'after_merged' }]), '#47 (merged)');
   assert.equal(normalizeDeps([{ task_id: 47 }])[0]!.criterion, 'after_live');
   assert.equal(normalizeDeps([{ task_id: 47, criterion: 'after_merged' }])[0]!.criterion, 'after_merged');
+});
+
+// OP #746: what "ready", "merged" and "live" mean for a task merged into a feature's branch (not main).
+test('a dependency that is In feature is ready and merged, never live', () => {
+  const inFeature = { id: 704, state: 'preview_ready', prodState: null, statusKey: 'infeature', inFeature: true };
+  const at = (criterion: 'after_ready' | 'after_merged' | 'after_live') => checkDep({ taskId: 704, criterion }, inFeature).kind;
+  assert.equal(at('after_ready'), 'met');
+  assert.equal(at('after_merged'), 'met');
+  assert.equal(at('after_live'), 'waiting');
+});
+
+test('a dependency that is not yet approved is none of the three', () => {
+  const working = { id: 704, state: 'working', prodState: null, statusKey: 'working' };
+  for (const c of ['after_ready', 'after_merged', 'after_live'] as const) assert.equal(checkDep({ taskId: 704, criterion: c }, working).kind, 'waiting');
+});
+
+test('ready, merged and live on main keep their meaning', () => {
+  const ready = { id: 1, state: 'pr_open', prodState: null, statusKey: 'ready' };
+  assert.equal(checkDep({ taskId: 1, criterion: 'after_ready' }, ready).kind, 'met');
+  assert.equal(checkDep({ taskId: 1, criterion: 'after_merged' }, ready).kind, 'waiting');
+  const merged = { id: 1, state: 'merged', prodState: 'deploying', statusKey: 'deploying' };
+  assert.equal(checkDep({ taskId: 1, criterion: 'after_merged' }, merged).kind, 'met');
+  assert.equal(checkDep({ taskId: 1, criterion: 'after_live' }, merged).kind, 'waiting');
+  assert.equal(checkDep({ taskId: 1, criterion: 'after_live' }, { ...merged, prodState: 'live' }).kind, 'met');
+});
+
+test('the Awaiting line names the task by its ref and where it is now', () => {
+  assert.match(depsText([{ taskId: 704, criterion: 'after_ready', now: 'Working' }]), /\(ready; now Working\)/);
+});
+
+test('the release is wired to both moments, not only to Live', () => {
+  const svc = readFileSync(new URL('./service.ts', import.meta.url), 'utf8');
+  assert.match(svc, /readyNow\(task\.status\.key, fresh\.status\.key\)/);
+  assert.match(readFileSync(new URL('./releasewire.ts', import.meta.url), 'utf8'), /taskApproved/);
+  assert.match(readFileSync(new URL('./releaseengine.ts', import.meta.url), 'utf8'), /deps\.taskApproved/);
 });
