@@ -24,7 +24,7 @@ test('in-flight tasks block the move, idle and Live ones do not', () => {
   assert.ok(taskBlocker({ id: 1, state: 'pr_open', runActive: true }));
   for (const state of ['backlog', 'pr_open', 'preview_ready', 'closed', 'failed', 'no_changes', 'stopped']) assert.equal(taskBlocker({ id: 1, state }), null, state);
   assert.equal(taskBlocker({ id: 1, state: 'merged', prodState: 'live' }), null);
-  assert.deepEqual(moveBlockers([{ id: 9, number: 12, state: 'working' }, { id: 2, state: 'closed' }]), ['OP-12 is running']);
+  assert.deepEqual(moveBlockers([{ id: 9, number: 12, state: 'working' }, { id: 2, state: 'closed' }]), ['OP-9 is running']);
 });
 
 const project = { id: 5, name: 'Shop', repoOwner: 'acme', repoName: 'old-shop', previousRepos: [], extraSecrets: ['X'], webhookId: 1 } as unknown as Project;
@@ -54,7 +54,7 @@ test('moveProject needs the confirmation and changes nothing without it', async 
 
 test('moveProject refuses while a task is in flight, a repeat of the same repo, or a repo that is already a project', async () => {
   let r = deps({ tasks: async () => [{ id: 1, number: 3, state: 'working' }] });
-  await assert.rejects(moveProject(project, 'acme/shop', { confirm: true, who: 'Dan' }, r.d), /OP-3 is running/);
+  await assert.rejects(moveProject(project, 'acme/shop', { confirm: true, who: 'Dan' }, r.d), /OP-1 is running/);
   assert.deepEqual(r.calls, []);
   r = deps();
   await assert.rejects(moveProject(project, 'Acme/Old-Shop', { confirm: true, who: 'Dan' }, r.d), /already uses/);

@@ -9,13 +9,13 @@ const find = (id: number) => world.get(id);
 const dep = (...ids: number[]) => ids.map((taskId) => ({ taskId, criterion: 'after_live' as const }));
 
 test('never names a live task and drops its reason', () => {
-  const w = waitsOf({ state: 'awaiting', dependsOn: dep(500, 501), waitReason: 'Waits for OP-500 because it is a big rename or move running alone.' }, find)!;
+  const w = waitsOf({ state: 'awaiting', dependsOn: dep(500, 501), waitReason: 'Waits for #500 because it is a big rename or move running alone.' }, find)!;
   assert.deepEqual(w.items.map((i) => i.id), [501]);
   assert.equal(w.reason, null);
   assert.equal(waitsLine(w), 'Waits for OP-501 Guides, needs you');
 });
 test('keeps the reason while the named task is not live', () => {
-  const w = waitsOf({ state: 'awaiting', dependsOn: dep(555), waitReason: 'Waits for OP-555 because it is a big rename or move running alone.' }, find)!;
+  const w = waitsOf({ state: 'awaiting', dependsOn: dep(555), waitReason: 'Waits for #555 because it is a big rename or move running alone.' }, find)!;
   assert.equal(waitsLine(w), 'Waits for OP-555 Features engine, going live');
   assert.match(w.reason!, /big rename/);
 });

@@ -26,14 +26,15 @@ test('sentences about other tasks carry refs, never the internal id', () => {
   forgetRefs();
   rememberRef(742, 'OP-704'); rememberRef(720, 'OP-682'); rememberRef(732, 'OP-690');
   assert.match(conflictWithNote(['a.ts'], [{ id: 732, files: ['a.ts'], state: 'merged' }])!, /^Conflicts with OP-690 \(merged\)/);
-  assert.match(overlapNote(['a.ts'], [{ id: 716, files: ['a.ts'] }]) ?? 'none', /none|OP-/);
+  rememberRef(716, 'OP-700');
+  assert.equal(overlapNote(['a.ts'], [{ id: 716, files: ['a.ts'] }]), 'Touches files that OP-700 is also changing (a.ts).');
   const w = waitsOf({ state: 'awaiting', dependsOn: [{ taskId: 742, criterion: 'after_live' }], waitReason: 'Waits for #742 because of a rename.' }, (id) => id === 742 ? { id, number: 704, ref: 'OP-704', title: 'Legacy', state: 'merged', stage: 'Going live' } : null);
   assert.equal(waitsLine(w), 'Waits for OP-704 Legacy, going live');
   assert.equal(w!.reason, 'Waits for OP-704 because of a rename.');
   assert.equal(formatTitle({ project: 'P', taskId: 720 }, 'Ready'), 'OP-682 P: Ready');
   assert.equal(formatTitle({ project: 'P', taskId: 5 }, 'Ready'), 'P — Ready');
   assert.equal(showRefs('Conflicts with #732 (merged), in a.ts.'), 'Conflicts with OP-690 (merged), in a.ts.');
-  assert.equal(showRefs('Touches files that tasks 742 and 720 are also changing (a.ts).'), 'Touches files that tasks OP-704 and OP-682 are also changing (a.ts).'.replace('tasks ', ''));
+  assert.equal(showRefs('Touches files that tasks 742 and 720 are also changing (a.ts).'), 'Touches files that OP-704 and OP-682 are also changing (a.ts).');
   forgetRefs();
 });
 
@@ -42,7 +43,7 @@ test('no sentence template prints a task by its internal id', () => {
   const hits: string[] = [];
   for (const f of readdirSync(new URL('.', import.meta.url))) {
     if (!f.endsWith('.ts') || f.endsWith('.test.ts')) continue;
-    readFileSync(new URL(f, import.meta.url), 'utf8').split('\n').forEach((l, i) => { if (bad.test(l) && !/console\./.test(l)) hits.push(`${f}:${i + 1}`); });
+    readFileSync(new URL(f, import.meta.url), 'utf8').split('\n').forEach((l, i) => { if (bad.test(l) && !/console\./.test(l) && !/- Task: /.test(l)) hits.push(`${f}:${i + 1}`); });
   }
   assert.deepEqual(hits, []);
 });

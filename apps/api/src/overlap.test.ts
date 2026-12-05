@@ -14,7 +14,7 @@ test('names the other task and the shared file', () => {
 
 test('several tasks and several files', () => {
   const n = overlapNote(['a.ts', 'b.ts'], [{ id: 52, files: ['a.ts', 'b.ts'] }, { id: 51, files: ['a.ts'] }])!;
-  assert.match(n, /tasks 51 and 52 are also changing \(a\.ts, b\.ts\)/);
+  assert.match(n, /OP-51 and OP-52 are also changing \(a\.ts, b\.ts\)/);
 });
 
 import { WORKFLOW } from './onboard.js';

@@ -4965,7 +4965,7 @@ async function replaceWithComputer(project: Project, computerId: number, replace
     if (t.id === computerId || replaced.includes(t.id) || !t.dependsOn?.some((d) => replaced.includes(d.taskId))) continue;
     const sw = switchReplacedDeps(t.dependsOn, replaced, computerId);
     const had = t.dependsOn.some((d) => replaced.includes(d.taskId) && d.criterion === 'after_ready');
-    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for ${idRef(computerId)} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for #${computerId}` });
+    await updateTask(t.id, { dependsOn: sw.deps, lastNote: had ? `Now waits for ${idRef(computerId)} to be live (it was "after ready"; the computer task has no ready stage before its pull request)` : `Now waits for ${idRef(computerId)}` });
   }
 }
 

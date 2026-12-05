@@ -32,7 +32,7 @@ export interface WaitFacts {
 
 // One plain line for why an approved task is not deploying yet. Never "0 s".
 export function whyItWaits(f: WaitFacts): string {
-  if (f.blockedByTask !== null) return `Waiting for #${f.blockedByTask}'s deploy to finish`;
+  if (f.blockedByTask !== null) return `Waiting for ${idRef(f.blockedByTask)}'s deploy to finish`;
   if (f.blockedByFeature !== null) return `Waiting for feature #${f.blockedByFeature} to finish going out`;
   if (f.waitingForChecks) return 'Waiting for its checks to pass';
   if (f.batchStatus === 'open' && f.windowClosesAt !== null && f.windowClosesAt > f.now) return 'Waiting a few seconds for other approved tasks to join';
