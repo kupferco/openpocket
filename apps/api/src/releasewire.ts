@@ -48,6 +48,7 @@ export async function realDeps(): Promise<EngineDeps> {
       }
       await svc.continueTask(task.id, `Feature #${feature.number} (${feature.title}): ${why}. Merge the latest feature branch (${feature.branch}) into this branch, resolve the conflicts keeping both sides, run the checks and commit.`, [], 'auto');
     },
+    taskApproved: async (taskId) => { await svc.releaseDependentsOf(taskId); },
     taskLive: async (task, _feature, _sha) => {
       const project = await getProject(task.projectId);
       if (!project) return;

@@ -1,3 +1,4 @@
+import { idRef } from './taskref.js';
 // The brief for a big task or a milestone (#424): the plan's steps in build order, plus the protocol that makes each step a
 // fresh feature session with one commit and a line in progress.md. Pure, same builder for every size.
 import type { SizingItem } from './sizing.js';
@@ -18,7 +19,7 @@ export function bigBrief(b: BigBriefInput): string {
   return [
     `# ${b.title}`,
     ``,
-    `This is one task made of ${b.steps.length} step${b.steps.length === 1 ? '' : 's'} from the plan of OpenPocket task #${b.taskId} (${b.planTitle}). Work through them in order, on this one branch.`,
+    `This is one task made of ${b.steps.length} step${b.steps.length === 1 ? '' : 's'} from the plan of OpenPocket task ${idRef(b.taskId)} (${b.planTitle}). Work through them in order, on this one branch.`,
     ``,
     `## How to work`,
     `- Do each step as its own feature, as if you opened a fresh conversation for it: finish it, run the checks (typecheck, tests, build), then commit with "OpenPocket #<this task>: step <n>: <title>".`,

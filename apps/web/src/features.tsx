@@ -347,6 +347,8 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   useEffect(load, [load]);
   useLive({ task: () => load(), open: () => load() });
   useVisiblePoll(load, POLL_BUSY_MS * 2);
+  const reading = f?.checks?.state === 'unknown';
+  useEffect(() => { if (!reading) return; const t = setTimeout(load, 3000); return () => clearTimeout(t); }, [reading, f, load]);
   if (err && !f) return <div className="ft"><button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button><p className="ft-err" role="alert">{err}</p></div>;
   if (!f) return <div className="ft"><p className="ft-note">Loading…</p></div>;
 
@@ -391,10 +393,11 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
               {f.canRevert && <Btn danger onClick={() => setAsk({ kind: 'revert' })}>Revert feature</Btn>}
             </div>
             {f.next?.held && <p className="ft-note">{f.next.held}</p>}
-            {f.next?.button?.checksText && !f.next.held && (
-              <p className={`ft-note ft-checks ${f.next.button.checks}`} role="status" aria-live="polite">
-                {f.next.button.checksUrl ? <a href={f.next.button.checksUrl} target="_blank" rel="noreferrer">{f.next.button.checksText}</a> : f.next.button.checksText}
-                {f.next.button.note && <span className="ft-err"> · {f.next.button.note}</span>}
+            {f.checks && (f.state === 'open' || f.state === 'going_out') && (
+              <p className={`ft-note ft-checks ${f.checks.state}`} role="status" aria-live="polite" title={f.checks.detail}>
+                <span className={`ft-dot ${f.checks.state}`} aria-hidden />
+                <b>Checks: </b>{f.checks.url ? <a href={f.checks.url} target="_blank" rel="noreferrer">{f.checks.text}</a> : f.checks.text}
+                <span className="ft-sub"> · {f.checks.failedJob ?? f.checks.detail}</span>
               </p>
             )}
             {f.canRevert && <p className="ft-note">Revert adds a commit that undoes the feature and deploys the previous state. The feature reopens as Building.</p>}
@@ -462,6 +465,8 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   useEffect(() => { void load(); }, [load]);
   useLive({ task: () => void load(), open: () => void load() });
   useVisiblePoll(() => void load(), POLL_BUSY_MS * 2);
+  const reading = !!items?.some((x) => x.checks?.state === 'unknown');
+  useEffect(() => { if (!reading) return; const t = setTimeout(() => void load(), 3000); return () => clearTimeout(t); }, [reading, items, load]);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
   const now = Date.now();
   const all = items ?? [];
@@ -473,7 +478,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), updatedAt: f.createdAt },
+    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt },
     grey: f.state === 'closed', first: i === 0,
   }));
   const empty = items && all.length === 0;

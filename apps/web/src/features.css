@@ -91,6 +91,11 @@
 .tm .ft-qn { width: 16px; color: var(--muted); flex: none; }
 .tm .ft-qt { flex: 1; min-width: 0; } .tm .ft-qt .ft-sub { display: block; }
 .tm .ft-checks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tm .ft-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; margin-right: 6px; background: var(--muted); vertical-align: baseline; }
+.tm .ft-dot.passed { background: var(--ok, #2e8b57); } .tm .ft-dot.running { background: var(--warn, #d9a21b); } .tm .ft-dot.failed { background: var(--bad, #c0392b); }
+.tm .ft-dot.none, .tm .ft-dot.unknown { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.tm .ft-chk { display: inline-flex; align-items: center; white-space: nowrap; color: inherit; text-decoration: none; }
+.tm th.c-checks, .tm td.c-checks { width: 1%; white-space: nowrap; }
 .tm .ft-delete .ft-row { gap: 12px; flex-wrap: wrap; align-items: center; }
 .tm .bd-rowact { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 .tm .bd-table tr.grey td:first-child { opacity: .55; }

@@ -83,7 +83,7 @@ export interface Task {
   backlogReason?: string | null;
   waitReason?: string | null;
   // What it still waits for (never a live task), the same data and sentence the chat tools use (api/src/waits.ts).
-  waits?: { kind: 'deps' | 'deploy_after' | 'send_after'; items: { id: number; number: number; title: string; state: string }[]; total: number; reason: string | null; merged?: boolean } | null;
+  waits?: { kind: 'deps' | 'deploy_after' | 'send_after'; items: { id: number; number: number; ref?: string | null; title: string; state: string }[]; total: number; reason: string | null; merged?: boolean } | null;
   waitsLine?: string | null;
   autoWait?: string | null;
   exclusive?: boolean;

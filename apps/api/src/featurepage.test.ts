@@ -82,7 +82,8 @@ test('OP #707: delete counts open tasks only, and the message names them', () =>
 });
 
 // OP #740: the Approve button
-const run = (status: string, conclusion: string | null) => ({ status, conclusion, url: 'u' });
+let runN = 0;
+const run = (status: string, conclusion: string | null) => ({ name: `wf${runN++}`, status, conclusion, url: 'u' });
 test('OP #740: checks passed gives the plain blue Approve', () => {
   assert.deepEqual(approveButton({ label: 'Approve', held: null, checks: 'passed', checksUrl: 'u' }), { label: 'Approve', look: 'primary', disabled: false, checks: 'passed', checksText: 'Checks passed', checksUrl: 'u', note: null });
 });

@@ -1,3 +1,4 @@
+import './testrefs.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criterionOf, splitAfter, checkAfter, checkAll, heavyDeployBlockers, cannotDeployAfter, deployAfterLine, bouncedNote, cannotSendAfter, sendAfterLine, sendBouncedNote } from './deployafter.js';
@@ -10,10 +11,10 @@ test('met only when the picked task is Live', () => {
 });
 
 test('failure cases cancel it: failed, closed, bounced from prod, prod deploy failed, gone, archived', () => {
-  assert.match((checkAfter(271, b('failed')) as { why: string }).why, /#271 failed/);
+  assert.match((checkAfter(271, b('failed')) as { why: string }).why, /OP-271 failed/);
   assert.match((checkAfter(271, b('closed')) as { why: string }).why, /closed/);
   assert.match((checkAfter(271, b('prod_skipped')) as { why: string }).why, /bounced back from prod/);
-  assert.match((checkAfter(271, b('merged', { prodState: 'failed' })) as { why: string }).why, /production deploy of #271 failed/);
+  assert.match((checkAfter(271, b('merged', { prodState: 'failed' })) as { why: string }).why, /production deploy of OP-271 failed/);
   assert.equal(checkAfter(271, null).kind, 'blocked');
   assert.equal(checkAfter(271, b('preview_ready', { archived: true })).kind, 'blocked');
   // A failure that is being fixed is still waiting.
@@ -54,8 +55,8 @@ test('only a ready task can be set to deploy after others', () => {
 });
 
 test('plain texts', () => {
-  assert.equal(deployAfterLine([271, 272]), 'Deploys after #271, #272');
-  assert.match(bouncedNote('#271 failed'), /^Not deployed: #271 failed\./);
+  assert.equal(deployAfterLine([271, 272]), 'Deploys after OP-271, OP-272');
+  assert.match(bouncedNote('OP-271 failed'), /^Not deployed: OP-271 failed\./);
 });
 
 test('send back after: only a task with a branch and nothing running can wait', () => {
@@ -75,8 +76,8 @@ test('send back after: goes only when all are live; failed or closed blocks with
   assert.equal(checkAll([302], [b('merged', { prodState: 'deploying' })]).kind, 'waiting');
   assert.equal(checkAll([302], [b('closed')]).kind, 'blocked');
   assert.equal(checkAll([302], [b('failed')]).kind, 'blocked');
-  assert.equal(sendAfterLine([302]), 'Follow-up waits for #302');
-  assert.match(sendBouncedNote('#302 was closed'), /^Follow-up not sent: #302 was closed\./);
+  assert.equal(sendAfterLine([302]), 'Follow-up waits for OP-302');
+  assert.match(sendBouncedNote('OP-302 was closed'), /^Follow-up not sent: OP-302 was closed\./);
 });
 
 test('heavy deploy blockers can come from the train rows instead of task states', () => {
@@ -107,9 +108,9 @@ test('after_merged: closed, failed or archived tasks still block', () => {
 });
 
 test('after_merged wording', () => {
-  assert.equal(deployAfterLine([5], 'after_merged'), 'Deploys after #5 is merged');
-  assert.equal(deployAfterLine([5]), 'Deploys after #5');
-  assert.equal(sendAfterLine([5, 6], 'after_merged'), 'Follow-up waits for #5, #6 to be merged');
+  assert.equal(deployAfterLine([5], 'after_merged'), 'Deploys after OP-5 is merged');
+  assert.equal(deployAfterLine([5]), 'Deploys after OP-5');
+  assert.equal(sendAfterLine([5, 6], 'after_merged'), 'Follow-up waits for OP-5, OP-6 to be merged');
 });
 
 test('per-task criterion: some merged, some live', () => {
@@ -135,6 +136,6 @@ test('splitAfter: lists to criteria', () => {
 });
 
 test('mixed wording', () => {
-  assert.equal(deployAfterLine([2, 3], 'after_live', [2]), 'Deploys after #3 is live and #2 is merged');
-  assert.equal(deployAfterLine([2], 'after_live', [2]), 'Deploys after #2 is merged');
+  assert.equal(deployAfterLine([2, 3], 'after_live', [2]), 'Deploys after OP-3 is live and OP-2 is merged');
+  assert.equal(deployAfterLine([2], 'after_live', [2]), 'Deploys after OP-2 is merged');
 });

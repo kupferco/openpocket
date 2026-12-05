@@ -1,4 +1,4 @@
-import { refOrId } from './taskref.js';
+import { missingTask, refOrId } from './taskref.js';
 // read_file: the text of a file in an onboarded repo, for the assistant to
 // read itself. Pure helpers here; the GitHub read is injected so tests don't
 // need the network.
@@ -135,7 +135,7 @@ export async function readProjectFile(i: ReadInput, d: ReadDeps): Promise<string
   let ref = i.ref?.trim();
   if (!ref && i.task_id) {
     const t = await d.getTask(i.task_id);
-    if (!t) return `There's no task #${i.task_id}.`;
+    if (!t) return missingTask(i.task_id);
     if (t.projectId !== p.id) return `Task ${refOrId(t)} belongs to a different project than ${p.name}.`;
     ref = t.branch;
   }
