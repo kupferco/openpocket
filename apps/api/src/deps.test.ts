@@ -136,3 +136,11 @@ test('the release is wired to both moments, not only to Live', () => {
   assert.match(readFileSync(new URL('./releasewire.ts', import.meta.url), 'utf8'), /taskApproved/);
   assert.match(readFileSync(new URL('./releaseengine.ts', import.meta.url), 'utf8'), /deps\.taskApproved/);
 });
+
+test('readyNow fires when a task first becomes Ready or on staging', async () => {
+  const { readyNow } = await import('./service.js');
+  assert.equal(readyNow('working', 'ready'), true);
+  assert.equal(readyNow('ready', 'staging'), true);
+  assert.equal(readyNow('ready', 'ready'), false);
+  assert.equal(readyNow('working', 'fixing'), false);
+});
