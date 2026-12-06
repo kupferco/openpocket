@@ -214,7 +214,7 @@ Answer: Decide at start only in slice 1; catch the first-declaration case in a s
 Context: same file does not always mean conflict; counting hubs would serialise a whole feature.
 Assumed: In slice 1 every shared file holds. A second optimisation adds the "additive hub" weight from the mechanical resolver's rules.
 Type: technical
-Answer: _open_
+Answer: In slice 1 every shared file holds. A second optimisation adds the "additive hub" weight from the mechanical resolver's rules.
 
 ### Q6. May the engine merge `main` into a feature automatically before it goes out, and another feature's branch only when that one is already going out?
 Context: merging early finds the conflict on the feature side, but coupling two unfinished features is risky.
