@@ -325,3 +325,11 @@ export const wronglyMergedIntoFeature = (t: { state: string }, release: { state:
 
 // One way to name a task in a sentence a person reads (OP #745): its ref, never the internal id. See taskref.ts.
 export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref.js';
+
+// ---- Where a preview lives (OP #763): the words, in one place. previewplace.ts decides, screens only show these. ----
+export const PREVIEW_PLACE_CLOUD_TEXT = 'In the cloud';
+export const PREVIEW_PLACE_OFFER = 'Show it in the cloud instead';
+export const previewPlaceOnMachine = (label: string): string => `On ${label}`;
+export const previewPlaceUnavailable = (label: string, why: string): string => `Your preview is on ${label}, which is ${why}`;
+export const previewPlaceBack = (label: string): string => `Move it back to ${label}`;
+export const PREVIEW_PLACE_NOT_READY = 'Not ready yet. It updates each time a change is built.';

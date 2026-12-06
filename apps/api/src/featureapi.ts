@@ -23,6 +23,11 @@ import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
+import { previewPlace, type PreviewPlace } from './previewplace.js';
+import { machineStatus, type MachineStatus } from './placement.js';
+import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
+import { PREVIEW_ON_LABEL } from './previewrule.js';
+import { config } from './config.js';
 import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
@@ -61,7 +66,9 @@ export interface FeatureView {
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
-  machines: { key: string; label: string; sub: string; available: boolean }[];
+  machines: { key: string; label: string; sub: string; available: boolean; status?: string }[];
+  /** OP #763: where the feature preview lives (machine or cloud), what to say about it and whether to offer the cloud. */
+  previewPlace: PreviewPlace;
   agents: { id: string; label: string; connected: boolean }[];
   locked: string | null;
 }
@@ -137,14 +144,16 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
 
   const runsWithOf = async (r: Release, tasks: { runActive: boolean }[]): Promise<RunsWith> => {
     const mine = (await loadMachines(r.projectId).catch(() => [])).filter((m) => m.kind === 'local_agent');
-    const machines = [
-      ...mine.map((m) => ({ key: `machine:${m.id}`, label: m.name, sub: 'Local machine', available: true })),
+    const machines: RunsWith['machines'] = [
+      ...mine.map((m) => ({ key: `machine:${m.id}`, label: m.name, sub: 'Local machine', available: true, status: machineStatus(m, Date.now()) as string })),
       { key: 'github', label: 'GitHub', sub: 'Built on GitHub Actions', available: true },
       { key: 'cloud', label: 'Cloud', sub: 'OpenPocket cloud agent, not connected yet', available: false },
     ];
     const machine = r.runsMachine ?? DEFAULT_MACHINE;
     const agent = agentOf(r.runsAgent);
-    return { machine, agent: agent.id, machineLabel: machines.find((m) => m.key === machine)?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
+    const chosen = machines.find((m) => m.key === machine);
+    const place = previewPlace({ choice: r.previewChoice === 'cloud' || r.previewChoice === 'machine' ? r.previewChoice : null, machineKey: machine, machineLabel: chosen?.label ?? 'GitHub', machineStatus: (chosen?.status as MachineStatus | undefined) ?? null });
+    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
@@ -471,6 +480,25 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       if (typeof patch.machine === 'string' && patch.machine.startsWith('machine:') && !detailed.runsWith.machines.some((m) => m.key === patch.machine)) bad('That machine is not on this project.');
       await updateRelease(r.id, { ...(patch.machine !== undefined ? { runsMachine: patch.machine as string } : {}), ...(patch.agent !== undefined ? { runsAgent: patch.agent as string } : {}) });
       return (await detail(r.id)).runsWith;
+    },
+    /** OP #763: where this feature's preview lives. Cloud puts the labels on the feature's pull request, which builds its cloud preview; machine takes the cloud choice off. */
+    setPreviewChoice: async (featureId: number, choice: unknown) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.manage', 'change where a feature preview lives');
+      if (choice !== 'cloud' && choice !== 'machine') bad('Pick the cloud or the machine.');
+      await updateRelease(r.id, { previewChoice: choice as string });
+      const project = await getProject(r.projectId);
+      if (project && r.prNumber && !config.isPreview) {
+        const repo = { owner: project.repoOwner, name: project.repoName };
+        if (choice === 'cloud') {
+          await github.addPullLabel(repo, r.prNumber, GITHUB_PREVIEW_LABEL).catch(() => false);
+          await github.removePullLabel(repo, r.prNumber, PREVIEW_ON_LABEL).catch(() => false);
+          await github.addPullLabel(repo, r.prNumber, PREVIEW_ON_LABEL).catch(() => false);
+        } else {
+          await github.removePullLabel(repo, r.prNumber, GITHUB_PREVIEW_LABEL).catch(() => false);
+        }
+      }
+      return (await detail(r.id)).runsWith.previewPlace;
     },
     /** The project rules: staging and QA (turning staging off turns QA off) and the checks mode. */
     setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; train?: boolean }) => {

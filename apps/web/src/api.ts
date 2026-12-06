@@ -125,6 +125,8 @@ export interface Task {
   checksChoice?: 'full' | 'cheap' | 'none' | null;
   checksMode?: 'full' | 'cheap' | 'none';
   checksChip?: string | null;
+  previewPlaceChoice?: 'cloud' | 'machine' | null;
+  previewPlace?: import('../../api/src/previewplace').PreviewPlace | null;
   hostOffline?: { prompt: string; options: { id: 'github' | 'wait'; label: string }[]; choice: 'github' | 'wait' | null } | null;
   // OP #596: a version failed to start on the preview machine; the person chooses, nothing moves to GitHub without a yes.
   startFailure?: { title: string; why: string; log?: string; note: string; options: { id: 'github' | 'machine' | 'approve'; label: string }[] } | null;
@@ -192,6 +194,7 @@ export interface PlanView {
   total: number;
   suggested: { title: string; brief: string; after: number | null }[];
   spawned?: number[];
+  held?: number;
 }
 
 export interface DiagnosisFix { n: number; title: string; size: string | null; risk: string | null; kind: string | null; text: string }
@@ -398,6 +401,16 @@ export interface UsageReport {
   models?: (UsageRow & { model: string | null; label: string })[];
   note: string;
 }
+export interface UsageSide { tokens: number; costUsd: number }
+export interface UsageCombined { openpocket: UsageSide; outside: UsageSide; total: UsageSide; outsideShare: number | null }
+export interface UsageTagRow { key: string; runs: number; tokens: number; costUsd: number }
+export interface UsageLedger {
+  since: string; jobs: number; minutes: number; wastedMinutes: number;
+  byWorkflowJob: { workflow: string; job: string; jobs: number; minutes: number; wastedMinutes: number }[];
+  byWhy: { why: string; jobs: number; minutes: number }[];
+  byTask: { taskId: number; jobs: number; minutes: number }[];
+  byFeature: { releaseId: number; jobs: number; minutes: number }[];
+}
 export interface UsageLine { runs: number; tokens: number; costUsd: number; minutes?: number }
 
 // What /api/firstrun reports (apps/api/src/firstrun.ts FirstRunState).
@@ -443,6 +456,7 @@ export const api = {
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
   featureTaskAction: (taskId: number, action: 'approve' | 'reject' | 'take-out' | 'put-back' | 'leave', reason?: string) => post(`/tasks/${taskId}/feature/${action}`, { reason }),
   featureMoveTask: (taskId: number, target: { featureId: number } | { newTitle: string }) => post(`/tasks/${taskId}/feature/move`, target),
+  setFeaturePreviewChoice: (id: number, choice: 'cloud' | 'machine') => call<import('../../api/src/previewplace').PreviewPlace>(`/features/${id}/preview-choice`, { method: 'PUT', body: JSON.stringify({ choice }) }),
   setRunsWith: (id: number, patch: { machine?: string; agent?: string }) => call<import('../../api/src/featureapi').RunsWith>(`/features/${id}/runs-with`, { method: 'PUT', body: JSON.stringify(patch) }),
   setFeatureRules: (projectId: number, rules: FeatureRules) => call<{ rules: { useStaging: boolean; requireQa: boolean; checksMode: string } }>(`/projects/${projectId}/feature-rules`, { method: 'PUT', body: JSON.stringify(rules) }),
   orgPolicies: () => call<PolicyState[]>('/orgs/current/policies'),
@@ -467,6 +481,9 @@ export const api = {
   usageLimits: () => call<UsageLimits>('/usage/limits'),
   raiseUsageLimit: (monthlyUsd: number) => call<{ state: UsageLimits; resumed: number }>('/usage/limit', { method: 'POST', body: JSON.stringify({ monthlyUsd }) }),
   usage: () => call<UsageReport>('/usage'),
+  usageCombined: (days = 7) => call<UsageCombined>(`/usage/combined?days=${days}`),
+  usageByTag: (by: 'purpose' | 'provider' | 'task_type' | 'release_id', days = 30) => call<UsageTagRow[]>(`/usage/by-tag?by=${by}&days=${days}`),
+  usageLedger: (days = 7) => call<UsageLedger>(`/usage/ledger?days=${days}`),
   machines: () => call<Machine[]>('/machines'),
   livePreview: (taskId: number) => call<LivePreview>(`/tasks/${taskId}/live-preview`),
   addMachine: (name: string) => call<Pairing>('/machines', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -567,6 +584,7 @@ export const api = {
   setChecksMode: (id: number, mode: 'full' | 'cheap' | 'none' | null) => call<{ text: string }>(`/tasks/${id}/checks-mode`, { method: 'POST', body: JSON.stringify({ mode }) }),
   answerStartFailure: (id: number, choice: 'github' | 'machine' | 'approve') => call<{ text: string }>(`/tasks/${id}/start-failure`, { method: 'POST', body: JSON.stringify({ choice }) }),
   answerHostOffline: (id: number, choice: 'github' | 'wait') => call<{ text: string }>(`/tasks/${id}/host-offline`, { method: 'POST', body: JSON.stringify({ choice }) }),
+  setTaskPreviewPlace: (id: number, choice: 'cloud' | 'machine') => call<{ text: string }>(`/tasks/${id}/preview-place`, { method: 'POST', body: JSON.stringify({ choice }) }),
   setPreviewChoice: (id: number, preview: boolean | null) => call<{ text: string }>(`/tasks/${id}/preview-choice`, { method: 'POST', body: JSON.stringify({ preview }) }),
   rerunPreview: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-preview`, { method: 'POST' }),
   retryStuck: (id: number) => call<{ text: string }>(`/tasks/${id}/${STUCK_ACTION.path}`, { method: 'POST' }),
@@ -601,6 +619,8 @@ export const api = {
   diagnosis: (id: number) => call<DiagnosisView>(`/tasks/${id}/diagnosis`),
   turnDiagnosis: (id: number, fixes: number[], start = false) =>
     call<{ text: string; id: number | null }>(`/tasks/${id}/diagnosis/fix-task`, { method: 'POST', body: JSON.stringify({ fixes, start }) }),
+  donePlanAnswers: (id: number) =>
+    call<{ text: string; answered: number; total: number; held: number }>(`/tasks/${id}/plan/done`, { method: 'POST', body: '{}' }),
   answerPlan: (id: number, question: string, answer: string) =>
     call<{ text: string; answered: number; total: number }>(`/tasks/${id}/plan/answer`, { method: 'POST', body: JSON.stringify({ question, answer }) }),
   spawnFromPlan: (id: number, tasks: { title: string; brief: string; after: number | null }[], mode?: SizeMode, groups?: Milestone[]) =>

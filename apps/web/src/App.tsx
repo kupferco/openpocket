@@ -25,10 +25,12 @@ import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
+import { PREVIEW_PLACE_OFFER, previewPlaceBack, PREVIEW_PLACE_NOT_READY } from '../../api/src/taskrules';
 import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
+import { UsageMeter } from './UsageRings';
 import { bannerLevel, DISMISS_KEY, dismissToken, isDismissed } from './usagedismiss';
 import { MachinesPage } from './Machines';
 import { MachineRunLine, RunLogPage } from './RunLog';
@@ -443,6 +445,21 @@ function StartLog({ log }: { log: string }) {
     <div data-start-log="1">
       <pre className="small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: '40vh', overflow: 'auto' }}>{log}</pre>
       <Btn onClick={() => { void navigator.clipboard?.writeText(log).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy log'}</Btn>
+    </div>
+  );
+}
+// OP #763: where this task's preview is (machine or cloud, with the link), and the one switch. Words: taskrules; decision: previewPlace.
+function PreviewPlaceBox({ task, onDone }: { task: Task; onDone: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const place = task.previewPlace;
+  if (!place || task.needsPreview === false || ['closed', 'merged', 'backlog'].includes(task.state)) return null;
+  const run = (choice: 'cloud' | 'machine') => { setBusy(true); api.setTaskPreviewPlace(task.id, choice).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="preview-place" data-preview-place={place.where} onClick={(e) => e.stopPropagation()}>
+      <b>Preview</b> <span className="muted">· {place.text}</span>{' '}
+      {place.offerCloud && <Btn disabled={busy} onClick={() => run('cloud')}>{PREVIEW_PLACE_OFFER}</Btn>}
+      {place.where === 'cloud' && task.previewPlaceChoice === 'cloud' && <Btn disabled={busy} onClick={() => run('machine')}>{previewPlaceBack('the machine')}</Btn>}{' '}
+      {task.previewUrl ? <a href={task.previewUrl} target="_blank" rel="noreferrer">{task.previewUrl}</a> : <span className="muted small">{PREVIEW_PLACE_NOT_READY}</span>}
     </div>
   );
 }
@@ -1537,6 +1554,14 @@ function PlanPanel({ task, onDone }: { task: Task; onDone: (message: string) => 
           } catch (e) { onDone((e as Error).message); }
         }} />
       ))}
+      {!!view.held && !locked && (
+        <p>
+          <button type="button" className="btn primary" onClick={async () => {
+            try { onDone((await api.donePlanAnswers(task.id)).text); setRev((n) => n + 1); } catch (e) { onDone((e as Error).message); }
+          }}>Done answering ({view.held} held)</button>
+          <span className="muted small"> Answers are saved in one commit, or by themselves after 10 quiet minutes.</span>
+        </p>
+      )}
       {view.total > 0 && left === 0 && !locked && (view.spawned?.length ? <p className="muted" role="status">Tasks created: {taskRange(view.spawned)}</p> : <SplitEditor task={task} view={view} onDone={onDone} />)}
     </div>
   );
@@ -2055,6 +2080,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
           <ProdBatch task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
         </>}
       />
+      <PreviewPlaceBox task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       <FastMode task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       <Accordion title="Preview, pull request and screenshots">
         <ModelLinks task={task} />
@@ -2870,6 +2896,7 @@ function AppInner() {
           </>
         ) : undefined}
         action={tab === 'tasks' ? <button type="button" className="bd-new" data-tour="create" aria-label={onFeatures ? 'New feature' : 'New task'} onClick={() => (onFeatures ? setNewFeature((n) => n + 1) : setNewTask((n) => n + 1))}><Icon n="plus" size={16} /><span className="bd-new-t">{onFeatures ? 'New feature' : 'New task'}</span></button> : undefined}
+        usage={<UsageMeter onOpenPage={() => { setAdminOpen(true); setAdminSection('usage'); setAdminKey((k) => k + 1); go('admin'); }} />}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
       <FeatureNav.Provider value={featureNav}>

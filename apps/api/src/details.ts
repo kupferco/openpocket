@@ -279,7 +279,10 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
   let failed: FailedStep | null = null;
   const errorByRun = new Map<number, string>();
   let logBudget = wanted ? 1 : 3;
-  for (const { run, jobs } of runViews) {
+  for (const { run, jobs: runJobs } of runViews) {
+    // OP #759: the job that failed comes before the ones cancelled because of it, whatever order GitHub lists them in.
+    const jobs = [...runJobs].sort((a, b) => Number(b.conclusion === 'failure') - Number(a.conclusion === 'failure'));
+    const hasFailure = runJobs.some((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out');
     for (const job of jobs) {
       const matches = wanted
         ? String(job.id) === wanted || job.name.toLowerCase().includes(wanted) || job.steps.some((s) => s.name.toLowerCase().includes(wanted))
@@ -296,7 +299,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
       const t = tailLog(raw);
       if (!errorByRun.has(run.id) && t.errors.length) errorByRun.set(run.id, keyError(t.errors));
       if (!errorLine && t.errors.length) errorLine = keyError(t.errors);
-      if (!failed && !wanted) failed = { step: step?.name ?? job.name, error: keyError(t.errors), runUrl: run.html_url, cancelled: run.conclusion === 'cancelled', commands: ownerCommands(raw), conclusion: [step?.conclusion, job.conclusion, run.conclusion].find((c) => c === 'timed_out') ?? job.conclusion, seconds: job.seconds };
+      if (!failed && !wanted) failed = { step: step?.name ?? job.name, error: keyError(t.errors), runUrl: run.html_url, cancelled: run.conclusion === 'cancelled' && !hasFailure, commands: ownerCommands(raw), conclusion: [step?.conclusion, job.conclusion, run.conclusion].find((c) => c === 'timed_out') ?? job.conclusion, seconds: job.seconds };
       logs.push({ header, text: t.text || '(empty log)' });
     }
   }

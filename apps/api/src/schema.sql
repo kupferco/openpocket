@@ -1734,4 +1734,62 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS preview_choice TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+-- OP #763: where a task's preview lives, chosen by the owner: cloud or machine (null follows the machine that serves the project).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_place_choice TEXT CHECK (preview_place_choice IN ('cloud','machine'));
+
+-- Actions ledger (OP #716, part 1 of plan #701; actionsledger.ts): one row per JOB of every run of an onboarded repo, with the
+-- minutes it bills (wall time rounded up to a minute), the task and feature it belongs to and why the run happened.
+CREATE TABLE IF NOT EXISTS actions_jobs (
+  job_id      BIGINT PRIMARY KEY,
+  run_id      BIGINT NOT NULL,
+  project_id  BIGINT NOT NULL,
+  workflow    TEXT NOT NULL DEFAULT '',
+  job_name    TEXT NOT NULL DEFAULT '',
+  event       TEXT,
+  branch      TEXT,
+  pr_number   INTEGER,
+  task_id     BIGINT,
+  release_id  BIGINT,
+  started_at  TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  conclusion  TEXT,
+  minutes     INTEGER NOT NULL DEFAULT 0,
+  runner      TEXT,
+  why         TEXT NOT NULL DEFAULT 'other',
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS actions_jobs_day ON actions_jobs (started_at, project_id);
+CREATE INDEX IF NOT EXISTS actions_jobs_task ON actions_jobs (task_id);
+CREATE INDEX IF NOT EXISTS actions_jobs_run ON actions_jobs (run_id);
+
+-- Usage tags (OP #716): what each coding run was for, provider-neutral (anthropic, xai, openai, google ...), and the feature and task type.
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS provider TEXT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS release_id BIGINT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS task_type TEXT;
+
+-- Usage outside OpenPocket (OP #716; ccusage.ts): Claude Code on the owner's Mac, read by `ccusage daily --json`. One row per source and day;
+-- a re-read replaces the day. It cross-checks run_usage and completes the "how much is left in total" view.
+CREATE TABLE IF NOT EXISTS outside_usage (
+  source        TEXT NOT NULL,
+  day           DATE NOT NULL,
+  input_tokens  BIGINT NOT NULL DEFAULT 0,
+  output_tokens BIGINT NOT NULL DEFAULT 0,
+  cache_read_tokens  BIGINT NOT NULL DEFAULT 0,
+  cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+  cost_usd      NUMERIC(10,4) NOT NULL DEFAULT 0,
+  models        TEXT[] NOT NULL DEFAULT '{}',
+  recorded_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (source, day)
+);
+
+-- Plan answers held until "Done answering" (OP #718): one row per task and question; committed in one commit, or after 10 quiet minutes.
+CREATE TABLE IF NOT EXISTS plan_pending_answers (
+  task_id     BIGINT NOT NULL,
+  question_id TEXT NOT NULL,
+  answer      TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (task_id, question_id)
+);

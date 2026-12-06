@@ -393,6 +393,23 @@ admin.get('/usage/limits', async (_req, res) => {
   }
 });
 
+// OP #716: the Actions job ledger (minutes per workflow and job, reason, task, feature), usage by tag, and OpenPocket + outside usage.
+admin.get('/usage/ledger', async (req, res) => {
+  try { res.json(await S(res).usage.ledger(Number(req.query.days) || 30)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+admin.get('/usage/by-tag', async (req, res) => {
+  const by = String(req.query.by ?? 'purpose');
+  if (by !== 'purpose' && by !== 'provider' && by !== 'task_type' && by !== 'release_id') return void res.status(400).json({ error: 'by must be purpose, provider, task_type or release_id' });
+  try { res.json(await S(res).usage.byTag(by, Number(req.query.days) || 30)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+admin.get('/usage/combined', async (req, res) => {
+  try { res.json(await S(res).usage.combined(Number(req.query.days) || 7)); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+// Body: the JSON of `ccusage daily --json`, optional ?source=<machine name>.
+admin.post('/usage/outside', async (req, res) => {
+  try { res.json({ days: await S(res).usage.saveOutside(String(req.query.source ?? 'ccusage'), req.body) }); } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+});
+
 // Preview runs and Actions minutes the "previews only for visual changes" rule saves per week, from history (#392).
 admin.get('/usage/preview-savings', async (_req, res) => {
   try {
@@ -1003,6 +1020,7 @@ admin.post('/tasks/:id/preview-choice', act(async (id, body, sc) => ({ text: awa
 // Fast mode (OP #557): the task's checks choice { mode: 'full' | 'cheap' | 'none' | null } and the answer to the offline-machine prompt { choice: 'github' | 'wait' }.
 admin.post('/tasks/:id/checks-mode', act(async (id, body, sc) => ({ text: await sc.svc.setChecksChoice(id, body.mode ?? null) })));
 admin.post('/tasks/:id/start-failure', act(async (id, body, sc) => ({ text: await sc.svc.answerStartFailure(id, body.choice) })));
+admin.post('/tasks/:id/preview-place', act(async (id, body, sc) => ({ text: await sc.svc.setTaskPreviewPlace(id, body.choice) })));
 admin.post('/tasks/:id/host-offline', act(async (id, body, sc) => ({ text: await sc.svc.answerHostOffline(id, body.choice) })));
 admin.post('/tasks/:id/full-check', act(async (id, _body, sc) => ({ text: await sc.svc.requestFullCheck(id) })));
 admin.post('/tasks/:id/stop-deploy', act(async (id, _body, sc) => ({ text: await sc.svc.stopDeploy(id) })));
@@ -1071,6 +1089,7 @@ admin.post('/tasks/:id/plan/answer', act(async (id, body, sc) => {
   if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Bad answer');
   return await sc.svc.answerPlanQuestion(id, parsed.data.question, parsed.data.answer);
 }));
+admin.post('/tasks/:id/plan/done', act(async (id, _body, sc) => await sc.svc.commitPlanAnswers(id)));
 admin.post('/tasks/:id/plan/spawn', act(async (id, body, sc) => {
   const parsed = z.object({ tasks: z.array(z.object({ title: z.string(), brief: z.string(), after: z.number().int().nullable().optional() })), mode: z.enum(['chain', 'one_task', 'milestones', 'computer']).optional(), groups: z.array(z.object({ title: z.string(), steps: z.array(z.number().int()) })).optional(), replace: z.array(z.number().int()).optional() }).safeParse(body);
   if (!parsed.success) throw new Error('Expected { tasks: [{ title, brief, after }], mode?, groups?, replace? }');
@@ -1358,6 +1377,7 @@ admin.get('/features/:id', async (req, res) => {
 });
 admin.post('/features/:id/tasks', actFeature(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
 admin.post('/features/:id/move', actFeature(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
+admin.put('/features/:id/preview-choice', actFeature(async (id, body, sc) => sc.features.setPreviewChoice(id, body.choice)));
 admin.put('/features/:id/runs-with', actFeature(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
 admin.delete('/features/:id', actFeature(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
 admin.post('/features/:id/bring-in-main', actFeature(async (id, _b, sc) => ({ text: await sc.features.bringInMain(id) })));

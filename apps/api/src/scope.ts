@@ -47,6 +47,10 @@ import { teamFor } from './teamapi.js';
 import { can, type Action } from './permissions.js';
 import { getLimits, monthlyStatus, setLimits } from './userlimitsdb.js';
 import { previewSavings } from './previewrule.js';
+import { ledgerBaseline } from './repos/actions.js';
+import { usageByTag } from './repos/usage.js';
+import { outsideSince, saveOutsideUsage } from './repos/outsideusage.js';
+import { combineUsage, parseCcusageDaily } from './ccusage.js';
 import * as sketches from './sketch.js';
 import * as github from './github.js';
 import { dropProjectKey } from './enginewire.js';
@@ -56,6 +60,7 @@ import { HOBBY_NOTICE, checkPreview, connectVercel, linkProject } from './vercel
 import { linkProjectRow, vercelDeps } from './vercelwire.js';
 import { type JitState, type Moment, type Provider } from './justintime.js';
 import { setChecksChoice, answerHostOffline, answerStartFailure } from './fastmodewire.js';
+import { setTaskPreviewPlace } from './previewplacewire.js';
 import { listUntracked, trackUntracked, closeUntracked, previewUntracked } from './untrackedwire.js';
 import { setUntrackedPreview } from './repos/untracked.js';
 import { connectNeon, detectNeedsDatabase, setupDatabase, NEON_KEYS_URL } from './neonconnect.js';
@@ -415,6 +420,25 @@ export function scope(userId: number, orgId?: number) {
         if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
         return usageState();
       },
+      // OP #716: the Actions job ledger baseline, usage by tag, and OpenPocket plus outside (ccusage) usage in total.
+      ledger: async (days = 30) => {
+        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
+        return ledgerBaseline(new Date(Date.now() - Math.min(Math.max(days, 1), 120) * 86400000));
+      },
+      byTag: async (by: 'purpose' | 'provider' | 'task_type' | 'release_id', days = 30) => {
+        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
+        return usageByTag(by, new Date(Date.now() - Math.min(Math.max(days, 1), 120) * 86400000));
+      },
+      combined: async (days = 7) => {
+        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
+        const since = new Date(Date.now() - Math.min(Math.max(days, 1), 120) * 86400000);
+        const op = await usageTotals({ since });
+        return combineUsage({ tokens: op.inputTokens + op.outputTokens + op.cacheReadTokens + op.cacheWriteTokens, costUsd: op.costUsd }, await outsideSince(since));
+      },
+      saveOutside: async (source: string, raw: unknown) => {
+        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
+        return saveOutsideUsage(source.slice(0, 60) || 'ccusage', parseCcusageDaily(raw));
+      },
       previewSavings: async () => {
         if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
         const { rows } = await pool.query<{ id: number; created_at: Date }>(`SELECT id, created_at FROM tasks WHERE created_at > now() - interval '12 weeks' AND task_type = 'change' AND pr_number IS NOT NULL ORDER BY id`);
@@ -632,6 +656,7 @@ export function scope(userId: number, orgId?: number) {
       setChecksChoice: byTask(setChecksChoice),
       answerHostOffline: byTask(answerHostOffline),
       answerStartFailure: byTask(answerStartFailure),
+      setTaskPreviewPlace: byTask(setTaskPreviewPlace),
       markLive: byTask(service.markLive),
       stopDeploy: byTask(service.stopDeploy),
       retryStuck: byTask(service.retryStuck),
@@ -643,6 +668,7 @@ export function scope(userId: number, orgId?: number) {
       diagnosisView: byTask(service.diagnosisView),
       turnDiagnosisIntoTask: byTask(service.turnDiagnosisIntoTask),
       answerPlanQuestion: byTask(service.answerPlanQuestion),
+      commitPlanAnswers: byTask(service.commitPlanAnswers),
       spawnTasksFromPlan: byTask(service.spawnTasksFromPlan),
       computerPushed: byTask(service.computerPushed),
       // Reports from a project's own pipeline: the project is this user's by construction (see `forRepo`).
