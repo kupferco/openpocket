@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { conclusionFromJobs, summarizeRuns, failedRunIds } from './github.js';
+import { failedJobName, conclusionFromJobs, summarizeRuns, failedRunIds } from './github.js';
 
 const root = new URL('../../../', import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
@@ -53,4 +53,11 @@ test('a run settled as failed is reported Failed (not cancelled) by the checks s
   assert.deepEqual(failedRunIds([settled]), [7]);
   // unsettled it would have been a cancelled run, which is what this change prevents
   assert.equal(summarizeRuns([{ ...run, conclusion: 'cancelled' }]).deploy, 'cancelled');
+});
+
+test('the failing job is named on the board, not the run', () => {
+  const jobs = [{ name: 'browser', conclusion: 'cancelled' }, { name: 'unit tests', conclusion: 'failure' }];
+  assert.equal(failedJobName(jobs), 'unit tests');
+  const run = { id: 7, name: 'Deploy', path: '.github/workflows/deploy.yml', status: 'completed', created_at: '2026-12-06T10:00:00Z' };
+  assert.deepEqual(summarizeRuns([{ ...run, conclusion: 'failure', failedJob: 'unit tests' }]).failed, ['unit tests']);
 });
