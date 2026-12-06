@@ -40,19 +40,14 @@ test('plan and document commits start no checks; code stays fail-closed', () => 
   assert.equal(changesOnlyDocs([]), false);
   assert.equal(changesOnlyDocs(null), false);
 });
-test('workflows use the same docs-only list and gate checks on it', () => {
+test('OP #759: workflows no longer gate checks on a docs-only list', () => {
   for (const f of ['../../../.github/workflows/deploy.yml', '../../../templates/deploy-cloudrun.yml']) {
     const y = readFileSync(new URL(f, import.meta.url), 'utf8');
-    assert.ok(y.includes(`${DOC_ONLY_CASE}) ;;`), `${f} case list`);
-    if (f.includes('templates')) {
-      assert.match(y, /check:\n\s+needs: changes\n(\s+#.*\n)?\s+if: .*needs\.changes\.outputs\.code == 'true'/, f);
-      assert.match(y, /code=true\n/, f);
-    } else {
-      // OP #628: the gate is a step of `check`, not a job of its own (a job bills a whole minute for two seconds).
-      assert.ok(!/^  (changes|visual):/m.test(y), `${f}: no separate gate jobs`);
-      assert.match(y, /needs: check\n\s+if: .*needs\.check\.outputs\.visual == 'true'/, f);
-    }
+    assert.ok(!y.includes(`${DOC_ONLY_CASE}) ;;`), `${f} has no docs-only case list`);
+    assert.ok(!/^  changes:/m.test(y), `${f}: no docs gate job`);
   }
+  const y = readFileSync(new URL('../../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
+  assert.match(y, /needs: check\n\s+if: .*needs\.check\.outputs\.visual == 'true'/);
 });
 
 import { guessPreview, previewOffReason, PREVIEW_OFF_TEXT } from './previewrule.js';

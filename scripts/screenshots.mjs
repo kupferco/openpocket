@@ -128,7 +128,8 @@ const STATES = {
     default: async () => {},
     'preview-host': async (p) => { const l = p.getByRole('list', { name: 'Versions running here' }).first(); await l.waitFor(); await l.scrollIntoViewIfNeeded(); await p.addStyleTag({ content: FREEZE }); },
   },
-  usage: { default: async () => {} },
+  // #717: the top-bar usage circles and the table they open.
+  usage: { default: async () => {}, table: async (p) => { await p.locator('[data-usage-meter]').click(); await p.locator('[data-usage-table]').waitFor(); await p.addStyleTag({ content: FREEZE }); } },
   // #446: sizing defaults and the per-project override.
   settings: { default: async () => {} },
   'org-settings': { default: async () => {} },
