@@ -1038,6 +1038,7 @@ admin.post('/tasks/:id/preview-choice', act(async (id, body, sc) => ({ text: awa
 // Fast mode (OP #557): the task's checks choice { mode: 'full' | 'cheap' | 'none' | null } and the answer to the offline-machine prompt { choice: 'github' | 'wait' }.
 admin.post('/tasks/:id/checks-mode', act(async (id, body, sc) => ({ text: await sc.svc.setChecksChoice(id, body.mode ?? null) })));
 admin.post('/tasks/:id/start-failure', act(async (id, body, sc) => ({ text: await sc.svc.answerStartFailure(id, body.choice) })));
+admin.post('/tasks/:id/preview-place', act(async (id, body, sc) => ({ text: await sc.svc.setTaskPreviewPlace(id, body.choice) })));
 admin.post('/tasks/:id/host-offline', act(async (id, body, sc) => ({ text: await sc.svc.answerHostOffline(id, body.choice) })));
 admin.post('/tasks/:id/full-check', act(async (id, _body, sc) => ({ text: await sc.svc.requestFullCheck(id) })));
 admin.post('/tasks/:id/stop-deploy', act(async (id, _body, sc) => ({ text: await sc.svc.stopDeploy(id) })));
@@ -1394,8 +1395,10 @@ admin.get('/features/:id', async (req, res) => {
 });
 admin.post('/features/:id/tasks', actFeature(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
 admin.post('/features/:id/move', actFeature(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
+admin.put('/features/:id/preview-choice', actFeature(async (id, body, sc) => sc.features.setPreviewChoice(id, body.choice)));
 admin.put('/features/:id/runs-with', actFeature(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
 admin.delete('/features/:id', actFeature(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
+admin.post('/features/:id/bring-in-main', actFeature(async (id, _b, sc) => ({ text: await sc.features.bringInMain(id) })));
 admin.post('/features/:id/stop-checks', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopChecks(id) })));
 admin.post('/features/:id/stop-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.stopDeploy(id) })));
 admin.post('/features/:id/retry-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
@@ -1405,7 +1408,7 @@ admin.post('/features/:id/rename', actFeature(async (id, body, sc) => ({ text: a
 admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.
 admin.get('/tasks/:id/feature', act(async (id, _b, sc) => sc.features.ofTask(id)));
-admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ text: await sc.features.approve(id, reasonOf(body)) })));
+admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ ...(await sc.features.approve(id, reasonOf(body))) })));
 admin.post('/tasks/:id/feature/reject', act(async (id, body, sc) => ({ text: await sc.features.reject(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/take-out', act(async (id, body, sc) => ({ text: await sc.features.takeOut(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/put-back', act(async (id, _b, sc) => ({ text: await sc.features.putBack(id) })));

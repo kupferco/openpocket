@@ -60,6 +60,7 @@ import { HOBBY_NOTICE, checkPreview, connectVercel, linkProject } from './vercel
 import { linkProjectRow, vercelDeps } from './vercelwire.js';
 import { type JitState, type Moment, type Provider } from './justintime.js';
 import { setChecksChoice, answerHostOffline, answerStartFailure } from './fastmodewire.js';
+import { setTaskPreviewPlace } from './previewplacewire.js';
 import { listUntracked, trackUntracked, closeUntracked, previewUntracked } from './untrackedwire.js';
 import { setUntrackedPreview } from './repos/untracked.js';
 import { connectNeon, detectNeedsDatabase, setupDatabase, NEON_KEYS_URL } from './neonconnect.js';
@@ -655,6 +656,7 @@ export function scope(userId: number, orgId?: number) {
       setChecksChoice: byTask(setChecksChoice),
       answerHostOffline: byTask(answerHostOffline),
       answerStartFailure: byTask(answerStartFailure),
+      setTaskPreviewPlace: byTask(setTaskPreviewPlace),
       markLive: byTask(service.markLive),
       stopDeploy: byTask(service.stopDeploy),
       retryStuck: byTask(service.retryStuck),

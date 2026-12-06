@@ -1,9 +1,10 @@
 import { idRef } from './taskref.js';
-import { holdsFiles, effectiveFiles, overlapsOf, workingOn, type Overlap } from './filetrack.js';
+import { holdsFiles, effectiveFiles, cleanPaths, workingOn } from './filetrack.js';
+import { overlapsOf, type Overlap } from './conflictengine.js';
 import { overlapNote } from './overlap.js';
 import { isRunning, overlapTiming } from './filemeasure.js';
 import { listTasks, updateTask, type Task } from './repos/tasks.js';
-import { listTaskFiles, trackedFiles } from './repos/taskfiles.js';
+import { listTaskFiles, syncPrFiles, trackedFiles } from './repos/taskfiles.js';
 import { recordOverlap, reportedTaskIds } from './repos/filemeasures.js';
 
 // Connects the file tracking rules to the tasks. Warn only: the note is written on the task, nothing waits or stops.
@@ -18,6 +19,7 @@ async function others(task: Task): Promise<{ list: Task[]; files: Map<number, st
 // `prPaths` are the PR's files when just read; used only when the task reported nothing (null: the stored round files).
 export async function overlapFor(task: Task, prPaths: string[] | null): Promise<string | null> {
   if (!holdsFiles(task)) return null;
+  if (prPaths) await syncPrFiles(task.id, cleanPaths(prPaths).paths).catch((err) => console.warn('pr files not stored', err));
   const mine = prPaths ? effectiveFiles(await listTaskFiles(task.id), prPaths).paths : ((await trackedFiles([task.id])).get(task.id) ?? []);
   if (!mine.length) return null;
   const o = await others(task);

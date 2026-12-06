@@ -2,8 +2,8 @@ import { idRef , missingTask } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
-import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, projectsWithOpenReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
+import { releaseLive, startWaitingFeatures, bringInForReady, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
@@ -79,10 +79,11 @@ import { computerPrBody, computerPrompt, hasPushedWork, stepSummaries, switchRep
 import { addEffort, estimateEffort, levelOf, measureRun } from './effort.js';
 import { chooseCoder, costOf, isCoder, OLD_WORKFLOW_NO_GROK, type CoderChoice } from './coder.js';
 import { defaultSettings } from './settings.js';
+import { detachClosedTask } from './boardcleanup.js';
 import { judgeRun } from './stuckrun.js';
 import { projectRunLimits, runCaps, loopWarning } from './runlimits.js';
 import { checkTitle, renamedLine } from './rename.js';
-import { autopilotCounts, autopilotRunsToday, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
+import { autopilotCounts, autopilotRunsToday, recentRunDurations, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
 import { chooseRunModel, runModelId, type RunModel } from './models.js';
 import { featureModel } from './featureruns.js';
 import { aiSyncNote, trimHunks, conflictWithNote } from './conflicts.js';
@@ -101,8 +102,12 @@ import { planAnswersDue, planAnswersMessage } from './planbatch.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
 import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
+import { startVerdict } from './conflictenginewire.js';
+import { trackedFiles } from './repos/taskfiles.js';
+import { notReportedText } from './conflictengine.js';
 import { redact } from './redact.js';
 import { mergeSubject, prefixTitle } from './tasktitle.js';
+import { taskRunName } from './runnames.js';
 import { mergeCloseBlocker, openQuestions } from './mergeclose.js';
 import { diffTrain } from './prodinvariant.js';
 import { batchHandler, batchJobKey, boardTask, enqueueTick, finishDeploy as finishTrainDeploy, leaveTrain, LIVE_MEMBER, type Batch, type CheckRead, type Member, type TrainEvent } from './prodtrain.js';
@@ -279,7 +284,8 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
   }
   const inputs: Record<string, string> = {
     task_id: String(task.id),
-    title: task.title.slice(0, 100),
+    // The run's name on the Actions page (runnames.ts): kind, human ref, title. The workflow's run-name is this input as it is.
+    title: taskRunName(task.ref || idRef(task.id), task.title.slice(0, 100), { followUp: op === 'continue' }),
     branch: task.branch,
     brief: text,
     web_tools: project.webSearch ? 'true' : 'false',
@@ -539,10 +545,22 @@ async function applyOneAtATime(project: Project, taskId: number, own: Dep[]): Pr
   const exclusive = task.exclusive || (!task.exclusiveOff && !task.isComputer && task.taskType !== 'planning' && briefSaysExclusive(task.plan));
   const peers = peersOf(await listTasks({ projectId: project.id, limit: 500 }));
   const auto = autoWait({ id: taskId, kind: task.kind, kindAlso: task.kindAlso, exclusive }, peers);
-  const deps = mergeDeps(own, auto.deps);
-  const reason = auto.deps.length ? auto.reason : null;
+  // OP #756: the conflict engine holds a task while an earlier task of its feature is active on the same file.
+  let fileHold: Dep[] = [];
+  let fileReason: string | null = null;
+  let fileNotice: string | null = null;
+  if (!auto.deps.length) {
+    const ready = new Set(peers.filter((p) => p.ready).map((p) => p.id));
+    const v = await startVerdict(task, ready).catch((err) => { console.warn('conflict engine failed', err); return null; });
+    if (v?.verdict.kind === 'hold') {
+      fileHold = v.verdict.until.map((id) => ({ taskId: id, criterion: 'after_merged' as const, auto: true, hold: 'files' as const }));
+      fileReason = v.verdict.reason;
+    } else if (v) fileNotice = notReportedText(v.verdict);
+  }
+  const deps = mergeDeps(mergeDeps(own, auto.deps), fileHold);
+  const reason = auto.deps.length ? auto.reason : fileReason;
   await updateTask(taskId, { exclusive, dependsOn: deps, waitReason: reason });
-  return { deps, reason, notice: auto.notice ?? null };
+  return { deps, reason, notice: auto.notice ?? fileNotice };
 }
 
 // An Awaiting task is "ready" (about to start) when every dependency it has is Live.
@@ -662,6 +680,8 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
   const project = (await getProject(task.projectId))!;
   if (task.deployAfter) return checkDeployAfter(task, project);
   if (task.sendAfter) return checkSendAfter(task, project);
+  await dropEndedFileHolds(task);
+  if (!task.dependsOn.length) return (await releaseAwaiting(task, project, null)) ? 'started' : 'gone';
   const results = await Promise.all(
     task.dependsOn.map(async (d) => {
       const b = await getTask(d.taskId);
@@ -690,6 +710,21 @@ async function checkAwaitingTask(taskId: number): Promise<'started' | 'waiting' 
   // Across repos "ready" only means the preview is ready: there is no branch to build on.
   const ready = results.find((x) => x.d.criterion === 'after_ready' && !(x.b!.state === 'merged') && x.b!.projectId === task.projectId);
   return (await releaseAwaiting(task, project, ready?.b?.branch ?? null)) ? 'started' : 'gone';
+}
+
+// OP #756: a hold by the conflict engine is not a dependency the owner has to fix. When the task it waits for is closed, failed,
+// paused, archived or gone, the hold simply ends (the other dependencies stay). Mutates `task.dependsOn` for the caller.
+async function dropEndedFileHolds(task: Task): Promise<void> {
+  const holds = task.dependsOn.filter((d) => d.hold === 'files');
+  if (!holds.length) return;
+  const gone = new Set<number>();
+  for (const d of holds) {
+    const b = await getTask(d.taskId);
+    if (!b || ['closed', 'failed', 'no_changes', 'stopped'].includes(b.state) || b.archiveOverride === 'archived') gone.add(d.taskId);
+  }
+  if (!gone.size) return;
+  task.dependsOn = task.dependsOn.filter((d) => !(d.hold === 'files' && gone.has(d.taskId)));
+  await updateTask(task.id, { dependsOn: task.dependsOn, waitReason: task.dependsOn.some((d) => d.hold === 'files') ? task.waitReason : null });
 }
 
 async function releaseAwaiting(task: Task, project: Project, base: string | null): Promise<boolean> {
@@ -1294,7 +1329,7 @@ async function noteFailure(task: Task, project: Project, conflicts: boolean): Pr
       const files = await prFilePaths({ owner: project.repoOwner, name: project.repoName }, task.prNumber);
       await recordConflict(task.id, files, 'open');
       const others = (await listTasks({ projectId: project.id, limit: 60 })).filter((o) => o.id !== task.id && ['merged', 'on_staging', 'pr_open', 'preview_ready', 'working', 'queued', 'prod_queued'].includes(o.state));
-      const theirs = await latestFiles(others.map((o) => o.id));
+      const theirs = await trackedFiles(others.map((o) => o.id));
       await updateTask(task.id, { conflictWith: conflictWithNote(files, others.map((o) => ({ id: o.id, files: theirs.get(o.id) ?? [], state: o.state }))) });
     }
     if (task.failure?.kind !== 'conflict') await recordFailure(task, { step: 'Merge with main', error: 'Merge conflicts with main', kind: 'conflict', conflicts: true, runUrl: task.prUrl ?? '' });
@@ -3453,12 +3488,17 @@ export async function healProdLocks(): Promise<number> {
         }
       }
       const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
-      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active });
+      const commitRuns = !run && !later && r.deploySha ? (await github.runsForSha(repo, r.deploySha).catch(() => null))?.length ?? null : null;
+      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active, commitRuns });
       if (d.action === 'wait') {
         // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
         const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';
         if (r.prodState !== ps) await updateFeature(r.id, { prodState: ps });
       } else if (d.action === 'live') { await releaseLive(r.id); healed++; }
+      else if (d.action === 'nothing') {
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
+        await releaseLive(r.id); healed++;
+      }
       else if (d.action === 'failed' && run && run.conclusion === 'failure' && !(await listFeatureEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE))) {
         // OP #669: a failed deploy gets one automatic re-run of its failed jobs (hiccups); the feature stays out and the sweep reads the new attempt.
         if (await github.rerunFailedJobs(repo, run.id).catch(() => false)) {
@@ -3484,6 +3524,10 @@ export async function healProdLocks(): Promise<number> {
   // OP #669: features that asked to go out and are waiting (checks, an earlier feature) are sent on by the sweep too.
   for (const projectId of await projectsWithQueuedReleases()) {
     try { if ((await startWaitingFeatures(projectId)).length) healed++; } catch (err) { console.error(`prod lock: queue of project ${projectId} could not start`, err); }
+  }
+  // OP #757: a feature that is ready to go out gets main brought in early when main changed files it also changes.
+  for (const projectId of await projectsWithOpenReleases()) {
+    try { if ((await bringInForReady(projectId)).length) healed++; } catch (err) { console.error(`bring in main: project ${projectId} could not be checked`, err); }
   }
   return healed;
 }
@@ -3611,15 +3655,18 @@ export async function closeTask(taskId: number, confirmOpen = false): Promise<st
   if (task.state === 'backlog' && task.backlogPrevState) throw new Error(`${task.ref} is parked in the backlog with its work. Bring it back first, or archive it.`);
   if (task.state === 'backlog') {
     await updateTask(task.id, { state: 'closed', lastNote: 'Removed from the backlog, never started' });
+    await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Removed from the backlog without starting', outcome: 'stopped' });
     return `Removed "${task.title}" from the backlog. Nothing was run or deployed.`;
   }
   if (task.state === 'awaiting' && !task.schedulePrevState) {
     await updateTask(task.id, { state: 'closed', lastNote: 'Closed while awaiting, never started', depBlock: null });
+    await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without starting', outcome: 'stopped', detail: `Was waiting for ${depsText(task.dependsOn)}` });
     return `Closed "${task.title}" without starting it. Nothing was run or deployed.`;
   }
   await updateTask(task.id, { state: 'closed', lastNote: 'Pull request closed without merging; branch kept', runActive: false, schedulePrevState: null, scheduleInstruction: null });
+  await detachClosedTask(task.id);
   await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without merging', outcome: 'stopped', detail: `Branch ${task.branch} kept` });
   return (
     `Closed "${task.title}"${pr ? ` (pull request #${pr.number})` : ''} without merging` +
@@ -3648,7 +3695,7 @@ export async function archiveClosedTasks(): Promise<number[]> {
       }
       if (pr && pr.state === 'open') continue; // reopened: refresh will pick it up
       await setArchive(t.id, 'archived', CLOSED_UNMERGED_REASON);
-      await addRound({ taskId: t.id, kind: 'archive', brief: `Archived automatically: ${CLOSED_UNMERGED_REASON}`, outcome: 'done', detail: `Reason: ${CLOSED_UNMERGED_REASON}` });
+      await addRound({ taskId: t.id, kind: 'archive', brief: `Closed automatically: ${CLOSED_UNMERGED_REASON}`, outcome: 'done', detail: `Reason: ${CLOSED_UNMERGED_REASON}` });
       out.push(t.id);
     } catch (err) {
       console.error(`auto-archive of closed task ${t.id} failed`, err);
@@ -3665,6 +3712,7 @@ export async function archiveTask(taskId: number, reason?: string | null): Promi
   const warn = mergedNotLive(task);
   const why = reason?.trim().slice(0, 500) || null;
   await setArchive(taskId, 'archived', why);
+  await detachClosedTask(taskId);
   const details = [
     why && `Reason: ${why}`,
     warn && `Archived while merged but not live in production yet (${task.prodState ?? 'deploying'})`,
@@ -4160,6 +4208,17 @@ export async function requestGithubPreview(taskId: number): Promise<string> {
   }
   await updateTask(task.id, { previewHostNote: 'The preview is being built on GitHub, as you chose', lastNote: 'Preview requested on GitHub after the machine failed to start it' });
   return 'The preview is being built on GitHub. I will tell you when it is ready.';
+}
+
+// OP #763: the owner moved the preview back to the machine. The override label comes off; the pipeline reads that label event as
+// "delete this preview's cloud service and database" (the `preview-cleanup` job), and builds nothing while a machine serves the project.
+export async function dropGithubPreview(taskId: number): Promise<string> {
+  const { task, project } = await loadTask(taskId);
+  if (config.isPreview) return 'The preview is not built here: this is a test copy of OpenPocket.';
+  const pr = await github.findPull(repoOf(project), task.branch);
+  if (pr && pr.state === 'open') await github.removePullLabel(repoOf(project), pr.number, GITHUB_PREVIEW_LABEL).catch(() => false);
+  await updateTask(task.id, { previewHostNote: null, lastNote: 'Preview moved back to the machine; the cloud preview is being deleted' });
+  return 'The cloud preview is being deleted. The preview is on the machine again.';
 }
 
 // Re-runs the failed production deploy of a merged task (the failed jobs, or the whole run when it

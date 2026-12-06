@@ -4,6 +4,8 @@ import { config } from './config.js';
 import { WORKFLOW_FILE } from './onboard.js';
 import { LEGACY_WORKFLOW_FILE } from './legacy.js';
 import { titleIsTask } from './tasktitle.js';
+import { runIsTaskRef } from './runnames.js';
+import { idRef } from './taskref.js';
 import { SPECIFIC_ERROR } from './failure.js';
 
 // Everything behind `task_details`: the PR, the Actions runs with their steps,
@@ -242,7 +244,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
   const seen = new Set<number>();
   const one = opts.runId ? await getJson<RawRun>(`/actions/runs/${opts.runId}`) : null;
   const runs = one ? [one] : [
-    ...(dispatched?.workflow_runs ?? []).filter((r) => titleIsTask(r.display_title, task.id)),
+    ...(dispatched?.workflow_runs ?? []).filter((r) => titleIsTask(r.display_title, task.id) || runIsTaskRef(r.display_title, idRef(task.id))),
     ...(branchRuns?.workflow_runs ?? []),
   ]
     .filter((r) => !seen.has(r.id) && seen.add(r.id))

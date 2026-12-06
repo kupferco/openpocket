@@ -65,13 +65,6 @@ export function relativeTo(root: string, file: string): string | null {
   return file.startsWith(r + '/') ? file.slice(r.length + 1) : null;
 }
 
-// Two paths touch the same place only when they are the same file. A folder entry (old rows, "dir/") never overlaps
-// anything: it is a guess, not a file (OP #693 D).
-export function pathsOverlap(a: string, b: string): boolean {
-  if (a.endsWith('/') || b.endsWith('/')) return false;
-  return a === b;
-}
-
 // The never-mechanical list (schema, migrations, auth, secrets, deploy config) stays fixed in code for now: the same
 // list the resolver uses (neverauto.ts). Later it moves into the business rules table or the project contract.
 export function neverMechanical(path: string): string | null {
@@ -107,20 +100,6 @@ export function effectiveFiles(rows: FileRow[], prFiles: string[] | null | undef
   const pr = cleanPaths(prFiles ?? []).paths;
   if (live.length) return { paths: [...new Set([...live.map((r) => r.path), ...pr])], from: 'reported' };
   return pr.length ? { paths: pr, from: 'pr' } : { paths: [], from: 'none' };
-}
-
-export interface TrackedTask { id: number; files: string[] }
-export interface Overlap { taskId: number; shared: string[] }
-
-// Other tasks that share files with `mine`, lowest task number first. A path in `shared` is the one of `mine`.
-export function overlapsOf(mine: string[], others: TrackedTask[]): Overlap[] {
-  if (!mine.length) return [];
-  const out: Overlap[] = [];
-  for (const o of others) {
-    const shared = mine.filter((m) => o.files.some((f) => pathsOverlap(m, f)));
-    if (shared.length) out.push({ taskId: o.id, shared });
-  }
-  return out.sort((a, b) => a.taskId - b.taskId);
 }
 
 // The "Working on" line for later display work: first five files and "and N more".

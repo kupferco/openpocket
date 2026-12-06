@@ -89,6 +89,19 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     assert.ok((await eng.putBackIn(t2, actor)).ok);
     assert.ok((await eng.approveIntoFeature(t2, actor, deps)).ok);
 
+    // OP #762: approving a task that conflicts merges nothing, starts the resolver and says so plainly (a result, never a live Approve)
+    const t5 = await mk('five');
+    assert.ok((await eng.addTask(A.id, t5, actor)).ok);
+    const realMerge = git.mergePull;
+    git.mergePull = async () => ({ ok: false, conflict: true, message: 'conflict' }) as Awaited<ReturnType<GitOps['mergePull']>>;
+    const clashed = await eng.approveIntoFeature(t5, actor, deps);
+    git.mergePull = realMerge;
+    assert.ok(!clashed.ok && clashed.conflict);
+    assert.equal((clashed as { reason: string }).reason, eng.NOT_MERGED_CONFLICT);
+    assert.match(eng.NOT_MERGED_CONFLICT, /^Not merged yet: this task clashes with other work in the feature\. OpenPocket is fixing the clash now; approve it again when it's back to awaiting approval\.$/);
+    assert.deepEqual(sent, [`conflict ${t5}`]);
+    assert.equal((await repo.getReleaseTask(t5))!.state, 'waiting', 'nothing merged');
+
     // take out: reverts the merge commit and keeps the row; a conflict goes to the resolver and the task stays in
     revertResult = { result: 'conflict', message: 'later merges' };
     const conflict = await eng.takeOut(t1, actor, deps);
@@ -149,6 +162,28 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     const kinds = (await repo.listReleaseEvents(A.id)).map((e) => e.kind);
     assert.ok(kinds.includes('live') && kinds.includes('reverted') && kinds.includes('reopened') && kinds.includes('task_approved'));
     assert.equal((await eng.revertFeature(A.id, actor, deps)).ok, false, 'only a feature that went out');
+
+    // ---- OP #757: main (or a feature going out) is brought into the feature before it goes out; the checks run once, after the merge
+    const C = await eng.createFeature(1, 'Third', actor, [t4]);
+    assert.ok((await eng.approveIntoFeature(t4, actor, deps)).ok);
+    const merges: string[] = [];
+    let mbResult: Awaited<ReturnType<GitOps['mergeBranch']>> = { result: 'merged', sha: 'mb2' };
+    const gitC: GitOps = { ...git, mergeBranch: async (_r, base, head) => (merges.push(`${head}->${base}`), mbResult) };
+    const withMain = { ...deps, git: gitC, mergeFirst: async () => [{ branch: 'main', label: 'main', files: ['src/a.ts'] }] };
+    const brought = await eng.goOut(C.id, actor, withMain);
+    assert.ok(brought.ok && 'queued' in brought && brought.queued, 'merged: it waits for the checks of the merged result');
+    assert.deepEqual(merges, [`main->${C.branch}`]);
+    assert.equal((await repo.getRelease(C.id))!.state, 'open');
+    assert.equal((await repo.getRelease(C.id))!.prodState, 'checking');
+    mbResult = { result: 'conflict' };
+    const clash = await eng.goOut(C.id, actor, withMain);
+    assert.ok(!clash.ok && clash.conflict && /main conflicts/.test(clash.reason));
+    assert.ok((await repo.listReleaseEvents(C.id)).some((e) => e.kind === 'merge_conflict' && /src\/a\.ts/.test(e.body ?? '')));
+    mbResult = { result: 'nothing' };
+    const same = await eng.bringInNow(C.id, actor, withMain);
+    assert.ok(same.ok && !same.merged);
+    const noOverlap = await eng.goOut(C.id, actor, { ...deps, mergeFirst: async () => [] });
+    assert.ok(noOverlap.ok && !('queued' in noOverlap && noOverlap.queued), 'nothing to bring in: goes out as before');
 
     await pool.query(`INSERT INTO users (login) VALUES ('other')`); // user 2
     // ---- comments: one history row and one event, no run, and the next brief of a member task carries them

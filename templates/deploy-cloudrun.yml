@@ -24,7 +24,7 @@
 # runs on every preview deploy against the preview database only
 # (PREVIEW_SEED_DATABASE_URL), never prod's. Leave it empty to skip.
 name: Deploy
-run-name: "${{ github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'OpenPocket #') && format('{0} · {1}', github.event.action == 'closed' && 'Cleanup' || 'Preview', github.event.pull_request.title) || github.event_name == 'push' && contains(github.event.head_commit.message, 'OpenPocket #') && format('{0} · {1}', github.ref_name == 'main' && 'Deploy prod' || github.ref_name == 'staging' && 'Deploy staging' || 'Deploy', github.event.head_commit.message) || github.event_name == 'pull_request' && github.event.pull_request.title || github.event_name == 'push' && github.event.head_commit.message || github.workflow }}"
+run-name: "${{ github.event_name == 'pull_request' && startsWith(github.event.pull_request.title, 'Feature ') && format('{0} · {1}', github.event.action == 'closed' && 'Cleanup' || contains(github.event.pull_request.labels.*.name, 'op-preview') && 'Preview' || 'Checks', github.event.pull_request.title) || github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'OpenPocket #') && format('{0} · {1}', github.event.action == 'closed' && 'Cleanup' || contains(github.event.pull_request.labels.*.name, 'op-preview') && 'Preview' || 'Checks', github.event.pull_request.title) || github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Feature ') && format('{0}{1}', github.ref_name == 'main' && 'Going live · ' || '', github.event.head_commit.message) || github.event_name == 'push' && contains(github.event.head_commit.message, 'OpenPocket #') && format('{0} · {1}', github.ref_name == 'main' && 'Prod deploy' || github.ref_name == 'staging' && 'Staging deploy' || 'Deploy', github.event.head_commit.message) || github.event_name == 'pull_request' && github.event.pull_request.title || github.event_name == 'push' && github.event.head_commit.message || github.workflow }}"
 
 on:
   pull_request:
@@ -59,8 +59,9 @@ permissions:
 
 # OP #691: a newer event on the same pull request cancels the older run of this workflow; other events never cancel.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # OP #763: a label event that starts nothing gets a group of its own, so it never cancels the real checks run.
+  group: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') }}
 
 jobs:
   check:
@@ -353,7 +354,8 @@ jobs:
 
   production:
     needs: check
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # OP #763: production is deployed from main only, also for a manual run (workflow_dispatch) on any other branch.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The approval gate. OpenPocket sets the repo variable OPENPOCKET_PROD_ENVIRONMENT from

@@ -131,10 +131,10 @@ test('stale: closed or archived, never merged, no feature', () => {
   assert.equal(isStale({ state: 'failed', archiveOverride: 'archived', feature: null }), true);
 });
 
-test('stale: merged tasks and tasks in a feature are never stale', () => {
+test('stale: merged tasks are never stale, a leftover feature row never hides a closed task', () => {
   assert.equal(isStale({ state: 'merged', archiveOverride: 'archived', feature: null }), false);
-  assert.equal(isStale({ state: 'closed', feature: { id: 1 } }), false);
-  assert.equal(isStale({ state: 'pr_open', archiveOverride: 'archived', feature: { id: 1 } }), false);
+  assert.equal(isStale({ state: 'closed', feature: { id: 1 } }), true);
+  assert.equal(isStale({ state: 'merged', archiveOverride: 'archived', feature: { id: 1 } }), false);
   assert.equal(isStale({ state: 'pr_open', feature: null }), false); // open work is not stale
 });
 
@@ -175,6 +175,21 @@ test('OP #742: a feature has work when it has a task and not all of them are uns
   assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 2 }), false);
   assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 1 }), true);
   assert.equal(featureHasWork({ tasksTotal: 1, notStarted: 0 }), true);
+});
+
+// OP #764: one outcome, one place; a leftover feature row never hides a closed task.
+test('a closed unmerged task is stale and Closed whether or not a feature row is left; a feature says Live or Closed', async () => {
+  const r = await import('./taskrules.js');
+  assert.equal(r.isStale({ state: 'closed', feature: { id: 1 } }), true);
+  assert.equal(r.isStale({ state: 'closed' }), true);
+  assert.equal(r.isStale({ state: 'merged', archiveOverride: 'archived' }), false);
+  assert.equal(r.taskOutcome({ state: 'closed', feature: { id: 1 } } as never), 'Closed');
+  assert.equal(r.taskOutcome({ state: 'merged' }), 'Live');
+  assert.equal(r.taskOutcome({ state: 'working' }), null);
+  assert.equal(r.featureOutcome('live'), 'Live');
+  assert.equal(r.featureOutcome('closed'), 'Closed');
+  assert.equal(r.featureOutcome('open'), null);
+  assert.notEqual(r.STALE_HINT.toLowerCase().includes('archived'), true);
 });
 
 test('OP #728: a missing, stale or failed preview never blocks approving into a feature', () => {

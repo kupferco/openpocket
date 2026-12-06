@@ -128,7 +128,7 @@ const indent = (text: string, n: number): string => text.replace(/^(?=.)/gm, ' '
 
 const WORKFLOW_TEMPLATE = `# Written by OpenPocket. Changes here are overwritten when the project is re-synced.
 name: OpenPocket
-run-name: "OpenPocket #\${{ inputs.task_id }}: \${{ inputs.title }}"
+run-name: "\${{ inputs.title }}"
 
 on:
   workflow_dispatch:

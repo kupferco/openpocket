@@ -133,6 +133,7 @@ export interface TaskFeatureInfo {
   stageLabel: string;            // the feature's own stage word ("Building", "On staging", "Live")
   taskState: TaskFeatureState;   // this task's place in it
   tasksIn: number; tasksTotal: number;
+  fixingConflict?: boolean;      // OP #762: the conflict resolver is running for this task; it shows "Fixing a conflict", not "Coding"
   machine: string; agent: string;
 }
 export const IN_FEATURE_STAGE = 'In feature';
@@ -289,13 +290,26 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
 // ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
 /** The one name of the category (the owner may rename it here). */
 export const STALE_LABEL = 'Stale';
-export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+export const STALE_HINT = 'Closed without ever being merged';
+/** OP #764: the two words for what happened to the work. "Archived" is never one of them. */
+export const OUTCOME_LIVE = 'Live';
+export const OUTCOME_CLOSED = 'Closed';
+/** The two places a thing has on the board: Active while it needs the owner, Archive once finished and tidied away (tasks: Stale). */
+export const PLACE_ACTIVE = 'Active';
+export const PLACE_ARCHIVE = 'Archive';
 /**
- * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
- * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ * A stale task: closed (or put away by hand), never merged. It is not Live, not Done, and nothing happens to it. Whether a leftover
+ * feature row exists does not matter: a leftover row can never hide a task. Web and API both read this one rule.
  */
 export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
-  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged';
+/** The one outcome of a task: Live when it shipped, Closed when it never merged and was closed, else null (still going). */
+export const taskOutcome = (t: { state: string; archiveOverride?: string | null; status?: { key?: string } | null }): string | null =>
+  t.state === 'merged' || t.status?.key === 'live' ? OUTCOME_LIVE : isStale(t) || t.status?.key === 'closed' ? OUTCOME_CLOSED : null;
+/** The one outcome of a feature: Live or Closed once finished, else null. */
+export const featureOutcome = (state: string): string | null => (state === 'live' ? OUTCOME_LIVE : state === 'closed' ? OUTCOME_CLOSED : null);
+/** The one place of a feature or task given whether it is finished and tidied away. */
+export const placeOf = (archived: boolean): string => (archived ? PLACE_ARCHIVE : PLACE_ACTIVE);
 
 /**
  * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)
@@ -329,3 +343,11 @@ export const wronglyMergedIntoFeature = (t: { state: string }, release: { state:
 
 // One way to name a task in a sentence a person reads (OP #745): its ref, never the internal id. See taskref.ts.
 export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref.js';
+
+// ---- Where a preview lives (OP #763): the words, in one place. previewplace.ts decides, screens only show these. ----
+export const PREVIEW_PLACE_CLOUD_TEXT = 'In the cloud';
+export const PREVIEW_PLACE_OFFER = 'Show it in the cloud instead';
+export const previewPlaceOnMachine = (label: string): string => `On ${label}`;
+export const previewPlaceUnavailable = (label: string, why: string): string => `Your preview is on ${label}, which is ${why}`;
+export const previewPlaceBack = (label: string): string => `Move it back to ${label}`;
+export const PREVIEW_PLACE_NOT_READY = 'Not ready yet. It updates each time a change is built.';

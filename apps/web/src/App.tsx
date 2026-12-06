@@ -19,12 +19,13 @@ import { ChipEl, TableChips, TaskTable } from './TaskTable';
 import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
-import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
+import { approveOutcome, type ApproveResult, featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
+import { PREVIEW_PLACE_OFFER, previewPlaceBack, PREVIEW_PLACE_NOT_READY } from '../../api/src/taskrules';
 import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
@@ -444,6 +445,21 @@ function StartLog({ log }: { log: string }) {
     <div data-start-log="1">
       <pre className="small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: '40vh', overflow: 'auto' }}>{log}</pre>
       <Btn onClick={() => { void navigator.clipboard?.writeText(log).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy log'}</Btn>
+    </div>
+  );
+}
+// OP #763: where this task's preview is (machine or cloud, with the link), and the one switch. Words: taskrules; decision: previewPlace.
+function PreviewPlaceBox({ task, onDone }: { task: Task; onDone: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const place = task.previewPlace;
+  if (!place || task.needsPreview === false || ['closed', 'merged', 'backlog'].includes(task.state)) return null;
+  const run = (choice: 'cloud' | 'machine') => { setBusy(true); api.setTaskPreviewPlace(task.id, choice).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="preview-place" data-preview-place={place.where} onClick={(e) => e.stopPropagation()}>
+      <b>Preview</b> <span className="muted">· {place.text}</span>{' '}
+      {place.offerCloud && <Btn disabled={busy} onClick={() => run('cloud')}>{PREVIEW_PLACE_OFFER}</Btn>}
+      {place.where === 'cloud' && task.previewPlaceChoice === 'cloud' && <Btn disabled={busy} onClick={() => run('machine')}>{previewPlaceBack('the machine')}</Btn>}{' '}
+      {task.previewUrl ? <a href={task.previewUrl} target="_blank" rel="noreferrer">{task.previewUrl}</a> : <span className="muted small">{PREVIEW_PLACE_NOT_READY}</span>}
     </div>
   );
 }
@@ -887,7 +903,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   };
   const go: Record<ActionKey, () => void> = {
     deploy_prod: () => setDeployAfterSheet(true),
-    approve_feature: () => void run(async () => (await api.featureTaskAction(task.id, 'approve') as { text?: string }).text ?? 'Approved into the feature.'),
+    approve_feature: () => void run(async () => approveOutcome(await api.featureTaskAction(task.id, 'approve') as ApproveResult).text),
     promote: () => setDeployAfterSheet(true),
     deploy_staging: () => ask(`Put ${ref} on staging?`, () => api.deployTask(task.id, { target: 'staging' })),
     fix: () => setSheet(true),
@@ -901,7 +917,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
     },
     stop: () => ask(`Pause ${ref}? Work so far is kept on the branch.`, () => api.stopTask(task.id)),
     archive: () => {
-      const q = mergedNotLive(task) ? "This task's changes are merged but not live in production yet. Archive anyway?" : `Archive ${ref}? It moves to Archived; Unarchive brings it back.`;
+      const q = mergedNotLive(task) ? "This task's changes are merged but not live in production yet. Close it anyway?" : `Close ${ref}? It moves to Stale and shows as Closed; Reopen brings it back.`;
       const reason = window.prompt(`${q}\n\nReason (optional):`);
       if (reason !== null) void run(async () => (await api.archiveTask(task.id, reason)).text);
     },
@@ -2039,7 +2055,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
           <TaskProgress task={task} />
           <MachineRunLine taskId={task.id} rev={task.updatedAt} running={task.state === 'queued' || task.state === 'working' || task.runActive} />
           {task.state === 'awaiting' && task.waitReason && <p className="muted" role="note">{task.waitReason}</p>}
-          {task.archiveOverride === 'archived' && task.archiveReason && <p className="archive-reason"><strong>Archived:</strong> {task.archiveReason}</p>}
+          {task.archiveOverride === 'archived' && task.archiveReason && <p className="archive-reason"><strong>Closed:</strong> {task.archiveReason}</p>}
           {task.status.key === 'paused' && (
             <p>Paused <time title={task.updatedAt}>{ago(task.updatedAt)}</time>. The commits made so far are kept on <code>{task.branch}</code>{task.prUrl ? ', and the pull request is open' : ''}.</p>
           )}
@@ -2064,6 +2080,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
           <ProdBatch task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
         </>}
       />
+      <PreviewPlaceBox task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       <FastMode task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       <Accordion title="Preview, pull request and screenshots">
         <ModelLinks task={task} />
@@ -2138,7 +2155,7 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
   } else if (n > 0) {
     tone = 'ok';
     headline = what === 'archive' ? `${noun} archived` : `${noun} sent back to update`;
-    detail = what === 'archive' ? 'Find them under Stale, or in their feature.' : 'Each branch is updated from main and conflicts are resolved.';
+    detail = what === 'archive' ? 'Find them under Stale.' : 'Each branch is updated from main and conflicts are resolved.';
   }
   const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? idRef(id);
   return (

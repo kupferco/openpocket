@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, goingOutDecision, NO_RUN_MS, NO_SHA_GRACE_MS, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
+  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, goingOutDecision, NO_RUN_MS, NO_SHA_GRACE_MS, NOTHING_TO_DEPLOY_MS, NOTHING_TO_DEPLOY_LINE, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
 } from './prodlock.js';
 import { boardTask, memoryTrainRepo, tickBatch, finishDeploy, type TrainDeps, type TrainEvent } from './prodtrain.js';
 import { can, ROLES } from './permissions.js';
@@ -151,6 +151,15 @@ test('a going-out feature always frees itself (OP #669 step 1)', () => {
   assert.equal(goingOutDecision(base).action, 'wait');
   assert.equal(goingOutDecision({ ...base, goingOutAt: now - NO_RUN_MS }).action, 'release');
   assert.equal(goingOutDecision({ ...base, goingOutAt: now - NO_RUN_MS, activeRuns: 1 }).action, 'wait');
+  // OP #760: a docs- or script-only merge: GitHub ran other workflows for the commit (gitleaks) but no production deploy
+  const skipped = { ...base, goingOutAt: now - NOTHING_TO_DEPLOY_MS, commitRuns: 1 };
+  const d = goingOutDecision(skipped);
+  assert.deepEqual(d, { action: 'nothing', note: NOTHING_TO_DEPLOY_LINE });
+  assert.equal(goingOutDecision({ ...skipped, goingOutAt: now - 1000 }).action, 'wait', 'short bounded wait first');
+  assert.equal(goingOutDecision({ ...skipped, activeRuns: 1 }).action, 'wait', 'a deploy still active on GitHub: keep waiting');
+  assert.equal(goingOutDecision({ ...skipped, commitRuns: 0 }).action, 'wait', 'GitHub shows nothing for the commit yet');
+  assert.equal(goingOutDecision({ ...skipped, commitRuns: null }).action, 'wait', 'unreadable: never guess');
+  assert.equal(goingOutDecision({ ...skipped, run: { status: 'in_progress', conclusion: null } }).action, 'wait', 'a deploy run exists: its verdict decides');
   // cancelled by a newer push is not a failure: the later run decides
   const cancelled = { status: 'completed', conclusion: 'cancelled' };
   assert.equal(goingOutDecision({ ...base, run: cancelled, later: { status: 'completed', conclusion: 'success' } }).action, 'live');

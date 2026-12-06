@@ -16,6 +16,7 @@ export const ALWAYS_RUN = [
   // The workflow-reading and config-scanning tests: they read .github/workflows or list every tracked file.
   'apps/api/src/config-guard.test.ts',
   'apps/api/src/stagingsync.test.ts',
+  'apps/api/src/conflictengine.test.ts',
   'apps/api/src/previewdatabase.test.ts',
 ];
 

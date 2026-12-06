@@ -3,6 +3,8 @@ import { firstChangedRange } from './deeplink.js';
 import { config } from './config.js';
 import { assertWriteAllowed, isWrite } from './writeguard.js';
 import { prefixTitle, titleIsTask } from './tasktitle.js';
+import { runIsTaskRef } from './runnames.js';
+import { idRef } from './taskref.js';
 import { LEGACY_WORKFLOW_FILE } from './legacy.js';
 import { workflowPathFilters as readWorkflowPathFilters } from './deployable.js';
 import { collapseBySha, onProdBranch, type DeployRun } from './proddeploy.js';
@@ -714,7 +716,7 @@ export interface Run {
 export async function findRun(repo: Repo, workflow: string, taskId: number, since?: string | null): Promise<Run | null> {
   const sinceMs = since ? new Date(since).getTime() - 5000 : 0;
   // Newest first. A run from before the dispatch (`since`) is a different run.
-  const look = async (file: string) => (await listRuns(repo, file, '')).find((r) => titleIsTask(r.title, taskId) && new Date(r.run.createdAt).getTime() >= sinceMs)?.run ?? null;
+  const look = async (file: string) => (await listRuns(repo, file, '')).find((r) => (titleIsTask(r.title, taskId) || runIsTaskRef(r.title, idRef(taskId))) && new Date(r.run.createdAt).getTime() >= sinceMs)?.run ?? null;
   // A run started under the old workflow file (before the rename) is still found.
   return (await look(workflow)) ?? (workflow === 'openpocket.yml' ? await look(LEGACY_WORKFLOW_FILE) : null);
 }

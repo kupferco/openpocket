@@ -18,8 +18,16 @@ import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
-import { approveButton, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
+import { projectFeatureVerdicts } from './conflictenginewire.js';
+import { warningLine, type FeatureVerdict } from './conflictengine.js';
+import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { featurePrUrl } from './featurepr.js';
+import { previewPlace, type PreviewPlace } from './previewplace.js';
+import { machineStatus, type MachineStatus } from './placement.js';
+import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
+import { PREVIEW_ON_LABEL } from './previewrule.js';
+import { config } from './config.js';
 import { checkTitle, renamedLine } from './rename.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
@@ -51,12 +59,16 @@ export interface FeatureView {
   /** True when the feature is empty and open, so Delete works (OP #704). */
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
+  /** OP #748: the feature's pull request on GitHub (or the compare page); null while the release branch holds nothing. Built from stored data only. */
+  prUrl: string | null;
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
   checks?: FeatureChecksView | null;
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
-  machines: { key: string; label: string; sub: string; available: boolean }[];
+  machines: { key: string; label: string; sub: string; available: boolean; status?: string }[];
+  /** OP #763: where the feature preview lives (machine or cloud), what to say about it and whether to offer the cloud. */
+  previewPlace: PreviewPlace;
   agents: { id: string; label: string; connected: boolean }[];
   locked: string | null;
 }
@@ -67,7 +79,7 @@ export interface FeatureDetail extends FeatureView {
   /** The finished board rows of these tasks (same shape as `GET /tasks`, without the plan), so the page needs no other request. */
   rows: Record<string, unknown>[];
   events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
-  next: { label: string; held: string | null; button?: ApproveButton } | null;
+  next: { label: string; held: string | null; button?: ApproveButton; /** OP #762: false = no Approve button; `stateText` says why in words. */ approvable: boolean; stateText: string | null } | null;
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
   queueNote: string | null;
   runsWith: RunsWith;
@@ -76,6 +88,8 @@ export interface FeatureDetail extends FeatureView {
   pill: { label: string; tone: 'accent' | 'amber' | 'red' | 'plain' };
   queue: QueueView;
   goFirstWarning: string | null;
+  /** OP #757: the conflict engine's verdict for this feature (API only, no screen yet): free, merge main first, or conflict; plus the warn-only overlaps with other features. */
+  overlap: { verdict: FeatureVerdict['kind']; reason: string | null; files: string[]; target: string | null; warning: string | null } | null;
   deleteGate: DeleteGate;
 }
 
@@ -117,25 +131,29 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
-  const view = async (r: Release, projectName: string, code: string | null, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
+  const view = async (r: Release, projectName: string, code: string | null, repo: { repoOwner: string; repoName: string }, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
+    const { repoOwner, repoName } = repo;
     const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
       runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
+      prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
   };
 
   const runsWithOf = async (r: Release, tasks: { runActive: boolean }[]): Promise<RunsWith> => {
     const mine = (await loadMachines(r.projectId).catch(() => [])).filter((m) => m.kind === 'local_agent');
-    const machines = [
-      ...mine.map((m) => ({ key: `machine:${m.id}`, label: m.name, sub: 'Local machine', available: true })),
+    const machines: RunsWith['machines'] = [
+      ...mine.map((m) => ({ key: `machine:${m.id}`, label: m.name, sub: 'Local machine', available: true, status: machineStatus(m, Date.now()) as string })),
       { key: 'github', label: 'GitHub', sub: 'Built on GitHub Actions', available: true },
       { key: 'cloud', label: 'Cloud', sub: 'OpenPocket cloud agent, not connected yet', available: false },
     ];
     const machine = r.runsMachine ?? DEFAULT_MACHINE;
     const agent = agentOf(r.runsAgent);
-    return { machine, agent: agent.id, machineLabel: machines.find((m) => m.key === machine)?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
+    const chosen = machines.find((m) => m.key === machine);
+    const place = previewPlace({ choice: r.previewChoice === 'cloud' || r.previewChoice === 'machine' ? r.previewChoice : null, machineKey: machine, machineLabel: chosen?.label ?? 'GitHub', machineStatus: (chosen?.status as MachineStatus | undefined) ?? null });
+    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
@@ -196,6 +214,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const live = await githubFacts(r, project);
     const bc = await branchChecks(r, project);
     const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
+    const checksShown = reconcileChecks(bc, box);
+    const approval = featureApproval({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), box });
     const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
     const myPos = queue.rows.find((m) => m.mine)?.position ?? 0;
     const first = queue.rows.filter((q) => q.position !== null && !q.mine && q.position < myPos);
@@ -206,15 +226,16 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const q of first) others.push({ number: q.number, files: [...new Set([...(await trackedFiles((await listReleaseTasks(q.id)).map((x) => x.taskId))).values()].flat())] });
       warning = goFirstWarning(r.number, goFirstOverlap(mine, others), first.map((q) => q.number));
     }
+    const ov = await overlapOf(r);
     return {
-      ...(await view(r, project.name, project.code)), checks: bc,
-      goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
+      ...(await view(r, project.name, project.code, project)), checks: checksShown,
+      goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning, overlap: ov,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
-      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, ...(nextId === 'live' ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: bc && bc.state !== 'unknown' ? bc.state : 'none', checksUrl: bc?.url ?? null }) } : {}) } : null,
+      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, approvable: approval.approvable, stateText: approval.stateText, ...(nextId === 'live' && approval.approvable ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: checksShown && checksShown.state !== 'unknown' ? checksShown.state : 'none', checksUrl: checksShown?.url ?? null }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
@@ -222,6 +243,12 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       branch: r.branch, prNumber: r.prNumber,
       queueNote: (queued && busy ? `Feature ${await label(busy)} is going out first. This one starts when it is live.` : null) ?? ((r.state === 'open' || r.state === 'going_out') ? featureWaitingLine(r.prodState) : null),
     };
+  };
+
+  const overlapOf = async (r: Release): Promise<FeatureDetail['overlap']> => {
+    const v = (await projectFeatureVerdicts(r.projectId).catch(() => null))?.verdicts.get(r.id);
+    if (!v) return null;
+    return { verdict: v.kind, reason: v.reason, files: 'files' in v ? v.files : [], target: v.kind === 'merge_first' ? (v.target === 'main' ? 'main' : v.target.ref) : null, warning: warningLine(v.warnings) };
   };
 
   const label = async (r: { projectId?: number; number: number }): Promise<string> => featureRef(r.projectId ? (await getProject(r.projectId))?.code : null, r.number);
@@ -247,7 +274,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
+        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
         out.push(...rows);
       }
       return out;
@@ -279,7 +306,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const id of taskIds) await sc.requireTask(id);
       try {
         const r = await engine.createFeature(projectId, title, await actor(projectId, role), taskIds);
-        return view(r, project.name, project.code);
+        return view(r, project.name, project.code, project);
       } catch (err) {
         return bad((err as Error).message);
       }
@@ -305,8 +332,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
       if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key, previewDeploy: task.previewDeploy, checks: task.checks, conflicts: task.conflicts })) bad('This task is not ready for review yet.');
-      done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
-      return `Approved into feature ${await label(release)}: its branch is merged into the feature.`;
+      const o = await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason);
+      // OP #762: nothing merged but work was started (conflict resolver, branch update): a result, not an error, so no screen keeps an Approve button live.
+      if (!o.ok && o.conflict) return { merged: false, text: o.reason };
+      done(o);
+      return { merged: true, text: `Approved into feature ${await label(release)}: its branch is merged into the feature.` };
     },
     reject: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
@@ -356,6 +386,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const x of rows.filter((y) => y.gone)) await removeTaskFromRelease(x.taskId);
       if (!(await deleteRelease(r.id))) bad('The feature has an open task now. Move it to another feature first.');
       return `Feature #${r.number} is deleted.`;
+    },
+    /** OP #757 "Bring in main now": merges main (and a feature that is going out) into the feature branch when they changed files it also changes. Its checks then run once, on the merged result. */
+    bringInMain: async (featureId: number) => {
+      const r = await feature(featureId);
+      const role = await need(r.projectId, 'feature.approve', 'bring main into a feature');
+      const o = done(await engine.bringInNow(r.id, await actor(r.projectId, role), await realDeps()));
+      return 'line' in o ? o.line : 'Done.';
     },
     /** Stop checks: cancels the runs on the feature branch and takes the go-out request back. The feature stays Building. */
     stopChecks: async (featureId: number) => {
@@ -443,6 +480,25 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       if (typeof patch.machine === 'string' && patch.machine.startsWith('machine:') && !detailed.runsWith.machines.some((m) => m.key === patch.machine)) bad('That machine is not on this project.');
       await updateRelease(r.id, { ...(patch.machine !== undefined ? { runsMachine: patch.machine as string } : {}), ...(patch.agent !== undefined ? { runsAgent: patch.agent as string } : {}) });
       return (await detail(r.id)).runsWith;
+    },
+    /** OP #763: where this feature's preview lives. Cloud puts the labels on the feature's pull request, which builds its cloud preview; machine takes the cloud choice off. */
+    setPreviewChoice: async (featureId: number, choice: unknown) => {
+      const r = await feature(featureId);
+      await need(r.projectId, 'feature.manage', 'change where a feature preview lives');
+      if (choice !== 'cloud' && choice !== 'machine') bad('Pick the cloud or the machine.');
+      await updateRelease(r.id, { previewChoice: choice as string });
+      const project = await getProject(r.projectId);
+      if (project && r.prNumber && !config.isPreview) {
+        const repo = { owner: project.repoOwner, name: project.repoName };
+        if (choice === 'cloud') {
+          await github.addPullLabel(repo, r.prNumber, GITHUB_PREVIEW_LABEL).catch(() => false);
+          await github.removePullLabel(repo, r.prNumber, PREVIEW_ON_LABEL).catch(() => false);
+          await github.addPullLabel(repo, r.prNumber, PREVIEW_ON_LABEL).catch(() => false);
+        } else {
+          await github.removePullLabel(repo, r.prNumber, GITHUB_PREVIEW_LABEL).catch(() => false);
+        }
+      }
+      return (await detail(r.id)).runsWith.previewPlace;
     },
     /** The project rules: staging and QA (turning staging off turns QA off) and the checks mode. */
     setRules: async (projectId: number, patch: { useStaging?: boolean; requireQa?: boolean; checksMode?: ChecksMode; train?: boolean }) => {

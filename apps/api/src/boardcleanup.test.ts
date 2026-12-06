@@ -65,3 +65,16 @@ test('the reconcile detaches stale tasks before deleting empty features, so a se
   const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
   assert.ok(s.indexOf('await detachStaleTasks()') < s.indexOf('deleteFeatures)'));
 });
+
+// OP #764: closing and archiving are one way.
+test('closing a task leaves its feature in the same write, and the sweep tidies empty features after detaching', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const svc = readFileSync(join(here, 'service.ts'), 'utf8');
+  const close = svc.slice(svc.indexOf('export async function closeTask'), svc.indexOf('export async function archiveClosedTasks'));
+  assert.equal((close.match(/await detachClosedTask\(task\.id\)/g) ?? []).length, 3, 'every close path detaches');
+  const idx = readFileSync(join(here, 'index.ts'), 'utf8');
+  assert.match(idx, /\['[^']*',\s*throttled\(60_000, sweepStaleAndEmpty\)\]/);
+  const b = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  const sweep = b.slice(b.indexOf('export async function sweepStaleAndEmpty'));
+  assert.ok(sweep.indexOf('detachStaleTasks') < sweep.indexOf('deleteEmptyFeatures'), 'empty features are deleted right after detaching');
+});
