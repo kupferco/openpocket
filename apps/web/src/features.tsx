@@ -370,7 +370,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
         <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · <span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
-        <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}</div>
+        <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
       {f.queueNote && <p className="ft-note">{f.queueNote}</p>}
@@ -478,7 +478,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt },
+    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0,
   }));
   const empty = items && all.length === 0;
