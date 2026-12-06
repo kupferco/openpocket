@@ -179,8 +179,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const open = r.state === 'open';
       tasks.push({
         taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha, updatedAt: t.updatedAt, runActive: Boolean(t.runActive || t.state === 'working' || t.state === 'queued'),
-        actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key }),
-        statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key }),
+        actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
+        statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
       });
     }
     const rules = { useStaging: fs.useStaging, requireQa: fs.requireQa };
@@ -304,14 +304,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     approve: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
-      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
+      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key, previewDeploy: task.previewDeploy, checks: task.checks, conflicts: task.conflicts })) bad('This task is not ready for review yet.');
       done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
       return `Approved into feature ${await label(release)}: its branch is merged into the feature.`;
     },
     reject: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'reject a task from a feature');
-      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
+      if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key, previewDeploy: task.previewDeploy, checks: task.checks, conflicts: task.conflicts })) bad('This task is not ready for review yet.');
       done(await engine.rejectFromFeature(taskId, await actor(release.projectId, role), reason));
       return `Rejected. It stays listed in feature ${await label(release)}, greyed out, and can be put back in.`;
     },

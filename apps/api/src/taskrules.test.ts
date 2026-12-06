@@ -71,7 +71,7 @@ import { featureTaskActions, featureTaskWaitsForOwner } from './taskrules.js';
 test('a task in a feature offers Approve and Reject only when it is ready for review', () => {
   const at = (statusKey: string, state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out' = 'waiting', featureOpen = true) => featureTaskActions({ featureOpen, state, statusKey });
   assert.deepEqual(at('ready'), ['approve', 'reject']);
-  for (const k of ['working', 'fixing', 'nopreview', 'awaiting', 'manual', 'paused']) assert.deepEqual(at(k), [], k);
+  for (const k of ['working', 'fixing', 'awaiting', 'manual', 'paused']) assert.deepEqual(at(k), [], k);
   assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'working' }), false);
   assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'ready' }), true);
   assert.deepEqual(at('working', 'in_feature'), ['take_out']);
@@ -175,4 +175,14 @@ test('OP #742: a feature has work when it has a task and not all of them are uns
   assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 2 }), false);
   assert.equal(featureHasWork({ tasksTotal: 2, notStarted: 1 }), true);
   assert.equal(featureHasWork({ tasksTotal: 1, notStarted: 0 }), true);
+});
+
+test('OP #728: a missing, stale or failed preview never blocks approving into a feature', () => {
+  const at = (statusKey: string, extra: { previewDeploy?: string | null; checks?: string | null; conflicts?: boolean } = {}) => featureTaskActions({ featureOpen: true, state: 'waiting', statusKey, ...extra });
+  assert.deepEqual(at('nopreview'), ['approve', 'reject']);
+  assert.deepEqual(at('fixing', { previewDeploy: 'failed', checks: 'passed' }), ['approve', 'reject']);
+  assert.deepEqual(at('fixing', { previewDeploy: 'cancelled', checks: 'passed' }), ['approve', 'reject']);
+  assert.deepEqual(at('fixing', { previewDeploy: 'failed', checks: 'passed', conflicts: true }), []);
+  assert.deepEqual(at('fixing', { previewDeploy: null, checks: 'failed' }), []);
+  assert.equal(featureTaskWaitsForOwner({ state: 'waiting', statusKey: 'nopreview' }), true);
 });
