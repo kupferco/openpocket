@@ -1333,7 +1333,7 @@ function build(sc: Scope): McpServer {
     'Approve a task into its feature',
     'Merges the task branch into the feature branch with a merge commit (never squash). Ask first; the reason is optional. This is the first of two approvals; the feature going out is the second.',
     { task_id: taskIdArg(), reason: reasonField },
-    ({ task_id, reason }) => sc.features.approve(task_id, reason),
+    ({ task_id, reason }) => sc.features.approve(task_id, reason).then((r) => r.text),
   );
   featureTool(
     'reject_from_feature',

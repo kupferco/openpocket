@@ -2,7 +2,7 @@
 // Pure rules. The screen only reads what these return; featureapi.ts feeds them facts from the database and GitHub.
 import { pathsOverlap } from './conflictengine.js';
 import type { ReleaseState } from './releases.js';
-import { pickChecks, type RunFact } from './featurechecks.js';
+import { checksView, pickChecks, type FeatureChecksView, type RunFact } from './featurechecks.js';
 
 /** What the feature is doing on its way out, from `releases.state` + `releases.prod_state` + the queue. null = nothing to say (Building, Live). */
 export type GoingOutKind = 'checking' | 'waiting' | 'deploying' | 'failed';
@@ -196,4 +196,33 @@ export function approveButton(f: { label: string; held: string | null; checks: C
   if (f.checks === 'failed') return { ...base, label: f.label, look: 'disabled', disabled: true, checksText: 'Checks failed', note: 'Checks failed' };
   if (f.checks === 'running') return { ...base, label: 'Approve when checks pass', look: 'quiet', disabled: false, checksText: 'Checks running' };
   return { ...base, label: f.label, look: 'primary', disabled: false, checksText: f.checks === 'passed' ? 'Checks passed' : null };
+}
+
+// ---- OP #762: the feature's Approve button and its Checks line (same family as taskrules `approveDecision`) -------------------
+// THE rule for the feature page's own Approve: shown only while it can actually be pressed. Building, checks allow it, not already
+// approved (asked to go out), not checking, not waiting its turn, not going out, not merged into main. Every other state hides the
+// button and says the state in words. The inputs are the release's own fields today; OP-722's derived state replaces `FeatureApprovalFacts`
+// in this one function and nothing else changes.
+export interface FeatureApprovalFacts {
+  state: ReleaseState;
+  prodState: string | null;
+  /** The owner already asked it to go out (`goOutRequestedAt`). */
+  requested: boolean;
+  box: GoingOutBox | null;
+}
+export type FeatureApproval = { approvable: true; stateText: null } | { approvable: false; stateText: string };
+export function featureApproval(f: FeatureApprovalFacts): FeatureApproval {
+  if (f.state === 'live' || (f.state === 'going_out' && f.prodState === 'live')) return { approvable: false, stateText: 'Merged into main and live.' };
+  if (f.state === 'going_out') return { approvable: false, stateText: f.box?.kind === 'failed' ? 'The deploy failed. Retry it from the box above.' : 'Going out now.' };
+  if (f.state !== 'open') return { approvable: false, stateText: 'This feature is closed.' };
+  if (f.box?.kind === 'checking' || f.prodState === 'checking') return { approvable: false, stateText: 'Approved. Checking: waiting for the feature branch’s checks. It goes out by itself when they pass.' };
+  if (f.box?.kind === 'waiting') return { approvable: false, stateText: 'Approved. Waiting its turn to go out.' };
+  if (f.requested) return { approvable: false, stateText: 'Approved. It goes out by itself.' };
+  return { approvable: true, stateText: null };
+}
+
+/** The Checks line and the "running checks" box read the same facts: while the box says checks run, the line says Running. */
+export function reconcileChecks(view: FeatureChecksView | null, box: GoingOutBox | null): FeatureChecksView | null {
+  if (box?.kind === 'checking' && view && view.state !== 'running') return checksView('running', box.runUrl ?? view.url);
+  return view;
 }

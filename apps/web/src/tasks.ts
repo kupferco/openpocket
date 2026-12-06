@@ -115,7 +115,21 @@ export function sinceShort(iso: string, now = Date.now()): string {
 // The stage bucket only: "Needs action", "Coding", "Checking", ... (no detail).
 export function stageName(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
-  return featureStage(t.feature, stale(t) ? OUTCOME_CLOSED : v ? viewLabel(v) : OUTCOME_CLOSED);
+  return featureStage(t.feature, stale(t) ? OUTCOME_CLOSED : v ? stageLabelOf(t, v) : OUTCOME_CLOSED);
+}
+
+// OP #762: a task whose conflict with its feature is being fixed shows that, not a bare "Coding".
+export const FIXING_CONFLICT_LABEL = 'Fixing a conflict';
+const stageLabelOf = (t: Task, v: string): string => (v === 'coding' && t.feature?.fixingConflict ? FIXING_CONFLICT_LABEL : viewLabel(v));
+
+/**
+ * OP #762: THE handler for the result of approving a task into a feature, on every screen (feature page sheet, Tasks list, task window).
+ * `merged: false` means nothing was merged but work was started (conflict resolver, branch update): the screen shows the text as a
+ * notice with a single OK and never offers Approve again; the task's own row shows the new state.
+ */
+export interface ApproveResult { text?: string; merged?: boolean }
+export function approveOutcome(r: ApproveResult | null | undefined): { merged: boolean; text: string } {
+  return { merged: r?.merged !== false, text: r?.text ?? 'Approved into the feature.' };
 }
 
 // The status detail, without the stage word: what the owner must do, or what runs and for how long
@@ -125,7 +139,7 @@ export function statusDetail(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
   const dur = sinceShort(t.updatedAt, now);
   if ((v === 'staging' || v === 'deploying' || v === 'live') && t.feature) return featureStage(t.feature, viewLabel(v)); // the feature owns these stages
-  if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${viewLabel(v)} · ${dur}`;
+  if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${stageLabelOf(t, v)} · ${dur}`;
   if (v === 'waiting') {
     if (st.waiting) return /merge conflict/i.test(st.waiting) ? 'Fix merge conflict' : st.waiting.replace(/^send back to fix:\s*/i, '').replace(/^./, (c) => c.toUpperCase());
     if (st.key === 'ready') return t.previewUrl && hasVisual(t) ? 'Preview' : 'Review and approve';

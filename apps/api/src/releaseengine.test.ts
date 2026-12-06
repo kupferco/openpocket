@@ -89,6 +89,19 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     assert.ok((await eng.putBackIn(t2, actor)).ok);
     assert.ok((await eng.approveIntoFeature(t2, actor, deps)).ok);
 
+    // OP #762: approving a task that conflicts merges nothing, starts the resolver and says so plainly (a result, never a live Approve)
+    const t5 = await mk('five');
+    assert.ok((await eng.addTask(A.id, t5, actor)).ok);
+    const realMerge = git.mergePull;
+    git.mergePull = async () => ({ ok: false, conflict: true, message: 'conflict' }) as Awaited<ReturnType<GitOps['mergePull']>>;
+    const clashed = await eng.approveIntoFeature(t5, actor, deps);
+    git.mergePull = realMerge;
+    assert.ok(!clashed.ok && clashed.conflict);
+    assert.equal((clashed as { reason: string }).reason, eng.NOT_MERGED_CONFLICT);
+    assert.match(eng.NOT_MERGED_CONFLICT, /^Not merged yet: this task clashes with other work in the feature\. OpenPocket is fixing the clash now; approve it again when it's back to awaiting approval\.$/);
+    assert.deepEqual(sent, [`conflict ${t5}`]);
+    assert.equal((await repo.getReleaseTask(t5))!.state, 'waiting', 'nothing merged');
+
     // take out: reverts the merge commit and keeps the row; a conflict goes to the resolver and the task stays in
     revertResult = { result: 'conflict', message: 'later merges' };
     const conflict = await eng.takeOut(t1, actor, deps);

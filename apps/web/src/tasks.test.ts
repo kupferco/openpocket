@@ -696,3 +696,19 @@ test('a closed, never-merged task is Stale with or without a feature row, labell
   const merged = task('live', { state: 'merged', archiveOverride: 'archived', feature: null } as Partial<Task>);
   assert.equal(matchesView(merged, 'stale'), false);
 });
+
+// OP #762: an approve that merged nothing (conflict resolver started) is a notice, never a live Approve; the row says what is happening.
+test('approveOutcome: a conflict result is not merged; the row reads Fixing a conflict, not Coding, with no approve button', async () => {
+  const { approveOutcome, statusDetail, stageName } = await import('./tasks.ts');
+  assert.deepEqual(approveOutcome({ merged: false, text: 'Not merged yet: x' }), { merged: false, text: 'Not merged yet: x' });
+  assert.equal(approveOutcome({ text: 'Approved.' }).merged, true);
+  assert.equal(approveOutcome(null).merged, true);
+  const feature = { id: 1, number: 74, ref: 'OP-F74', title: 'F', stageLabel: 'Building', taskState: 'waiting', tasksIn: 1, tasksTotal: 2, machine: 'm', agent: 'a', fixingConflict: true };
+  const now = Date.now();
+  const t = task('working', { feature, runActive: true, updatedAt: new Date(now - 60_000).toISOString(), status: { key: 'working', label: 'working', reason: null, next: '', stage: 'Coding', waiting: null, link: null, activity: 'agent' } } as Partial<Task>);
+  assert.equal(stageName(t, now), 'Fixing a conflict');
+  assert.match(statusDetail(t, now), /^Fixing a conflict/);
+  assert.ok(!actionsFor(t).includes('approve_feature'));
+  const plain = { ...t, feature: { ...feature, fixingConflict: false } } as Task;
+  assert.equal(stageName(plain, now), 'Coding');
+});

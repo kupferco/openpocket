@@ -19,7 +19,7 @@ import { ChipEl, TableChips, TaskTable } from './TaskTable';
 import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
-import { featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
+import { approveOutcome, type ApproveResult, featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
@@ -887,7 +887,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
   };
   const go: Record<ActionKey, () => void> = {
     deploy_prod: () => setDeployAfterSheet(true),
-    approve_feature: () => void run(async () => (await api.featureTaskAction(task.id, 'approve') as { text?: string }).text ?? 'Approved into the feature.'),
+    approve_feature: () => void run(async () => approveOutcome(await api.featureTaskAction(task.id, 'approve') as ApproveResult).text),
     promote: () => setDeployAfterSheet(true),
     deploy_staging: () => ask(`Put ${ref} on staging?`, () => api.deployTask(task.id, { target: 'staging' })),
     fix: () => setSheet(true),

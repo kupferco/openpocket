@@ -1406,7 +1406,7 @@ admin.post('/features/:id/rename', actFeature(async (id, body, sc) => ({ text: a
 admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.
 admin.get('/tasks/:id/feature', act(async (id, _b, sc) => sc.features.ofTask(id)));
-admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ text: await sc.features.approve(id, reasonOf(body)) })));
+admin.post('/tasks/:id/feature/approve', act(async (id, body, sc) => ({ ...(await sc.features.approve(id, reasonOf(body))) })));
 admin.post('/tasks/:id/feature/reject', act(async (id, body, sc) => ({ text: await sc.features.reject(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/take-out', act(async (id, body, sc) => ({ text: await sc.features.takeOut(id, reasonOf(body)) })));
 admin.post('/tasks/:id/feature/put-back', act(async (id, _b, sc) => ({ text: await sc.features.putBack(id) })));

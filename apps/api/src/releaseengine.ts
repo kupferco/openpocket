@@ -80,6 +80,10 @@ export interface EngineDeps {
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string; conflict?: boolean };
 const fail = (reason: string, conflict = false): { ok: false; reason: string; conflict?: boolean } => ({ ok: false, reason, ...(conflict ? { conflict } : {}) });
 
+/** What the owner reads when an approve merged nothing but started work (OP #762). Shown as a notice, never as an error with a live button. */
+export const NOT_MERGED_CONFLICT = "Not merged yet: this task clashes with other work in the feature. OpenPocket is fixing the clash now; approve it again when it's back to awaiting approval.";
+export const NOT_MERGED_UPDATED = "Not merged yet: the task branch was brought up to date with the feature. Its checks run again on the new commit; approve it again when they pass.";
+
 export interface Actor { userId: number | null; member: Member }
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
@@ -309,8 +313,8 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
       await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', taskId, actorUserId: actor.userId, body: merged.message });
       // OP #693 C: a clean update from the feature branch needs no AI; only a real conflict goes to the resolver.
       const how = await deps.sendBackConflict(t, r, 'it conflicts with what is already in the feature');
-      if (how === 'updated') return fail('The task branch was brought up to date with the feature without any conflict. Its checks run again on the new commit; approve it again when they pass.', true);
-      return fail('This task conflicts with the feature. It was sent to the conflict resolver; approve it again when that is done.', true);
+      if (how === 'updated') return fail(NOT_MERGED_UPDATED, true);
+      return fail(NOT_MERGED_CONFLICT, true);
     }
     return fail(`GitHub would not merge it: ${merged.message}`);
   }
