@@ -27,7 +27,7 @@ Confidence: likely
 
 ## Could not confirm
 - Why the Mac slept at each gap: `pmset -g log` on the Mac (look for "Sleep", "Clamshell Sleep", "Idle Sleep", "Maintenance Sleep" and assertions held by `caffeinate`) next to the run times settles it. No access to the Mac from this session.
-- Whether Keep available is on for "Dani Mac Air" and whether it is on battery: the Machines page card or `pmset -g assertions` while a run is going.
+- Whether Keep available is on for "the owner's Mac Air" and whether it is on battery: the Machines page card or `pmset -g assertions` while a run is going.
 - Gaps in run logs (`~/.openpocket/runs/<job>/run.log`, `agent.log`) and the machine's runs in Actions history: not read; machine runs do not appear in GitHub Actions, and no database access is allowed here. Check: look for a >60 s jump between log timestamps and a `lease` or `409` line right after.
 - Leftover processes: `ps aux | grep -E "caffeinate|claude"` on the Mac.
 
