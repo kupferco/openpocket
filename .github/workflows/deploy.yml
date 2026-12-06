@@ -25,7 +25,9 @@ on:
     # feat/* branches are checked and previewed through their pull request
     # (OpenPocket opens it right after the push), so a push there would only run
     # the same check a second time.
-    branches-ignore: ['wip/**', 'drafts/**', 'feat/**']
+    # release/* (feature) branches: a task merging into a feature starts no run (OP #759). The feature runs its one full check
+    # when it goes out, through its pull request into main, after main was merged into it.
+    branches-ignore: ['wip/**', 'drafts/**', 'feat/**', 'release/**']
     # Docs-only pushes deploy nothing. (Not on pull_request: the required
     # check must always report.)
     paths-ignore: ['**.md']
