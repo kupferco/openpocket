@@ -131,6 +131,17 @@ jobs:
           echo "visual=$visual" >> "$GITHUB_OUTPUT"
           echo "::notice::Visual change: $visual"
       - uses: actions/checkout@v4
+      # OP #718 (Q5, Q6): the secret scan is a step here, not a job of its own (a separate job billed a minute for ten seconds).
+      # It runs on the feature PR (into the default branch) and on main, never on a task branch's PR into a feature, and
+      # even when the change is docs-only. The standalone gitleaks workflow is manual only now.
+      - name: Secret scan (gitleaks)
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch || github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          git fetch --unshallow --quiet 2>/dev/null || true
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1
       # R1: results are reused by git tree, not per run. The tree of the checked-out commit (the
       # merge result on a pull request) is what the checks test, so a re-run, or a merge to main
       # with the same tree, costs nothing. The record is an artifact named checks-ok-<tree>,
@@ -825,7 +836,8 @@ jobs:
 
   # Closed or merged: delete the preview service and its database.
   preview-cleanup:
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
+    # OP #718: only after a preview existed (the op-preview label); a task that never had one bills no minute here.
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'op-preview') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

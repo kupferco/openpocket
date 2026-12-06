@@ -666,6 +666,7 @@ export function scope(userId: number, orgId?: number) {
       diagnosisView: byTask(service.diagnosisView),
       turnDiagnosisIntoTask: byTask(service.turnDiagnosisIntoTask),
       answerPlanQuestion: byTask(service.answerPlanQuestion),
+      commitPlanAnswers: byTask(service.commitPlanAnswers),
       spawnTasksFromPlan: byTask(service.spawnTasksFromPlan),
       computerPushed: byTask(service.computerPushed),
       // Reports from a project's own pipeline: the project is this user's by construction (see `forRepo`).

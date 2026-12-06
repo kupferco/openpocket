@@ -94,6 +94,7 @@ import { makeFailure, failureResolved, failureBrief, failureLine, knownCause, pa
 import { keyError, tailLog, taskDetailsFull } from './details.js';
 import { DONE_BRIEF, RERUN_BRIEF, stuckAfterDone, buildManual, buildAgentManual, detectMissingSecrets, parseAgentManual, ownerCommands, parseMarker, type ManualReport } from './manual.js';
 import { diagnosisRules, diagnosisHeader, diagnosisFolderFor, parseFindings, diagnosisBrief, fixTaskBrief, type Findings, type SuggestedFix } from './diagnosis.js';
+import { planAnswersDue, planAnswersMessage } from './planbatch.js';
 import { spawnDeps, spawnTitle, applyAnswer, briefWithAnswers, parseQuestions, parseSuggestedTasks, planProgress, planningRules, planHeader, type PlanQuestion, type SuggestedTask, type TaskType } from './plan.js';
 import { taskHref, mergedIntoDefault, mergedIntoOtherBranch, wronglyMergedIntoFeature } from './taskrules.js';
 import { refreshOverlapNote } from './filetrackwire.js';
@@ -1437,17 +1438,8 @@ export async function refresh(taskId: number): Promise<Status> {
   const checksUnread = !!pr && pr.state === 'open' && ciFirst === null;
   // Conflicts with main are first tried the automatic way: merge main into the
   // branch. Only a merge GitHub can't do is shown as a conflict to send back.
-  // Rule (#470): never rely on the owner to notice a stale branch. Before it can be Ready, a branch that is behind main
-  // AND touches files main changed since is updated here too; a conflict then shows as such, never as approvable.
-  let staleOverlap = false;
-  if (!conflicts && pr && pr.state === 'open' && !(run && run.status !== 'completed') && !['queued', 'working'].includes(task.state) && task.state !== 'merged') {
-    const onMain = await github.changedOnBase(repoOf(project), project.defaultBranch, task.branch).catch(() => null);
-    if (onMain && onMain.length && !approvedForProd(task)) {
-      const mine = new Set(await prFilePaths(repoOf(project), pr.number));
-      staleOverlap = onMain.some((f) => mine.has(f));
-    }
-  }
-  if ((conflicts || staleOverlap) && pr && !(run && run.status !== 'completed') && !['queued', 'working'].includes(task.state)) {
+  // OP #718 (Q11): main is merged into a branch only to resolve a real conflict, never because the branch is merely behind.
+  if (conflicts && pr && !(run && run.status !== 'completed') && !['queued', 'working'].includes(task.state)) {
     const wasConflict = conflicts;
     const headBefore = pr.headSha;
     const up = await syncWithMain(project, task);
@@ -2194,6 +2186,9 @@ export async function syncWithMain(project: Project, task: Task): Promise<'updat
   // An engine with its own way to update the branch (Copilot: the update-branch API) uses it.
   const sync = engineFor(task, project).syncBranch;
   if (sync) return sync.call(engineFor(task, project), project, task);
+  // OP #718 (Q11): main is pulled into a branch only to resolve a real conflict. Behind main without a conflict is left alone:
+  // a merge-main commit would only start another run. Only features merge into main.
+  if (task.prNumber && (await github.hasConflicts(repoOf(project), task.prNumber)) === false) return 'current';
   const r = await github.mergeBranch(repoOf(project), task.branch, project.defaultBranch, `OpenPocket #${task.id}: merge ${project.defaultBranch} into ${task.branch}`);
   if (r.result === 'merged') return 'updated';
   if (r.result === 'nothing') return 'current';
@@ -3050,6 +3045,8 @@ function batchProcessDeps(project: Project, repo: github.Repo, branchOf: Map<num
       const pr = await github.findTaskPull(repo, branchOf.get(t.id)!, t.prNumber);
       if (!pr || pr.state !== 'open') return { result: 'error', message: 'the pull request is not open any more' };
       const before = pr.headSha;
+      // OP #718 (Q11): only a real conflict pulls main into the branch.
+      if ((await github.hasConflicts(repo, pr.number)) === false) return { result: 'current' };
       const r = await github.mergeBranch(repo, branchOf.get(t.id)!, project.defaultBranch, `OpenPocket #${t.id}: merge ${project.defaultBranch} into ${branchOf.get(t.id)}`);
       if (r.result === 'conflict') return { result: 'conflict' };
       if (r.result === 'error') return { result: 'error', message: r.message };
@@ -4717,6 +4714,8 @@ export interface PlanView {
   total: number;
   suggested: SuggestedTask[];
   spawned: number[];
+  /** Answers held in the database until "Done answering". */
+  held?: number;
 }
 
 // The plan file: the recorded path, else the first changed markdown file under docs/plans/.
@@ -4754,26 +4753,76 @@ export async function planView(taskId: number): Promise<PlanView> {
   if (task.taskType !== 'planning') throw new Error('That is a change task, it has no plan document.');
   const f = await planFile(task, project);
   if (!f) return { path: task.planPath, text: null, questions: [], answered: 0, total: 0, suggested: [], spawned: task.planSpawned ?? [] };
-  const questions = parseQuestions(f.text);
+  // Held answers (not committed yet) show as answered; the owner commits them with "Done answering".
+  const text = applyHeldAnswers(f.text, await heldPlanAnswers(task.id));
+  const questions = parseQuestions(text);
   const p = planProgress(questions);
-  return { path: f.path, text: f.text, questions, answered: p.answered, total: p.total, suggested: parseSuggestedTasks(f.text), spawned: task.planSpawned ?? [] };
+  return { path: f.path, text, questions, answered: p.answered, total: p.total, suggested: parseSuggestedTasks(text), spawned: task.planSpawned ?? [], held: (await heldPlanAnswers(task.id)).length };
 }
 
-// Writes one answer into the plan on the task's branch (one commit), then re-reads the progress.
-export async function answerPlanQuestion(taskId: number, questionId: string, answer: string): Promise<{ text: string; answered: number; total: number }> {
+async function heldPlanAnswers(taskId: number): Promise<{ id: string; answer: string; at: Date }[]> {
+  const { rows } = await pool.query<{ question_id: string; answer: string; updated_at: Date }>('SELECT question_id, answer, updated_at FROM plan_pending_answers WHERE task_id = $1 ORDER BY question_id', [taskId]);
+  return rows.map((r) => ({ id: r.question_id, answer: r.answer, at: r.updated_at }));
+}
+function applyHeldAnswers(text: string, held: { id: string; answer: string }[]): string {
+  let out = text;
+  for (const h of held) out = applyAnswer(out, h.id, h.answer) ?? out;
+  return out;
+}
+
+// OP #718: an answer is held in the database, not committed. One commit follows when the owner taps "Done answering",
+// or after 10 quiet minutes (`commitQuietPlanAnswers`), so a plan is never left uncommitted overnight.
+export async function answerPlanQuestion(taskId: number, questionId: string, answer: string): Promise<{ text: string; answered: number; total: number; held: number }> {
   const { task, project } = await loadTask(taskId);
   if (task.taskType !== 'planning') throw new Error('That is a change task, it has no plan document.');
   if (task.state === 'merged' || task.state === 'closed') throw new Error('The plan is already merged or closed, so it can no longer be edited.');
   if (task.runActive) throw new Error('The coding session is still working on the plan. Answer when it has finished.');
   const f = await planFile(task, project);
   if (!f) throw new Error('The plan document is not on the branch yet.');
-  const next = applyAnswer(f.text, questionId, answer);
-  if (next === null) throw new Error(`There is no question ${questionId} to answer in ${f.path}, or the answer was empty.`);
+  if (applyAnswer(f.text, questionId, answer) === null) throw new Error(`There is no question ${questionId} to answer in ${f.path}, or the answer was empty.`);
+  const clean = answer.replace(/\s*\n\s*/g, ' ').trim();
+  await pool.query(
+    `INSERT INTO plan_pending_answers (task_id, question_id, answer) VALUES ($1, $2, $3)
+     ON CONFLICT (task_id, question_id) DO UPDATE SET answer = EXCLUDED.answer, updated_at = now()`,
+    [task.id, questionId.toUpperCase(), clean],
+  );
+  const held = await heldPlanAnswers(task.id);
+  const p = planProgress(parseQuestions(applyHeldAnswers(f.text, held)));
+  await updateTask(task.id, { planAnswered: p.answered, planTotal: p.total, lastNote: `Answered ${questionId.toUpperCase()} in the plan (${p.answered} of ${p.total}), tap Done answering to save` });
+  return { text: `Held. ${p.answered} of ${p.total} answered. Tap "Done answering" to save them in one commit.`, answered: p.answered, total: p.total, held: held.length };
+}
+
+/** "Done answering": every held answer goes into the plan on the task's branch in one commit. */
+export async function commitPlanAnswers(taskId: number): Promise<{ text: string; answered: number; total: number; held: number }> {
+  const { task, project } = await loadTask(taskId);
+  if (task.taskType !== 'planning') throw new Error('That is a change task, it has no plan document.');
+  const held = await heldPlanAnswers(taskId);
+  const f = await planFile(task, project);
+  if (!f) throw new Error('The plan document is not on the branch yet.');
+  if (!held.length) {
+    const p = planProgress(parseQuestions(f.text));
+    return { text: 'Nothing to save: no held answers.', answered: p.answered, total: p.total, held: 0 };
+  }
+  if (task.runActive) throw new Error('The coding session is still working on the plan. Save the answers when it has finished.');
+  const next = applyHeldAnswers(f.text, held);
   if (config.isPreview) await pool.query('UPDATE tasks SET plan_doc = $2 WHERE id = $1', [task.id, next]);
-  else await github.putFile(repoOf(project), f.path, task.branch, next, `OpenPocket #${task.id}: Answer ${questionId.toUpperCase()} in the plan`);
+  else await github.putFile(repoOf(project), f.path, task.branch, next, planAnswersMessage(task.id, held.map((h) => h.id)));
+  // Only what was committed is released: an answer given meanwhile stays held.
+  for (const h of held) await pool.query('DELETE FROM plan_pending_answers WHERE task_id = $1 AND question_id = $2 AND updated_at = $3', [taskId, h.id, h.at]);
   const p = planProgress(parseQuestions(next));
-  await updateTask(task.id, { planPath: f.path, planAnswered: p.answered, planTotal: p.total, lastNote: `Answered ${questionId.toUpperCase()} in the plan (${p.answered} of ${p.total})` });
-  return { text: `Saved. ${p.answered} of ${p.total} answered.`, answered: p.answered, total: p.total };
+  await updateTask(task.id, { planPath: f.path, planAnswered: p.answered, planTotal: p.total, lastNote: `Saved ${held.length} plan answer${held.length === 1 ? '' : 's'} in one commit (${p.answered} of ${p.total})` });
+  return { text: `Saved ${held.length} answer${held.length === 1 ? '' : 's'} in one commit. ${p.answered} of ${p.total} answered.`, answered: p.answered, total: p.total, held: 0 };
+}
+
+/** Sweep: held answers that have been quiet for 10 minutes are committed. */
+export async function commitQuietPlanAnswers(): Promise<number> {
+  const { rows } = await pool.query<{ task_id: string; last: Date }>('SELECT task_id, max(updated_at) AS last FROM plan_pending_answers GROUP BY task_id');
+  let n = 0;
+  for (const r of rows) {
+    if (!planAnswersDue(r.last)) continue;
+    try { await commitPlanAnswers(Number(r.task_id)); n++; } catch (err) { console.error('commitQuietPlanAnswers failed', r.task_id, err); }
+  }
+  return n;
 }
 
 export interface DiagnosisView {
