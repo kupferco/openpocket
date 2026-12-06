@@ -80,7 +80,8 @@ export function stalledReleasable(o: { mergedAt: number | null; deadlineMs: numb
 //  - otherwise the run's own verdict.
 export const NO_SHA_GRACE_MS = 3 * 60_000;
 export const NO_RUN_MS = 20 * 60_000;
-// OP #760: GitHub has shown runs for the merge commit (so the push was processed) but none is the production deploy, and
+// OP #760 TRANSITION CASE, removable once every project uses the workflow where the deploy job always starts and ends
+// with "nothing to deploy" (OP-721; that is a successful run and needs no rule here). Until then: GitHub has shown runs for the merge commit (so the push was processed) but none is the production deploy, and
 // none is active: the project's workflow skipped the change (paths-ignore, docs or scripts only). Nothing will deploy.
 export const NOTHING_TO_DEPLOY_MS = 2 * 60_000;
 

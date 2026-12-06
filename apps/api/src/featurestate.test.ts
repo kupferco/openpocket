@@ -25,7 +25,14 @@ test('a deploy still running: stage from the run', () => {
   assert.equal(deriveRelease(stored(), merged, { ...noDeploy, run: { status: 'in_progress', conclusion: null } }, now).state, 'going_out');
 });
 
-test('merged and no production deploy will run: simply Live', () => {
+test('a deploy that ends "nothing to deploy" is a successful run: plain Live, no special wording (OP-721 workflows)', () => {
+  const d = deriveRelease(stored(), merged, { ...noDeploy, run: { status: 'completed', conclusion: 'success' } }, now);
+  assert.equal(d.state, 'live');
+  assert.equal(d.note, null);
+  assert.equal(d.patch.prodState, 'live');
+});
+
+test('TRANSITION: merged and no production deploy run exists for the commit (before OP-721 workflows): simply Live', () => {
   // F28 / F53: runs exist for the commit (gitleaks), none is the deploy, none is active.
   const d = deriveRelease(stored({ state: 'open', prodState: 'deploying' }), merged, noDeploy, now);
   assert.equal(d.state, 'live');
