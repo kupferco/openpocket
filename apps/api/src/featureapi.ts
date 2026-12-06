@@ -20,7 +20,7 @@ import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
 import { projectFeatureVerdicts } from './conflictenginewire.js';
 import { warningLine, type FeatureVerdict } from './conflictengine.js';
-import { approveButton, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
+import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
 import { checkTitle, renamedLine } from './rename.js';
@@ -72,7 +72,7 @@ export interface FeatureDetail extends FeatureView {
   /** The finished board rows of these tasks (same shape as `GET /tasks`, without the plan), so the page needs no other request. */
   rows: Record<string, unknown>[];
   events: { id: number; kind: string; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }[];
-  next: { label: string; held: string | null; button?: ApproveButton } | null;
+  next: { label: string; held: string | null; button?: ApproveButton; /** OP #762: false = no Approve button; `stateText` says why in words. */ approvable: boolean; stateText: string | null } | null;
   canBack: boolean; canRevert: boolean; previewUrl: string | null; branch: string; prNumber: number | null;
   queueNote: string | null;
   runsWith: RunsWith;
@@ -205,6 +205,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const live = await githubFacts(r, project);
     const bc = await branchChecks(r, project);
     const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
+    const checksShown = reconcileChecks(bc, box);
+    const approval = featureApproval({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), box });
     const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
     const myPos = queue.rows.find((m) => m.mine)?.position ?? 0;
     const first = queue.rows.filter((q) => q.position !== null && !q.mine && q.position < myPos);
@@ -217,14 +219,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     }
     const ov = await overlapOf(r);
     return {
-      ...(await view(r, project.name, project.code, project)), checks: bc,
+      ...(await view(r, project.name, project.code, project)), checks: checksShown,
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning, overlap: ov,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
       events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
-      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, ...(nextId === 'live' ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: bc && bc.state !== 'unknown' ? bc.state : 'none', checksUrl: bc?.url ?? null }) } : {}) } : null,
+      next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, approvable: approval.approvable, stateText: approval.stateText, ...(nextId === 'live' && approval.approvable ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: checksShown && checksShown.state !== 'unknown' ? checksShown.state : 'none', checksUrl: checksShown?.url ?? null }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
       previewUrl: null,
@@ -321,8 +323,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
       if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
-      done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
-      return `Approved into feature ${await label(release)}: its branch is merged into the feature.`;
+      const o = await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason);
+      // OP #762: nothing merged but work was started (conflict resolver, branch update): a result, not an error, so no screen keeps an Approve button live.
+      if (!o.ok && o.conflict) return { merged: false, text: o.reason };
+      done(o);
+      return { merged: true, text: `Approved into feature ${await label(release)}: its branch is merged into the feature.` };
     },
     reject: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
