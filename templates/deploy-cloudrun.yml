@@ -379,7 +379,8 @@ jobs:
 
   production:
     needs: check
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # OP #763: production is deployed from main only, also for a manual run (workflow_dispatch) on any other branch.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The approval gate. OpenPocket sets the repo variable OPENPOCKET_PROD_ENVIRONMENT from

@@ -1358,6 +1358,7 @@ admin.get('/features/:id', async (req, res) => {
 });
 admin.post('/features/:id/tasks', actFeature(async (id, body, sc) => ({ text: await sc.features.addTask(id, Number(body.taskId)) })));
 admin.post('/features/:id/move', actFeature(async (id, body, sc) => ({ text: await sc.features.move(id, body.direction === 'back' ? 'back' : 'next', reasonOf(body)) })));
+admin.put('/features/:id/preview-choice', actFeature(async (id, body, sc) => sc.features.setPreviewChoice(id, body.choice)));
 admin.put('/features/:id/runs-with', actFeature(async (id, body, sc) => sc.features.setRunsWith(id, { machine: body.machine, agent: body.agent })));
 admin.delete('/features/:id', actFeature(async (id, _b, sc) => ({ text: await sc.features.remove(id) })));
 admin.post('/features/:id/bring-in-main', actFeature(async (id, _b, sc) => ({ text: await sc.features.bringInMain(id) })));

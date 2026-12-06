@@ -382,7 +382,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
               {f.path.map((s) => <li key={s.id} className={s.current ? 'cur' : s.done ? 'done' : ''} aria-current={s.current ? 'step' : undefined}><b>{s.label}</b><span>{s.note}</span>{s.id === 'live' && f.goingOut && <GoingOutPanel box={f.goingOut} onAct={goingOutAct} />}</li>)}
             </ol>
             <div className="ft-prev"><span className={`ft-dot${f.previewUrl ? ' ok' : ''}`} aria-hidden="true" />
-              <div><b>Feature preview <span className="ft-sub">· built on {f.runsWith.machineLabel}</span></b>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer">{f.previewUrl}</a> : <span className="ft-sub">Not ready yet. It updates each time a task is approved in.</span>}</div>
+              <div><b>Feature preview <span className="ft-sub">· {f.runsWith.previewPlace.text}</span></b>{f.runsWith.previewPlace.offerCloud && <Btn onClick={() => void run(() => api.setFeaturePreviewChoice(f.id, 'cloud')).catch((e: Error) => setErr(e.message))}>Show it in the cloud instead</Btn>}{f.runsWith.previewPlace.where === 'cloud' && f.runsWith.machine.startsWith('machine:') && <Btn onClick={() => void run(() => api.setFeaturePreviewChoice(f.id, 'machine')).catch((e: Error) => setErr(e.message))}>Move it back to {f.runsWith.machineLabel}</Btn>}{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer">{f.previewUrl}</a> : <span className="ft-sub">Not ready yet. It updates each time a task is approved in.</span>}</div>
               {f.previewUrl && <a className="tm-btn sm" href={f.previewUrl} target="_blank" rel="noreferrer">Open preview</a>}
             </div>
             <div className="ft-actions">

@@ -443,6 +443,7 @@ export const api = {
   taskFeature: (taskId: number) => call<TaskFeature>(`/tasks/${taskId}/feature`),
   featureTaskAction: (taskId: number, action: 'approve' | 'reject' | 'take-out' | 'put-back' | 'leave', reason?: string) => post(`/tasks/${taskId}/feature/${action}`, { reason }),
   featureMoveTask: (taskId: number, target: { featureId: number } | { newTitle: string }) => post(`/tasks/${taskId}/feature/move`, target),
+  setFeaturePreviewChoice: (id: number, choice: 'cloud' | 'machine') => call<import('../../api/src/previewplace').PreviewPlace>(`/features/${id}/preview-choice`, { method: 'PUT', body: JSON.stringify({ choice }) }),
   setRunsWith: (id: number, patch: { machine?: string; agent?: string }) => call<import('../../api/src/featureapi').RunsWith>(`/features/${id}/runs-with`, { method: 'PUT', body: JSON.stringify(patch) }),
   setFeatureRules: (projectId: number, rules: FeatureRules) => call<{ rules: { useStaging: boolean; requireQa: boolean; checksMode: string } }>(`/projects/${projectId}/feature-rules`, { method: 'PUT', body: JSON.stringify(rules) }),
   orgPolicies: () => call<PolicyState[]>('/orgs/current/policies'),
