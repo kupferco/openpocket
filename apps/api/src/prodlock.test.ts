@@ -90,7 +90,7 @@ test('the release always happens in setProdState and refresh follows the approva
   const early = src.slice(src.indexOf('export async function setProdState'), src.indexOf('await updateTask(task.id, {\n    prodState: next,'));
   assert.match(early, /durableDeployFinished\(project, task\.id, next\)/, 'the early return must still release the lock');
   assert.match(src, /followApproval\(task, headBefore\)/, 'refresh moves the approval when OpenPocket merges main');
-  assert.match(src, /!approvedForProd\(task\)/, 'refresh does not sync approved tasks on file overlap');
+  assert.doesNotMatch(src, /staleOverlap/, 'refresh merges main only for a real conflict (OP #718)');
 });
 
 // OP #659

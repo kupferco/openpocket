@@ -663,6 +663,16 @@ async function run() {
       if (await page.locator('.tm-adminm').count()) fail(`${tag}: Tasks back button stayed in Admin`);
     }
 
+    // #717: the top-bar usage circles open the usage table.
+    {
+      const meter = page.locator('[data-usage-meter]');
+      await meter.waitFor();
+      await meter.click();
+      await page.locator('[data-usage-table]').waitFor();
+      if (!(await page.locator('[data-usage-table]').innerText()).includes('GitHub Actions')) fail(`${tag}: usage table has no Actions row`);
+      await page.keyboard.press('Escape');
+    }
+
     // History: one row per round; the link from a task filters to it.
     await openAdmin(page, 'History');
     await page.locator(TASKS_SEL).first().waitFor();

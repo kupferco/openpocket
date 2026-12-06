@@ -813,15 +813,16 @@ function build(sc: Scope): McpServer {
       const found = await resolveTask(sc, task_id, project, () => true, 'No open task to follow up on');
       if (typeof found === 'string') return text(found);
       try {
-        const { task, queued } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
+        const { task, queued, warning } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
         if (after?.length) {
           return text(`Stored: the follow-up for task ${task.ref}, ${task.title}, is sent by itself when ${after.map((i) => `${idRef(i)}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${after_criterion === 'after_merged' ? 'merged' : 'live'}. It waits in Awaiting; cancel_send_after cancels it.`);
         }
+        const warn = warning ? ` Heads-up: ${warning} Use find-out-what-failed first if you have not.` : '';
         return text(
-          queued
+          (queued
             ? `Queued, not started yet: it is waiting for the current run to finish, then starts by itself. Task ${task.ref}, ${task.title}, now has ` +
                 `${task.followups.length} follow-up${task.followups.length === 1 ? '' : 's'} waiting.`
-            : `Sent the follow-up to task ${task.ref}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`,
+            : `Sent the follow-up to task ${task.ref}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`) + warn,
         );
       } catch (err) {
         return text(`Couldn't send it: ${(err as Error).message}`);
@@ -1486,11 +1487,13 @@ function build(sc: Scope): McpServer {
         task_id: taskIdArg().describe('The planning task'),
         question: z.string().optional().describe('Question id, e.g. "Q3"'),
         answer: z.string().optional().describe('The answer; use the assumed default text to accept it'),
+        done: z.boolean().optional().describe('true = "Done answering": commit every held answer in one commit (otherwise they are committed after 10 quiet minutes)'),
       },
     },
-    async ({ task_id, question, answer }) => {
+    async ({ task_id, question, answer, done }) => {
       try {
         if (question && answer) return text((await sc.svc.answerPlanQuestion(task_id, question, answer)).text);
+        if (done) return text((await sc.svc.commitPlanAnswers(task_id)).text);
         const v = await sc.svc.planView(task_id);
         const lines = v.questions.map((q) => `${q.id}: ${q.text} | assumed: ${q.assumed ?? 'none'} | ${q.answer ? `answered: ${q.answer}` : 'open'}`);
         return text(`${v.answered} of ${v.total} questions answered.\n${lines.join('\n')}`);
