@@ -264,7 +264,7 @@ export function MenuItem({ icon, children, onClick, danger, trail, tour }: { ico
 }
 
 // `filters` sit next to the crumb and `action` before the theme switch (task 540: Project and Type filters, New task).
-export function TopBar({ crumb, dark, onTheme, onHome, avatar, filters, action, wide }: { crumb: ReactNode; dark: boolean; onTheme: () => void; onHome: () => void; avatar: ReactNode; filters?: ReactNode; action?: ReactNode; wide?: boolean }) {
+export function TopBar({ crumb, dark, onTheme, onHome, avatar, filters, action, usage, wide }: { crumb: ReactNode; usage?: ReactNode; dark: boolean; onTheme: () => void; onHome: () => void; avatar: ReactNode; filters?: ReactNode; action?: ReactNode; wide?: boolean }) {
   return (
     <div className="tm-top">
       <div className={`tm-wrap tm-top-in${wide ? ' bwide' : ''}`}>
@@ -272,6 +272,7 @@ export function TopBar({ crumb, dark, onTheme, onHome, avatar, filters, action, 
         {filters && <div className="tm-top-f">{filters}</div>}
         <div className="tm-top-r">
           {action}
+          {usage}
           <IconBtn n={dark ? 'sun' : 'moon'} tip={dark ? 'Switch to light' : 'Switch to dark'} onClick={onTheme} />
           {avatar}
         </div>

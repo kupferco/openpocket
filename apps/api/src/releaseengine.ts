@@ -403,12 +403,13 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
-  // OP #757: bring main in first, once; the checks then run once, on the merged result.
-  const brought = await bringIn(r, project, actor, deps, reason);
-  if (brought.kind === 'conflict') return fail(brought.line, true);
-  if (brought.kind === 'merged') {
-    await markWaitingForChecks(r, actor.userId, reason, brought.line);
-    return { ok: true, queued: true };
+  // OP #759 + #757: the one full check of a feature. Main is brought in first when it changed files the feature also changes
+  // (once, not again while it waits), then the target is merged and the feature's pull request opened, which starts the full checks.
+  if (r.prodState !== 'checking') {
+    const brought = await bringIn(r, project, actor, deps, reason);
+    if (brought.kind === 'conflict') return fail(brought.line, true);
+    const prep = await prepareFullCheck(r, project, actor, deps);
+    if (prep) return fail(prep.message, true);
   }
 
   const gate = await checksGate(r, project, deps);
@@ -486,6 +487,27 @@ export async function bringInForReady(projectId: number, deps: EngineDeps): Prom
     if (b.kind === 'merged') done.push(r.id);
   }
   return done;
+}
+
+/**
+ * Merge the target branch into the feature branch, then open the feature's pull request so its full checks run once on the
+ * merged result. Null = ready to wait for the checks; otherwise the conflict or error to tell the owner.
+ */
+async function prepareFullCheck(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps): Promise<{ message: string } | null> {
+  const repo = repoOf(project);
+  const target = r.targetBranch ?? project.defaultBranch;
+  const upd = await deps.git.mergeBranch(repo, r.branch, target, `Merge ${target} into feature #${r.number}`).catch(() => ({ result: 'error' as const, message: undefined as string | undefined }));
+  if (upd.result === 'conflict') {
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, body: upd.message ?? `The feature conflicts with ${target}.` });
+    return { message: `The feature conflicts with ${target}. Bring ${target} into the feature branch and try again.` };
+  }
+  if (upd.result === 'error') return { message: `GitHub would not bring ${target} into the feature branch: ${upd.message ?? 'unknown error'}` };
+  try {
+    await deps.git.openPull(repo, r.branch, target, `Feature #${r.number}: ${r.title}`, `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
+  } catch (err) {
+    return { message: (err as Error).message };
+  }
+  return null;
 }
 
 /** The checks of the feature branch head: the full run on the whole branch, for every feature (OP #696). Null: nothing to wait for. */

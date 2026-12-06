@@ -420,7 +420,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             <p className="ft-note">Solo? Turn both off and Next goes straight to prod. With customers, turn them on. Prod stays locked until QA approves.</p>
             <div className="ft-checks" aria-label="Checks">
               <b>Checks</b>
-              <p className="ft-note">{f.rules.checksMode === 'full' ? 'Every round runs the full checks.' : f.rules.checksMode === 'cheap' ? 'Fast mode: cheap checks per task (typecheck, lint, tests of changed files).' : 'Fast mode: no checks between rounds.'} The full run on the feature comes before staging or prod.</p>
+              <p className="ft-note">{f.rules.checksMode === 'full' ? 'Every round runs the full checks.' : f.rules.checksMode === 'cheap' ? 'Fast mode: cheap checks per task (typecheck, lint, tests of changed files).' : 'Fast mode: no checks between rounds.'} The feature runs one full check when it is ready to go out: main is merged in first, then the checks run once on the result.</p>
               {f.rules.checksMode === 'none' && <Chip>no checks</Chip>}
             </div>
           </section>
