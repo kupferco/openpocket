@@ -2,8 +2,8 @@ import { idRef , missingTask } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
-import { releaseLive, startWaitingFeatures, addFeatureEvent } from './releasefacade.js';
+import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, projectsWithOpenReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
+import { releaseLive, startWaitingFeatures, bringInForReady, addFeatureEvent } from './releasefacade.js';
 import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
@@ -3472,6 +3472,10 @@ export async function healProdLocks(): Promise<number> {
   // OP #669: features that asked to go out and are waiting (checks, an earlier feature) are sent on by the sweep too.
   for (const projectId of await projectsWithQueuedReleases()) {
     try { if ((await startWaitingFeatures(projectId)).length) healed++; } catch (err) { console.error(`prod lock: queue of project ${projectId} could not start`, err); }
+  }
+  // OP #757: a feature that is ready to go out gets main brought in early when main changed files it also changes.
+  for (const projectId of await projectsWithOpenReleases()) {
+    try { if ((await bringInForReady(projectId)).length) healed++; } catch (err) { console.error(`bring in main: project ${projectId} could not be checked`, err); }
   }
   return healed;
 }
