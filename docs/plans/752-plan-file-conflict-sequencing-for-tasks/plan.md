@@ -220,7 +220,7 @@ Answer: In slice 1 every shared file holds. A second optimisation adds the "addi
 Context: merging early finds the conflict on the feature side, but coupling two unfinished features is risky.
 Assumed: Main automatically (sweep, when the feature is ready to go out, plus a "Bring in main now" button). Another feature only after it is approved and going out; before that, a warning.
 Type: business
-Answer: _open_
+Answer: Yes. When a feature is ready to go out (plus a "Bring in main now" button), the engine first merges main into the feature branch automatically. If there is no conflict, it then runs the checks once, on the merged result; never run checks before the merge and again after it. If there is a conflict, it fixes the conflict first (the conflict resolver), then runs the checks once on the fixed result. Another feature's branch is only merged in after that feature is approved and going out; before that, only a warning.
 
 ### Q7. Is a single project the right largest unit for the engine, with a cross-project view left out?
 Context: the owner asked for workspace and project keys on every query and everything inside a project; a view across projects of one workspace would be a separate decision. Also, the members plan OP-713 could not be found, so the keys follow `scope()` and may need adjusting to it.
