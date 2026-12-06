@@ -475,6 +475,8 @@ export const api = {
   pairMachine: (id: number) => call<Pairing>(`/machines/${id}/pair`, { method: 'POST' }),
   retryPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/retry`, { method: 'POST' }),
   stopPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/stop`, { method: 'POST' }),
+  projectMemory: (projectId: number) => call<ProjectMemory>(`/projects/${projectId}/memory`),
+  refreshProjectMemory: (projectId: number) => call<{ id: number }>(`/projects/${projectId}/memory/refresh`, { method: 'POST' }),
   resetPreviewData: (projectId: number) => call<{ ok: boolean; note: string }>(`/projects/${projectId}/reset-preview-data`, { method: 'POST', body: JSON.stringify({ confirm: true }) }),
   updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { slotsPerProject?: number; slotDiskGb?: number; slotIdleDays?: number } & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   removeMachine: (id: number) => call<{ ok: true }>(`/machines/${id}`, { method: 'DELETE' }),
@@ -648,3 +650,6 @@ export interface TaskFileView {
   workingOn: string;
   overlaps: { taskId: number; shared: string[] }[];
 }
+
+/** Project memory (OP #722): `.openpocket/memory.md` on the default branch. */
+export interface ProjectMemory { exists: boolean; bytes: number; tokens: number; overBudget: boolean; ageDays: number | null; sources: string[]; open: boolean; lastRefreshAt: string | null }
