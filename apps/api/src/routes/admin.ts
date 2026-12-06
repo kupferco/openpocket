@@ -419,9 +419,42 @@ admin.get('/limits', async (_req, res) => {
 
 admin.post('/limits', async (req, res) => {
   try {
-    const b = (req.body ?? {}) as { instance?: boolean; userId?: number; limits?: unknown };
+    const b = (req.body ?? {}) as { instance?: boolean; userId?: number; orgId?: number; limits?: unknown };
+    const l = S(res).limits;
+    // Raising limits for others (or the whole instance) is the instance owner's; anyone may only touch their own row.
+    if ((b.instance === true || Number.isInteger(b.userId) || Number.isInteger(b.orgId)) && !l.isOwner()) {
+      res.status(403).json({ error: 'Only the owner of this instance can change limits for others.' });
+      return;
+    }
+    if (Number.isInteger(b.orgId)) {
+      res.json({ limits: await l.overrideOrg(b.orgId!, b.limits) });
+      return;
+    }
     const target = b.instance === true ? null : Number.isInteger(b.userId) ? b.userId! : undefined;
-    res.json({ limits: await S(res).limits.override(b.limits, target) });
+    res.json({ limits: await l.override(b.limits, target) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+// Owner view (OP #727): new users, the limits, and the kill switch (new work refused while on; nothing running is stopped).
+admin.get('/owner/signups', async (req, res) => {
+  try {
+    const l = S(res).limits;
+    if (!l.isOwner()) { res.status(403).json({ error: 'Only the owner of this instance can see this.' }); return; }
+    res.json(await l.signups(Number(req.query.days) || 30));
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+admin.post('/owner/kill-switch', async (req, res) => {
+  try {
+    const l = S(res).limits;
+    if (!l.isOwner()) { res.status(403).json({ error: 'Only the owner of this instance can use the kill switch.' }); return; }
+    const b = (req.body ?? {}) as { on?: unknown; reason?: unknown };
+    if (typeof b.on !== 'boolean') { res.status(400).json({ error: 'Say on: true or on: false.' }); return; }
+    res.json({ killSwitch: await l.setKill(b.on, typeof b.reason === 'string' ? b.reason : '') });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }
