@@ -202,7 +202,7 @@ Answer: Yes. Declared, edited and PR files only; prediction is a later, separate
 Context: a task with no report can still conflict, but holding others for a guess would stall the board.
 Assumed: Yes. Unknown never holds anything; it shows "files not reported".
 Type: technical
-Answer: _open_
+Answer: Yes. Unknown never holds anything; it shows "files not reported".
 
 ### Q4. Should slice 1 also stop a task that has just declared files overlapping a running one, or only decide at start?
 Context: two tasks started in the same minute both see no files. Stopping at first declaration catches this; it needs a stop and a hold in the same step.
