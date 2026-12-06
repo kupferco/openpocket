@@ -18,6 +18,8 @@ import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
+import { projectFeatureVerdicts } from './conflictenginewire.js';
+import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
@@ -79,6 +81,8 @@ export interface FeatureDetail extends FeatureView {
   pill: { label: string; tone: 'accent' | 'amber' | 'red' | 'plain' };
   queue: QueueView;
   goFirstWarning: string | null;
+  /** OP #757: the conflict engine's verdict for this feature (API only, no screen yet): free, merge main first, or conflict; plus the warn-only overlaps with other features. */
+  overlap: { verdict: FeatureVerdict['kind']; reason: string | null; files: string[]; target: string | null; warning: string | null } | null;
   deleteGate: DeleteGate;
 }
 
@@ -211,9 +215,10 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const q of first) others.push({ number: q.number, files: [...new Set([...(await trackedFiles((await listReleaseTasks(q.id)).map((x) => x.taskId))).values()].flat())] });
       warning = goFirstWarning(r.number, goFirstOverlap(mine, others), first.map((q) => q.number));
     }
+    const ov = await overlapOf(r);
     return {
       ...(await view(r, project.name, project.code, project)), checks: bc,
-      goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning,
+      goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning, overlap: ov,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
@@ -227,6 +232,12 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       branch: r.branch, prNumber: r.prNumber,
       queueNote: (queued && busy ? `Feature ${await label(busy)} is going out first. This one starts when it is live.` : null) ?? ((r.state === 'open' || r.state === 'going_out') ? featureWaitingLine(r.prodState) : null),
     };
+  };
+
+  const overlapOf = async (r: Release): Promise<FeatureDetail['overlap']> => {
+    const v = (await projectFeatureVerdicts(r.projectId).catch(() => null))?.verdicts.get(r.id);
+    if (!v) return null;
+    return { verdict: v.kind, reason: v.reason, files: 'files' in v ? v.files : [], target: v.kind === 'merge_first' ? (v.target === 'main' ? 'main' : v.target.ref) : null, warning: warningLine(v.warnings) };
   };
 
   const label = async (r: { projectId?: number; number: number }): Promise<string> => featureRef(r.projectId ? (await getProject(r.projectId))?.code : null, r.number);
@@ -361,6 +372,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const x of rows.filter((y) => y.gone)) await removeTaskFromRelease(x.taskId);
       if (!(await deleteRelease(r.id))) bad('The feature has an open task now. Move it to another feature first.');
       return `Feature #${r.number} is deleted.`;
+    },
+    /** OP #757 "Bring in main now": merges main (and a feature that is going out) into the feature branch when they changed files it also changes. Its checks then run once, on the merged result. */
+    bringInMain: async (featureId: number) => {
+      const r = await feature(featureId);
+      const role = await need(r.projectId, 'feature.approve', 'bring main into a feature');
+      const o = done(await engine.bringInNow(r.id, await actor(r.projectId, role), await realDeps()));
+      return 'line' in o ? o.line : 'Done.';
     },
     /** Stop checks: cancels the runs on the feature branch and takes the go-out request back. The feature stays Building. */
     stopChecks: async (featureId: number) => {
