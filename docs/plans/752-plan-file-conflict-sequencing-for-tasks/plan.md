@@ -232,7 +232,7 @@ Answer: Yes — per project only. No cross-project view; tasks in different proj
 Context: both change the same files; building in parallel would conflict.
 Assumed: Yes. Engine and task hold first, screens after the table build.
 Type: business
-Answer: _open_
+Answer: Yes. Engine and task hold first, screens after the table build.
 
 ### Q9. Do you agree that machine placement stays out of the engine, and that parallel tasks in one feature session (OP-F68) wait for slice 1?
 Context: placement chooses where a run goes; the engine decides whether and when. Warm-machine feature sessions put a feature's tasks into one folder, where overlap is worst.
