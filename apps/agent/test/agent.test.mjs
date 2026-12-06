@@ -744,3 +744,20 @@ test('feature session: id and context size are read from the stream (OP #721)', 
   assert.equal(contextTokensOf(JSON.stringify({ type: 'result' })), null);
   assert.equal(readStreamLine(JSON.stringify({ type: 'result', subtype: 'success', session_id: 'abcdef123456', result: 'ok' })).sessionId, 'abcdef123456');
 });
+
+test('agent updates are accepted only with a signature from a trusted key (OP #724)', async () => {
+  const { generateKeyPairSync, sign, createHash } = await import('node:crypto');
+  const { verifyAgentSignature, signedMessage, keyIdOf } = await import('../openpocket-agent.mjs');
+  const mk = () => { const { privateKey, publicKey } = generateKeyPairSync('ed25519'); return { privateKey, spki: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }; };
+  const a = mk(), b = mk();
+  const file = Buffer.from("export const VERSION = '9.9.9';");
+  const sha256 = createHash('sha256').update(file).digest('hex');
+  const doc = (k) => ({ version: '9.9.9', sha256, keyId: keyIdOf(k.spki), sig: sign(null, Buffer.from(signedMessage('9.9.9', sha256)), k.privateKey).toString('base64') });
+  assert.equal(verifyAgentSignature(file, doc(a), [a.spki]).ok, true);
+  assert.equal(verifyAgentSignature(file, doc(a), [b.spki, a.spki]).ok, true, 'rotation: either listed key');
+  assert.equal(verifyAgentSignature(file, doc(b), [a.spki]).ok, false, 'an untrusted key');
+  assert.equal(verifyAgentSignature(Buffer.from('changed'), doc(a), [a.spki]).ok, false, 'a different file');
+  assert.equal(verifyAgentSignature(file, { ...doc(a), version: '9.9.8' }, [a.spki]).ok, false, 'a changed version');
+  assert.equal(verifyAgentSignature(file, null, [a.spki]).ok, false, 'no signature');
+  assert.match(verifyAgentSignature(file, doc(a), []).reason, /no signing key/, 'no keys set up refuses');
+});
