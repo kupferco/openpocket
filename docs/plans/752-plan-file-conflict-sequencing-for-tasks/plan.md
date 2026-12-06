@@ -250,7 +250,7 @@ Answer: No timeout. A held task never starts until the task it waits for is done
 Context: it continues plan 614 (the "later job"), answers the "later" in plan 694 section 5, shares screens with plan 700 and depends on plan 710 (warm machine, OP-F68). I could not read OP-713.
 Assumed: Plan 614 and 694 are superseded where they say "warn only"; the rest is unchanged. 
 Type: business
-Answer: _open_
+Answer: Plan 614 and 694 are superseded where they say "warn only"; the rest is unchanged.
 
 ## Suggested tasks
 1. Conflict engine core: the pure module with FileSets, verdicts and a scope key, plus the scope-guard tests; no behaviour change yet.
