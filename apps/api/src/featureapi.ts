@@ -321,8 +321,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
       if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key })) bad('This task is not ready for review yet.');
-      done(await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason));
-      return `Approved into feature ${await label(release)}: its branch is merged into the feature.`;
+      const o = await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason);
+      // OP #762: nothing merged but work was started (conflict resolver, branch update): a result, not an error, so no screen keeps an Approve button live.
+      if (!o.ok && o.conflict) return { merged: false, text: o.reason };
+      done(o);
+      return { merged: true, text: `Approved into feature ${await label(release)}: its branch is merged into the feature.` };
     },
     reject: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);

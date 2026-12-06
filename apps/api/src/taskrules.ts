@@ -133,6 +133,7 @@ export interface TaskFeatureInfo {
   stageLabel: string;            // the feature's own stage word ("Building", "On staging", "Live")
   taskState: TaskFeatureState;   // this task's place in it
   tasksIn: number; tasksTotal: number;
+  fixingConflict?: boolean;      // OP #762: the conflict resolver is running for this task; it shows "Fixing a conflict", not "Coding"
   machine: string; agent: string;
 }
 export const IN_FEATURE_STAGE = 'In feature';

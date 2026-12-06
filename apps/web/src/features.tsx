@@ -8,7 +8,7 @@ import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './Ta
 import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
-import { ago, featureStageKey } from './tasks';
+import { ago, featureStageKey, approveOutcome, type ApproveResult } from './tasks';
 import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
 import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, type TaskFeatureInfo } from '../../api/src/taskrules';
 import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
@@ -56,16 +56,28 @@ export function FeatureFilter({ project, value, onChange }: { project: number; v
 
 /** The reason sheet: every approve, reject, take out, Next and revert opens it. The reason is optional but always offered. */
 export function ReasonSheet({ title, intro, confirm, danger, onConfirm, onClose }: {
-  title: string; intro?: ReactNode; confirm: string; danger?: boolean; onConfirm: (reason: string) => Promise<void>; onClose: () => void;
+  title: string; intro?: ReactNode; confirm: string; danger?: boolean; onConfirm: (reason: string) => Promise<void | string>; onClose: () => void;
 }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const go = async () => {
     setBusy(true);
     setErr(null);
-    try { await onConfirm(reason.trim()); onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+    try { const n = await onConfirm(reason.trim()); if (n) { setNotice(n); setBusy(false); } else onClose(); } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
+  // OP #762: onConfirm may answer with a notice (nothing was done, work started): only OK is left, never the confirm button.
+  if (notice) return (
+    <div className="tm tm-layer">
+      <Modal title={title} onClose={onClose}>
+        <div className="ft-sheet">
+          <p className="ft-note" role="status" data-testid="sheet-notice">{notice}</p>
+          <div className="ft-actions"><Btn primary onClick={onClose}>OK</Btn></div>
+        </div>
+      </Modal>
+    </div>
+  );
   return (
     <div className="tm tm-layer">
       <Modal title={title} onClose={onClose}>
@@ -427,7 +439,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />
         </aside>
       </div>
-      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'approve', r))} />}
+      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={async (r) => { const o = approveOutcome(await api.featureTaskAction(ask.task!.taskId, 'approve', r) as ApproveResult); onMessage(o.text); load(); if (!o.merged) return o.text; }} />}
       {ask?.kind === 'reject' && ask.task && <ReasonSheet title={`Reject ${ask.task.ref}`} intro="Nothing merges. It stays listed here, greyed out, and can be put back in." confirm="Reject" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'reject', r))} />}
       {ask?.kind === 'take_out' && ask.task && <ReasonSheet title={`Take ${ask.task.ref} out`} intro="This reverts its merge and re-runs the checks." confirm="Take out" danger onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'take-out', r))} />}
       {ask?.kind === 'next' && f.next && <ReasonSheet title={f.next.label} intro={f.rules.useStaging ? 'The feature moves on one stage.' : 'The feature goes to prod for everyone, as one deploy.'} confirm={f.next.label} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureMove(f.id, 'next', r))} />}
