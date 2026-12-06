@@ -451,6 +451,9 @@ test('a locked mirror config is recognised so git is retried', async () => {
   const { isConfigLockError } = await import('../openpocket-agent.mjs');
   assert.ok(isConfigLockError({ stderr: "error: could not lock config file /m.git/config: File exists\nfatal: unable to write upstream branch configuration" }));
   assert.ok(!isConfigLockError(new Error('rejected: non-fast-forward')));
+  const { isRefLockError } = await import('../openpocket-agent.mjs');
+  assert.ok(isRefLockError({ stderr: "error: cannot lock ref 'refs/remotes/origin/release/68-x': is at aaa but expected bbb" }));
+  assert.ok(!isRefLockError(new Error('rejected: non-fast-forward')));
 });
 
 test('the switcher carries the old per-project number so old ?task= links still resolve', () => {

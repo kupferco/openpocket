@@ -23,9 +23,12 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.9.3';
+export const VERSION = '1.9.4';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
+// Two fetches of one mirror at once (two tasks of a project, the preview host) can race on a ref:
+// "cannot lock ref ... is at X but expected Y". The ref has moved on; asking again succeeds.
+export const isRefLockError = (err) => /cannot lock ref|unable to update local ref|couldn't lock ref|Unable to create '.*\.lock'/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
 export const HOME = process.env.OPENPOCKET_HOME || join(homedir(), '.openpocket');
 const CONFIG = join(HOME, 'config.json');
@@ -796,7 +799,7 @@ class PreviewSlots {
       catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${repo}.git`, mirror]); }
       await this.agent.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     }
-    await this.agent.git(mirror, ['fetch', 'origin', '--prune']);
+    await this.agent.fetchMirror(mirror);
     return mirror;
   }
 
@@ -1445,6 +1448,16 @@ class Agent {
       }
     }
   }
+  // `git fetch origin --prune` on a mirror, retried when another fetch moved a ref meanwhile.
+  async fetchMirror(mirror) {
+    for (let i = 0; ; i++) {
+      try { return await this.git(mirror, ['fetch', 'origin', '--prune']); }
+      catch (err) {
+        if (i >= 4 || !(isRefLockError(err) || isConfigLockError(err))) throw err;
+        await new Promise((r) => setTimeout(r, 400 * (i + 1) + Math.random() * 400));
+      }
+    }
+  }
 
   // Bare mirror per project, one worktree per task, never the user's own folder.
   async prepareWorkspace(job, signal, runLog = null, onInstall = () => {}) {
@@ -1459,7 +1472,7 @@ class Agent {
       catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${p.repo}.git`, mirror], { signal }); }
       await this.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     }
-    await this.git(mirror, ['fetch', 'origin', '--prune']);
+    await this.fetchMirror(mirror);
     const dir = workDir(p.repo, job.taskId);
     const onBranch = (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.branch}`]).catch(() => '')) !== '';
     if (!existsSync(dir)) {
