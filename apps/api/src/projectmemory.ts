@@ -4,6 +4,8 @@
 // truth; nothing here is stored in the database. Pure rules only: paths, size, age, when a refresh is due, the refresh brief.
 // The GitHub reads and the task creation are in projectmemorywire.ts.
 
+import { mentionsLegacyName } from './legacy.js';
+
 export const MEMORY_FILE = '.openpocket/memory.md';
 export const MEMORY_DIR = '.openpocket/memory/';
 /** The line the workflow reads from the brief to know a run is a memory refresh (a forged line only makes a run stricter). */
@@ -40,6 +42,9 @@ export function memoryViolation(changed: string[]): string | null {
   const shown = bad.slice(0, 10).join(', ') + (bad.length > 10 ? `, and ${bad.length - 10} more` : '');
   return `Memory task changed app files: ${shown}. A memory refresh may only write ${MEMORY_FILE} and ${MEMORY_DIR}, so nothing was pushed.`;
 }
+
+/** The memory files whose text carries the old product name. A refresh must not write it; the workflow step and tests use the same rule. */
+export const memoryLegacyNames = (files: Array<{ path: string; text: string }>): string[] => files.filter((f) => mentionsLegacyName(f.text)).map((f) => f.path);
 
 /** A rough token count (four characters a token): enough for a budget, no tokenizer needed. */
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -136,6 +141,7 @@ export function memoryRules(reason: string, notes: string[]): string {
     `- Keep \`${MEMORY_FILE}\` under about ${MEMORY_TOKEN_BUDGET.toLocaleString('en-US')} tokens and the whole folder under ${MEMORY_FOLDER_TOKEN_BUDGET.toLocaleString('en-US')}. When it would go over, delete something: an old fact has to earn its place.`,
     '- Keep: an architecture map (top-level folders, entry points, where the business rules live, how to run the checks, the stack), a short glossary, gotchas (one line each with the task reference), and a file index (path and one-line purpose). Point to CLAUDE.md for rules, never copy them.',
     '- Mark every item that points at a file with `source: <repo path>`, so a later change to that file marks the item stale.',
+    '- Never write the product\'s old name (before the rename). Say OpenPocket; where the old names still work, point to `apps/api/src/legacy.ts` without spelling them.',
     '- Drop anything stale or no longer true on the default branch. Never include secrets, tokens, personal or customer data, an earlier task\'s conversation, its brief, error output, or anything about a branch that is not merged.',
     ...(notes.length ? ['- Sessions reported these corrections; check each against the code and keep only what is true:', ...notes.map((n) => `  - ${n}`)] : []),
     'It has no preview; when merged, nothing deploys.',

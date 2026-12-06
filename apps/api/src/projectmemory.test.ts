@@ -76,3 +76,10 @@ test('a pull request merged into the default branch asks the memory check; one i
   await handleGithubDelivery('pull_request', 'm3', pr('main', false), deps);
   assert.deepEqual(calls, [9]);
 });
+
+test('memory text never carries the old product name, and the refresh brief says so', async () => {
+  const { memoryLegacyNames, memoryRules } = await import('./projectmemory.js');
+  const old = ['Vi', 'ber'].join('');
+  assert.deepEqual(memoryLegacyNames([{ path: 'a.md', text: `${old} names` }, { path: 'b.md', text: 'OpenPocket' }]), ['a.md']);
+  assert.match(memoryRules('x', []), /old name/);
+});
