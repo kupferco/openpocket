@@ -284,13 +284,26 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
 // ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
 /** The one name of the category (the owner may rename it here). */
 export const STALE_LABEL = 'Stale';
-export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+export const STALE_HINT = 'Closed without ever being merged';
+/** OP #764: the two words for what happened to the work. "Archived" is never one of them. */
+export const OUTCOME_LIVE = 'Live';
+export const OUTCOME_CLOSED = 'Closed';
+/** The two places a thing has on the board: Active while it needs the owner, Archive once finished and tidied away (tasks: Stale). */
+export const PLACE_ACTIVE = 'Active';
+export const PLACE_ARCHIVE = 'Archive';
 /**
- * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
- * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ * A stale task: closed (or put away by hand), never merged. It is not Live, not Done, and nothing happens to it. Whether a leftover
+ * feature row exists does not matter: a leftover row can never hide a task. Web and API both read this one rule.
  */
 export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
-  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged';
+/** The one outcome of a task: Live when it shipped, Closed when it never merged and was closed, else null (still going). */
+export const taskOutcome = (t: { state: string; archiveOverride?: string | null; status?: { key?: string } | null }): string | null =>
+  t.state === 'merged' || t.status?.key === 'live' ? OUTCOME_LIVE : isStale(t) || t.status?.key === 'closed' ? OUTCOME_CLOSED : null;
+/** The one outcome of a feature: Live or Closed once finished, else null. */
+export const featureOutcome = (state: string): string | null => (state === 'live' ? OUTCOME_LIVE : state === 'closed' ? OUTCOME_CLOSED : null);
+/** The one place of a feature or task given whether it is finished and tidied away. */
+export const placeOf = (archived: boolean): string => (archived ? PLACE_ARCHIVE : PLACE_ACTIVE);
 
 /**
  * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)

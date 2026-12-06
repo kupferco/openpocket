@@ -16,7 +16,7 @@ import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
 import { backfillFeatures } from './releaseengine.js';
-import { reconcileBoard, detachStaleTasks } from './boardcleanup.js';
+import { reconcileBoard, sweepStaleAndEmpty } from './boardcleanup.js';
 import { realDeps as featureRealDeps } from './releasewire.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
@@ -219,7 +219,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['archive', archiveClosedTasks],
     ['prod lock', healProdLocks],
     ['features follow GitHub', throttled(60_000, reconcileFeatures)],
-    ['stale tasks leave their feature', throttled(300_000, detachStaleTasks)],
+    ['stale tasks leave their feature, empty features are tidied', throttled(60_000, sweepStaleAndEmpty)],
     ['merged into a feature is not live', throttled(300_000, healFeatureMergedTasks)],
     ['prod train jobs', ensureTrainJobs],
     ['prod train invariant', checkProdInvariant],

@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
+import { featureOutcome } from '../../api/src/taskrules';
 import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
@@ -478,7 +479,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
+    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0,
   }));
   const empty = items && all.length === 0;

@@ -77,6 +77,7 @@ import { computerPrBody, computerPrompt, hasPushedWork, stepSummaries, switchRep
 import { addEffort, estimateEffort, levelOf, measureRun } from './effort.js';
 import { chooseCoder, costOf, isCoder, OLD_WORKFLOW_NO_GROK, type CoderChoice } from './coder.js';
 import { defaultSettings } from './settings.js';
+import { detachClosedTask } from './boardcleanup.js';
 import { judgeRun } from './stuckrun.js';
 import { projectRunLimits, runCaps, loopWarning } from './runlimits.js';
 import { checkTitle, renamedLine } from './rename.js';
@@ -3651,15 +3652,18 @@ export async function closeTask(taskId: number, confirmOpen = false): Promise<st
   if (task.state === 'backlog' && task.backlogPrevState) throw new Error(`${task.ref} is parked in the backlog with its work. Bring it back first, or archive it.`);
   if (task.state === 'backlog') {
     await updateTask(task.id, { state: 'closed', lastNote: 'Removed from the backlog, never started' });
+    await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Removed from the backlog without starting', outcome: 'stopped' });
     return `Removed "${task.title}" from the backlog. Nothing was run or deployed.`;
   }
   if (task.state === 'awaiting' && !task.schedulePrevState) {
     await updateTask(task.id, { state: 'closed', lastNote: 'Closed while awaiting, never started', depBlock: null });
+    await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without starting', outcome: 'stopped', detail: `Was waiting for ${depsText(task.dependsOn)}` });
     return `Closed "${task.title}" without starting it. Nothing was run or deployed.`;
   }
   await updateTask(task.id, { state: 'closed', lastNote: 'Pull request closed without merging; branch kept', runActive: false, schedulePrevState: null, scheduleInstruction: null });
+  await detachClosedTask(task.id);
   await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without merging', outcome: 'stopped', detail: `Branch ${task.branch} kept` });
   return (
     `Closed "${task.title}"${pr ? ` (pull request #${pr.number})` : ''} without merging` +
@@ -3688,7 +3692,7 @@ export async function archiveClosedTasks(): Promise<number[]> {
       }
       if (pr && pr.state === 'open') continue; // reopened: refresh will pick it up
       await setArchive(t.id, 'archived', CLOSED_UNMERGED_REASON);
-      await addRound({ taskId: t.id, kind: 'archive', brief: `Archived automatically: ${CLOSED_UNMERGED_REASON}`, outcome: 'done', detail: `Reason: ${CLOSED_UNMERGED_REASON}` });
+      await addRound({ taskId: t.id, kind: 'archive', brief: `Closed automatically: ${CLOSED_UNMERGED_REASON}`, outcome: 'done', detail: `Reason: ${CLOSED_UNMERGED_REASON}` });
       out.push(t.id);
     } catch (err) {
       console.error(`auto-archive of closed task ${t.id} failed`, err);
@@ -3705,6 +3709,7 @@ export async function archiveTask(taskId: number, reason?: string | null): Promi
   const warn = mergedNotLive(task);
   const why = reason?.trim().slice(0, 500) || null;
   await setArchive(taskId, 'archived', why);
+  await detachClosedTask(taskId);
   const details = [
     why && `Reason: ${why}`,
     warn && `Archived while merged but not live in production yet (${task.prodState ?? 'deploying'})`,

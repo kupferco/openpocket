@@ -274,9 +274,9 @@ test('Needs action holds only real decisions: merged, closed and unknown states'
   const unknown = merged(null, 'deploying');
   assert.equal(matchesView(unknown, 'deploying'), true);
   assert.equal(matchesView(unknown, 'waiting'), false);
-  // closed without merging → off the board (Stale when it is in no feature), never Needs action, even when fresh
+  // closed without merging → off the board (Stale, even with a feature row left), never Needs action, even when fresh
   const closed = task('closed', { state: 'closed', updatedAt: recent, feature: { id: 1 } } as never);
-  assert.equal(matchesView(closed, 'stale'), false);
+  assert.equal(matchesView(closed, 'stale'), true);
   assert.equal(matchesView(closed, 'waiting'), false);
   // kept active by hand: still not a decision
   assert.equal(matchesView(task('closed', { state: 'closed', updatedAt: recent, archiveOverride: 'active' } as never), 'waiting'), false);
@@ -685,11 +685,14 @@ test('a task already in its feature, or rejected, has no approve button; a legac
 });
 
 // OP #730 / #738: Stale is the Tasks table's only place for a finished, never-merged task; there is no Tasks Archive.
-test('a closed, never-merged task with no feature is Stale; in a feature or merged it is not stale', () => {
+test('a closed, never-merged task is Stale with or without a feature row, labelled Closed; a merged one is not stale', async () => {
   const closed = task('closed', { state: 'closed', feature: null } as Partial<Task>);
   assert.equal(matchesView(closed, 'stale'), true);
   const inFeature = task('closed', { state: 'closed', feature: { id: 1 } } as unknown as Partial<Task>);
-  assert.equal(matchesView(inFeature, 'stale'), false);
+  assert.equal(matchesView(inFeature, 'stale'), true);
+  const { stageName } = await import('./tasks');
+  assert.equal(stageName(inFeature), 'Closed');
+  assert.ok(!/archived/i.test(stageName(inFeature)));
   const merged = task('live', { state: 'merged', archiveOverride: 'archived', feature: null } as Partial<Task>);
   assert.equal(matchesView(merged, 'stale'), false);
 });

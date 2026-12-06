@@ -933,11 +933,11 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'archive_task',
     {
-      title: 'Archive a task',
+      title: 'Close a task (put it in Stale)',
       description:
-        'File a finished task away so it leaves the Active list. Any task with nothing running can be archived, including failed ones; it is refused while a run, queued follow-ups or a deploy are going. If its changes are merged but not live in production yet, it still archives and the reply warns about that. ' +
-        'Reversible with unarchive_task, so no confirmation is needed. Does not merge, deploy or close anything.',
-      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is being archived, in a few words. Shown on the task and in the archive list.') },
+        'Close a finished task so it leaves the Active list and shows as Closed in Stale. Any task with nothing running can be closed this way, including failed ones; it is refused while a run, queued follow-ups or a deploy are going. If its changes are merged but not live in production yet, it still closes and the reply warns about that. ' +
+        'Reversible with unarchive_task (reopen), so no confirmation is needed. Does not merge or deploy anything.',
+      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is being closed, in a few words. Shown on the task.') },
     },
     async ({ task_id, reason }) => {
       try {
@@ -1027,8 +1027,8 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'unarchive_task',
     {
-      title: 'Unarchive a task',
-      description: 'Bring an archived task back to the Active list, where it stays. Does not change the task itself.',
+      title: 'Reopen a closed task',
+      description: 'Bring a closed task back to the Active list, where it stays. Does not change the task itself.',
       inputSchema: { task_id: taskIdArg() },
     },
     async ({ task_id }) => {
@@ -1154,7 +1154,7 @@ function build(sc: Scope): McpServer {
       ].filter(Boolean);
       const prog = ['working', 'queued', 'open', 'merged'].includes(s.task.state) ? await progressSpeech(sc, s.task) : null;
       if (prog) extra.unshift(`Progress: ${prog}`);
-      if (s.task.archiveOverride === 'archived' && s.task.archiveReason) extra.unshift(`Archived because: ${s.task.archiveReason}`);
+      if (s.task.archiveOverride === 'archived' && s.task.archiveReason) extra.unshift(`Closed because: ${s.task.archiveReason}`);
       if (s.task.failure && ['fixing', 'diagnose', 'redeploy', 'manual'].includes(s.task.status.key)) extra.unshift(failureSpeech(s.task.failure));
       if (s.task.state === 'awaiting') extra.unshift(`${sw!.waitsLine ? `${sw!.waitsLine}. ` : ''}${sw!.waits?.reason ? `Why: ${sw!.waits.reason} ` : ''}Waiting for: ${depsText(s.task.dependsOn)}${s.task.depBlock ? `. ${s.task.depBlock}` : ''}`);
       if (s.task.taskType === 'diagnosis' && s.task.status.key === 'diagnosis') {
