@@ -244,7 +244,7 @@ Answer: Yes to both.
 Context: a long task would hold followers for hours; a limit turns the hold back into a warning.
 Assumed: 120 minutes, a project setting (`overlap_hold_max_minutes`), with a History line when it expires.
 Type: business
-Answer: _open_
+Answer: 120 minutes, a project setting (overlap_hold_max_minutes), with a History line when it expires.
 
 ### Q11. Does this plan overlap another open plan I should reconcile?
 Context: it continues plan 614 (the "later job"), answers the "later" in plan 694 section 5, shares screens with plan 700 and depends on plan 710 (warm machine, OP-F68). I could not read OP-713.
