@@ -77,9 +77,10 @@ import { computerPrBody, computerPrompt, hasPushedWork, stepSummaries, switchRep
 import { addEffort, estimateEffort, levelOf, measureRun } from './effort.js';
 import { chooseCoder, costOf, isCoder, OLD_WORKFLOW_NO_GROK, type CoderChoice } from './coder.js';
 import { defaultSettings } from './settings.js';
-import { judgeRun, limitsFromHistory } from './stuckrun.js';
+import { judgeRun } from './stuckrun.js';
+import { projectRunLimits, runCaps, loopWarning } from './runlimits.js';
 import { checkTitle, renamedLine } from './rename.js';
-import { autopilotCounts, autopilotRunsToday, recentRunDurations, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
+import { autopilotCounts, autopilotRunsToday, addRound, listRounds, recordConflict, aiConflictCount, settleConflict, finishDeploy, finishRound, latestWorkOrigin, latestFiles, noteLatestWork, finalAnswers, recordCoder, recordRoundModel, recordTestCost } from './repos/rounds.js';
 import { chooseRunModel, runModelId, type RunModel } from './models.js';
 import { featureModel } from './featureruns.js';
 import { aiSyncNote, trimHunks, conflictWithNote } from './conflicts.js';
@@ -1037,7 +1038,18 @@ async function queueRequest(taskId: number, f: Followup): Promise<boolean> {
   return false;
 }
 
-export type ContinueResult = { task: Task; queued: boolean };
+export type ContinueResult = { task: Task; queued: boolean; /** OP #719: from round 3 on, a plain warning that offers "Find out what failed" first. */ warning?: string };
+
+// The round this follow-up will be: one per start, follow-up and steer already recorded, plus this one.
+async function loopGuard(task: Task, project: Project, origin: 'owner' | 'auto'): Promise<string | null> {
+  const rounds = await listRounds({ taskId: task.id, limit: 500 }).catch(() => []);
+  const round = rounds.filter((r) => r.kind === 'start' || r.kind === 'followup' || r.kind === 'steer').length + 1;
+  const text = loopWarning(round, !!task.failure?.repeat);
+  if (!text) return null;
+  await updateTask(task.id, { lastNote: text });
+  if (round === 3 && origin === 'owner') await announce({ projectId: project.id, taskId: task.id, kind: 'waiting', status: 'Round 3', title: `${project.name}: ${task.title}`, summary: text, action: 'Tap Find out what failed before sending it back again.', body: text }, true).catch(() => null);
+  return text;
+}
 
 // Another round on the same branch and pull request, like a second prompt
 // in the same VS Code session. While a run is going, the instructions wait
@@ -1055,20 +1067,21 @@ export async function continueTask(taskId: number, instructions: string, after: 
   // Continuing a task that was archived because its PR was closed brings it back to the board.
   if (task.archiveOverride === 'archived' && task.archiveReason === CLOSED_UNMERGED_REASON) await setArchive(task.id, 'active');
   if (origin === 'owner') instructions += await bigContinueNote(task);
+  const warning = await loopGuard(task, project, origin);
   const follow: Followup = { text: instructions, mode: 'after', at: new Date().toISOString(), origin };
   // A flag left over from a run that already ended must not queue this behind nothing.
   if (task.runActive && (await reconcileRun(task.id))) {
     const left = (await getTask(task.id))!;
     // The older queue may have started a run: this one waits for it, in order.
-    if (left.runActive && (await queueRequest(task.id, follow))) return { task: (await getTask(task.id))!, queued: true };
+    if (left.runActive && (await queueRequest(task.id, follow))) return { task: (await getTask(task.id))!, queued: true, ...(warning ? { warning } : {}) };
     await runFollowups(left, project, [follow]);
-    return { task: (await getTask(task.id))!, queued: false };
+    return { task: (await getTask(task.id))!, queued: false, ...(warning ? { warning } : {}) };
   }
   if (task.runActive && (await queueRequest(task.id, follow))) {
-    return { task: (await getTask(task.id))!, queued: true };
+    return { task: (await getTask(task.id))!, queued: true, ...(warning ? { warning } : {}) };
   }
   await runFollowups(task, project, [follow]);
-  return { task: (await getTask(task.id))!, queued: false };
+  return { task: (await getTask(task.id))!, queued: false, ...(warning ? { warning } : {}) };
 }
 
 // An awaiting task has no branch or run yet, so there is nothing to follow up on, stop or steer.
@@ -1141,7 +1154,6 @@ export async function stopStuckRuns(): Promise<number[]> {
   const stopped: number[] = [];
   const tasks = (await listTasks({ activeOnly: true, limit: 200 })).filter((t) => t.runActive && t.state !== 'stopped');
   if (!tasks.length) return stopped;
-  const limits = limitsFromHistory(await recentRunDurations().catch(() => []));
   for (const task of tasks) {
     try {
       const project = await getProject(task.projectId);
@@ -1150,11 +1162,13 @@ export async function stopStuckRuns(): Promise<number[]> {
       if (!run || run.status !== 'in_progress') continue;
       const startedAt = new Date(run.startedAt);
       const last = await lastEventAt(task.id, startedAt);
+      // OP #719: warn, stop and quiet limits are the project's settings (defaults 15, 30 and 10 minutes).
+      const limits = projectRunLimits((await getSettings(project.id)) ?? defaultSettings(), task);
       const v = judgeRun({ startedAt: startedAt.getTime(), lastActivityAt: last?.getTime() ?? null, now: Date.now() }, limits);
       if (v.action === 'warn') {
         if (warnedLong.has(run.id)) continue;
         warnedLong.add(run.id);
-        await announce({ projectId: project.id, taskId: task.id, kind: 'waiting', status: 'Long run', title: `${project.name}: ${task.title}`, summary: `The agent has been running for ${v.minutes} minutes.`, action: 'It stops by itself if it makes no progress.', body: `The run has been going for ${v.minutes} minutes.`, link: run.url }, true);
+        await announce({ projectId: project.id, taskId: task.id, kind: 'waiting', status: 'Long run', title: `${project.name}: ${task.title}`, summary: `The agent has been running for ${v.minutes} minutes.`, action: 'It pauses by itself at the project limit; you can then continue it.', body: `The run has been going for ${v.minutes} minutes.`, link: run.url }, true);
         continue;
       }
       if (v.action !== 'stop') continue;
@@ -5215,7 +5229,7 @@ function localPayload(project: Project, task: Task, text: string, requestIds: nu
   return {
     taskId: task.id, title: task.title.slice(0, 100), branch: task.branch, brief: text, requestIds, model: runModelId(model),
     repo: `${project.repoOwner}/${project.repoName}`, defaultBranch: project.defaultBranch, projectName: project.name, projectId: project.id,
-    webTools: !!project.webSearch, ...(task.baseBranch ? { base: task.baseBranch } : {}), ...(checks !== 'full' ? { checks } : {}),
+    webTools: !!project.webSearch, maxTurns: runCaps(task).turns, timeoutMinutes: runCaps(task).minutes, ...(task.baseBranch ? { base: task.baseBranch } : {}), ...(checks !== 'full' ? { checks } : {}),
   };
 }
 
