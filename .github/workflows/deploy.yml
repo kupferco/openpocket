@@ -196,12 +196,17 @@ jobs:
           fi
           echo "rest=$rest" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
-        if: steps.tree.outputs.skip != 'true'
+        if: steps.tree.outputs.skip != 'true' || steps.tree.outputs.why == 'docs'
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-        if: steps.tree.outputs.skip != 'true'
+        if: steps.tree.outputs.skip != 'true' || steps.tree.outputs.why == 'docs'
+      # OP #761: a docs-only change skips the checks, but docs and plans are public too: the scrub test (no personal data or
+      # real project names in any tracked file) always runs.
+      - name: Scrub check (docs-only changes)
+        if: steps.tree.outputs.why == 'docs'
+        run: npm test -w @openpocket/api -- src/scrub.test.ts
       # Layout check in a real browser (phone and desktop): fails on sideways
       # page scroll or a misaligned table header. Screenshots are attached.
       # Skipped on pull requests that touch no web or UI-check files; always
