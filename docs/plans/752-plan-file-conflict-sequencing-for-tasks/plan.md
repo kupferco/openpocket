@@ -238,7 +238,7 @@ Answer: Yes. Engine and task hold first, screens after the table build.
 Context: placement chooses where a run goes; the engine decides whether and when. Warm-machine feature sessions put a feature's tasks into one folder, where overlap is worst.
 Assumed: Yes to both.
 Type: business
-Answer: _open_
+Answer: Yes to both.
 
 ### Q10. What is the longest a task may wait for an overlapping task before it starts anyway?
 Context: a long task would hold followers for hours; a limit turns the hold back into a warning.
