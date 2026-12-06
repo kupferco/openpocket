@@ -3473,12 +3473,17 @@ export async function healProdLocks(): Promise<number> {
         }
       }
       const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
-      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active });
+      const commitRuns = !run && !later && r.deploySha ? (await github.runsForSha(repo, r.deploySha).catch(() => null))?.length ?? null : null;
+      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active, commitRuns });
       if (d.action === 'wait') {
         // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
         const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';
         if (r.prodState !== ps) await updateFeature(r.id, { prodState: ps });
       } else if (d.action === 'live') { await releaseLive(r.id); healed++; }
+      else if (d.action === 'nothing') {
+        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
+        await releaseLive(r.id); healed++;
+      }
       else if (d.action === 'failed' && run && run.conclusion === 'failure' && !(await listFeatureEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE))) {
         // OP #669: a failed deploy gets one automatic re-run of its failed jobs (hiccups); the feature stays out and the sweep reads the new attempt.
         if (await github.rerunFailedJobs(repo, run.id).catch(() => false)) {
