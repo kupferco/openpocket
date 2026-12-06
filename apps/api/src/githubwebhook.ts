@@ -45,6 +45,8 @@ export interface AppHookActions {
   previewDb?(action: 'open' | 'close', j: { projectId: number; pr: number; gitBranch: string; taskId: number | null }): Promise<void>;
   /** A pull request changed: re-read the repo's untracked ones (OP #582). Optional. */
   untracked?(owner: string, repo: string): Promise<void>;
+  /** A pull request was merged into the default branch: main moved, the project memory may be due for a refresh (OP #722). Optional. */
+  mainMerged?(owner: string, repo: string, prNumber: number): Promise<string>;
   /** Run the durable jobs the event made due, before the reply (nothing may run after the response). */
   poke(): Promise<void>;
 }
@@ -195,6 +197,10 @@ async function onRepoEvent(name: string, delivery: string | null, p: Payload, de
     }
   }
   if (name === 'pull_request' && actions.untracked) await actions.untracked(owner, repo).catch((err) => console.error('untracked sync failed', err));
+  if (name === 'pull_request' && actions.mainMerged && p.action === 'closed' && p.pull_request?.merged === true
+    && p.pull_request?.base?.ref && p.pull_request.base.ref === p.repository?.default_branch && Number.isInteger(Number(p.pull_request?.number))) {
+    await actions.mainMerged(owner, repo, Number(p.pull_request.number)).catch((err) => console.error('memory refresh check failed', err));
+  }
   const ev = normaliseGithub(name, p, delivery, (deps.now ?? (() => new Date().toISOString()))());
   if (!ev) return 'ignored';
   const out = await actions.record(ev);

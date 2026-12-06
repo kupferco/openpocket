@@ -532,6 +532,14 @@ export async function getFile(repo: Repo, path: string, ref: string): Promise<{ 
   return { text: Buffer.from(body.content, 'base64').toString('utf8'), sha: body.sha };
 }
 
+// When a path last changed on a ref (project memory age, OP #722). Null if GitHub does not say or nothing touched it.
+export async function lastCommitDate(repo: Repo, path: string, ref: string): Promise<string | null> {
+  const { status, body } = await gh<{ commit: { committer: { date: string } } }[]>(
+    `/repos/${repo.owner}/${repo.name}/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(ref)}&per_page=1`,
+  );
+  return status === 200 && Array.isArray(body) ? body[0]?.commit.committer.date ?? null : null;
+}
+
 // A file's bytes at a ref, for reading. A folder comes back as 'dir'.
 export async function readFileBytes(repo: Repo, path: string, ref: string): Promise<{ kind: 'file' | 'dir' | 'missing'; buffer?: Buffer }> {
   const { status, body } = await gh<{ content?: string; encoding?: string; type?: string; size?: number; download_url?: string | null } | unknown[]>(

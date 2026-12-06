@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.11.0';
+export const VERSION = '1.12.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -350,6 +350,9 @@ export function buildPrompt(job, briefFile, prFile, mergeConflict, sessionMode =
     // OP #557 (fast mode): how many checks this round runs. The full run on the feature before staging or prod happens elsewhere.
     p.checks === 'none' ? 'Fast mode: run no checks this round (no typecheck, lint or tests); commit when the change is done. Full checks run later, before staging or prod.' : '',
     p.checks === 'cheap' ? 'Fast mode: run only the cheap checks: the typecheck and the linter if the repo has them, and the tests of the files you changed (not the whole suite). Skip the build. Full checks run later, before staging or prod.' : '',
+    // OP #722: the project memory is read first and corrected through a final-answer line, never edited by a coding task.
+    'Read .openpocket/memory.md first if it exists: it is the project\'s curated map. Do not edit it in this task.',
+    'If something in it was wrong or missing for what you just did, add one line "OpenPocket-Memory: <what is wrong>" to your final answer; a memory refresh task collects them.',
     `You are already on the branch ${p.branch}. Commit your work to it. Do not push,`,
     'do not open a pull request, do not merge: OpenPocket does that after you finish.',
     `Start every commit message subject with "OpenPocket #${p.taskId}: " followed by what the commit does.`,
