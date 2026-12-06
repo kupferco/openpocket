@@ -123,7 +123,7 @@ export const FIXING_CONFLICT_LABEL = 'Fixing a conflict';
 const stageLabelOf = (t: Task, v: string): string => (v === 'coding' && t.feature?.fixingConflict ? FIXING_CONFLICT_LABEL : viewLabel(v));
 
 /**
- * OP #762: THE handler for the result of "Approve into feature", on every screen (feature page sheet, Tasks list, task window).
+ * OP #762: THE handler for the result of approving a task into a feature, on every screen (feature page sheet, Tasks list, task window).
  * `merged: false` means nothing was merged but work was started (conflict resolver, branch update): the screen shows the text as a
  * notice with a single OK and never offers Approve again; the task's own row shows the new state.
  */
