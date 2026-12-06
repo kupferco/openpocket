@@ -27,7 +27,7 @@ Curated map. Rules live in `CLAUDE.md` (read it; it holds the deliberate decisio
 - Features (releases): `releases.ts`, `releaseengine.ts`, `staging.ts`, `fastmode.ts`, `conflictengine.ts`.
 - Deploy/prod: `prodtrain.ts`, `prodlock.ts`, `directdeploy.ts`, `proddeploy.ts`, `deployafter.ts`.
 - Failures: `failure.ts`; conflicts `conflicts.ts`, `resolver-script.ts`; autopilot `autopilotengine.ts`.
-- Old Viber names only in `legacy.ts`; `legacy.test.ts` fails otherwise. source: apps/api/src/legacy.ts
+- Old pre-rename names live only in `legacy.ts`; `legacy.test.ts` fails otherwise, so never write them elsewhere, memory included. source: apps/api/src/legacy.ts
 
 ## Commands
 - `npm run api` (:8080), `npm run web` (:5180), `npm run typecheck`, `npm run build`, `npm test` (api, web, agent, scripts), `npm run ui:check` (needs local Postgres), `npm run test:affected`.
