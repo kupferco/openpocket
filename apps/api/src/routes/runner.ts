@@ -21,6 +21,7 @@ import { readFileSync } from 'node:fs';
 import { SYNC_SCRIPT } from '../syncscript.js';
 import { installScript } from '../installscript.js';
 import { ensurePreviewRoutes, ensureTunnel } from '../tunnels.js';
+import { recordSessionReport } from '../featuresessionwire.js';
 import { syncHostPreviews } from '../previewtasklinkwire.js';
 
 export const runner = Router();
@@ -139,6 +140,8 @@ function viaHook(path: '/progress' | '/run' | '/preview') {
     req.headers.authorization = `Bearer ${config.hookSecret}`;
     if (path === '/preview') req.body = { url: body.url, repo: job.repo, branch: job.branch };
     if (path === '/run') {
+      // OP #721: the feature's session id and context size, for the next task of the feature on this machine.
+      if (body.session) await recordSessionReport(job.id, job.taskId, A(res).machineId, body.session);
       const outcome = typeof body.outcome === 'string' ? body.outcome : 'failure';
       await setOutcome(job.id, outcome).catch(() => null);
       res.on('finish', () => {

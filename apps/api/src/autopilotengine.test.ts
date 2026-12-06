@@ -107,3 +107,11 @@ test('autopilot going live is the owner event, judged by the table', () => {
   assert.equal(checkMove('change', 'pr_open', 'prod_queued', AUTOPILOT_EVENT).ok, true);
   assert.equal(checkMove('change', 'closed', 'prod_queued', AUTOPILOT_EVENT).ok, false);
 });
+
+test('OP #728: a missing or older-commit preview rebuilds itself once, then hands back', () => {
+  const t = task({ previewStale: true });
+  assert.equal(autopilotDecide(DEFAULT_AUTOPILOT, t, c0, b0).action, 'rerun_preview');
+  assert.equal(autopilotDecide(DEFAULT_AUTOPILOT, t, { ...c0, previewReruns: 1 }, b0).action, 'give_up');
+  assert.equal(autopilotDecide(DEFAULT_AUTOPILOT, { ...t, previewDeploy: 'running' }, c0, b0).action, null);
+  assert.equal(autopilotDecide(DEFAULT_AUTOPILOT, { ...t, conflicts: true }, c0, b0).action, null);
+});

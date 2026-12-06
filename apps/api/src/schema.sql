@@ -1427,6 +1427,10 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_label TEXT;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS serves_previews BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_projects BIGINT[] NOT NULL DEFAULT '{}';
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_max_slots INT NOT NULL DEFAULT 8;
+-- Warm slots (OP #720, plan #710 part 1; slots.ts): per machine limits for the task and preview worktrees it keeps. NULL = the code default.
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slots_per_project INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_disk_gb INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_idle_days INT;
 CREATE TABLE IF NOT EXISTS preview_slots (
   id               BIGSERIAL PRIMARY KEY,
   runner_id        BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
@@ -1636,6 +1640,22 @@ CREATE TABLE IF NOT EXISTS task_files (
   PRIMARY KEY (task_id, path)
 );
 CREATE INDEX IF NOT EXISTS task_files_live ON task_files (task_id) WHERE released_at IS NULL;
+-- OP #756 (plan #752, part 1): the conflict engine keys every file row by org and project, filled from the task by a trigger
+-- (a test checks it). It reads WHERE org_id AND project_id, so a verdict never mixes projects.
+ALTER TABLE task_files ADD COLUMN IF NOT EXISTS org_id BIGINT;
+ALTER TABLE task_files ADD COLUMN IF NOT EXISTS project_id BIGINT;
+CREATE OR REPLACE FUNCTION fill_task_files_scope() RETURNS trigger AS $fn$
+BEGIN
+  IF NEW.org_id IS NULL OR NEW.project_id IS NULL THEN
+    SELECT t.org_id, t.project_id INTO NEW.org_id, NEW.project_id FROM tasks t WHERE t.id = NEW.task_id;
+  END IF;
+  RETURN NEW;
+END
+$fn$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS task_files_scope_trg ON task_files;
+CREATE TRIGGER task_files_scope_trg BEFORE INSERT ON task_files FOR EACH ROW EXECUTE FUNCTION fill_task_files_scope();
+UPDATE task_files f SET org_id = t.org_id, project_id = t.project_id FROM tasks t WHERE t.id = f.task_id AND (f.org_id IS NULL OR f.project_id IS NULL);
+CREATE INDEX IF NOT EXISTS task_files_by_project ON task_files (org_id, project_id) WHERE released_at IS NULL;
 -- OP #635: when a file was declared (kept when the same file is edited later), so "declared before editing" can be measured.
 ALTER TABLE task_files ADD COLUMN IF NOT EXISTS declared_at TIMESTAMPTZ;
 -- The numbers of the other tasks a task shares files with right now (the board chip), and each overlap once, when it first appeared.
@@ -1718,7 +1738,79 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS preview_choice TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
 
 -- Owners (OP #750): a feature made before owners existed belongs to the user of its project (user 1 on a converted instance).
 UPDATE releases r SET created_by_user_id = p.user_id FROM projects p WHERE p.id = r.project_id AND r.created_by_user_id IS NULL;
+-- OP #763: where a task's preview lives, chosen by the owner: cloud or machine (null follows the machine that serves the project).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_place_choice TEXT CHECK (preview_place_choice IN ('cloud','machine'));
+
+-- OP #721 (plan #710 part 2): one coding session per feature on an owner's machine, resumed for every task in it.
+-- A cache: deleting a row only costs one cold start. The session itself stays in the CLI's own store on that machine.
+CREATE TABLE IF NOT EXISTS feature_sessions (
+  release_id          BIGINT NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
+  runner_id           BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
+  session_id          TEXT NOT NULL,
+  last_context_tokens INTEGER NOT NULL DEFAULT 0,
+  rounds              INTEGER NOT NULL DEFAULT 1,
+  state               TEXT NOT NULL DEFAULT 'active',
+  started_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (release_id, runner_id)
+);
+
+-- Actions ledger (OP #716, part 1 of plan #701; actionsledger.ts): one row per JOB of every run of an onboarded repo, with the
+-- minutes it bills (wall time rounded up to a minute), the task and feature it belongs to and why the run happened.
+CREATE TABLE IF NOT EXISTS actions_jobs (
+  job_id      BIGINT PRIMARY KEY,
+  run_id      BIGINT NOT NULL,
+  project_id  BIGINT NOT NULL,
+  workflow    TEXT NOT NULL DEFAULT '',
+  job_name    TEXT NOT NULL DEFAULT '',
+  event       TEXT,
+  branch      TEXT,
+  pr_number   INTEGER,
+  task_id     BIGINT,
+  release_id  BIGINT,
+  started_at  TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  conclusion  TEXT,
+  minutes     INTEGER NOT NULL DEFAULT 0,
+  runner      TEXT,
+  why         TEXT NOT NULL DEFAULT 'other',
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS actions_jobs_day ON actions_jobs (started_at, project_id);
+CREATE INDEX IF NOT EXISTS actions_jobs_task ON actions_jobs (task_id);
+CREATE INDEX IF NOT EXISTS actions_jobs_run ON actions_jobs (run_id);
+
+-- Usage tags (OP #716): what each coding run was for, provider-neutral (anthropic, xai, openai, google ...), and the feature and task type.
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS provider TEXT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS release_id BIGINT;
+ALTER TABLE run_usage ADD COLUMN IF NOT EXISTS task_type TEXT;
+
+-- Usage outside OpenPocket (OP #716; ccusage.ts): Claude Code on the owner's Mac, read by `ccusage daily --json`. One row per source and day;
+-- a re-read replaces the day. It cross-checks run_usage and completes the "how much is left in total" view.
+CREATE TABLE IF NOT EXISTS outside_usage (
+  source        TEXT NOT NULL,
+  day           DATE NOT NULL,
+  input_tokens  BIGINT NOT NULL DEFAULT 0,
+  output_tokens BIGINT NOT NULL DEFAULT 0,
+  cache_read_tokens  BIGINT NOT NULL DEFAULT 0,
+  cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+  cost_usd      NUMERIC(10,4) NOT NULL DEFAULT 0,
+  models        TEXT[] NOT NULL DEFAULT '{}',
+  recorded_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (source, day)
+);
+
+-- Plan answers held until "Done answering" (OP #718): one row per task and question; committed in one commit, or after 10 quiet minutes.
+CREATE TABLE IF NOT EXISTS plan_pending_answers (
+  task_id     BIGINT NOT NULL,
+  question_id TEXT NOT NULL,
+  answer      TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (task_id, question_id)
+);

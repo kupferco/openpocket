@@ -16,7 +16,7 @@ import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
 import { backfillFeatures } from './releaseengine.js';
-import { reconcileBoard, detachStaleTasks } from './boardcleanup.js';
+import { reconcileBoard, sweepStaleAndEmpty } from './boardcleanup.js';
 import { realDeps as featureRealDeps } from './releasewire.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
@@ -51,7 +51,7 @@ import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
 import { sweepPublicUrl } from './publicurlwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
-import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
+import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, commitQuietPlanAnswers, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
 import { reconcileFeatures, healFeatureMergedTasks } from './reconcilefeatures.js';
 import { syncAllUntracked } from './untrackedwire.js';
@@ -231,12 +231,13 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['preview host offline prompt', throttled(60_000, checkHostOffline)],
     ['preview host variable', throttled(60_000, syncPreviewHostVariables)],
     ['autopilot', runAutopilot],
+    ['plan answers', commitQuietPlanAnswers],
     ['preview databases', throttled(10 * 60_000, reconcilePreviewDbs)],
     ['manual done', sweepManualDone],
     ['archive', archiveClosedTasks],
     ['prod lock', healProdLocks],
     ['features follow GitHub', throttled(60_000, reconcileFeatures)],
-    ['stale tasks leave their feature', throttled(300_000, detachStaleTasks)],
+    ['stale tasks leave their feature, empty features are tidied', throttled(60_000, sweepStaleAndEmpty)],
     ['merged into a feature is not live', throttled(300_000, healFeatureMergedTasks)],
     ['prod train jobs', ensureTrainJobs],
     ['prod train invariant', checkProdInvariant],

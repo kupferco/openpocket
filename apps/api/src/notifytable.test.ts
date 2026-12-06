@@ -29,6 +29,7 @@ const TABLE: Record<string, Row> = {
   "service.ts: 'Paused: Copilot plan used up' / err.message": owner,
   "service.ts: `${project.name}: ${task.title} follow-up sent`": auto,
   "service.ts: 'Needs action' / 'Your follow-up did not start.'": owner,
+  "service.ts: 'Round 3' / text": owner,
   "service.ts: 'Long run' / `The agent has been running for ${v.minutes} minutes.`": owner,
   "service.ts: 'Stuck' / `Stuck: ${c.what}.`": owner,
   "service.ts: 'Stuck' / `Stuck: ${plan.what}.`": owner,

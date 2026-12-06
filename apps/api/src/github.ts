@@ -3,6 +3,8 @@ import { firstChangedRange } from './deeplink.js';
 import { config } from './config.js';
 import { assertWriteAllowed, isWrite } from './writeguard.js';
 import { prefixTitle, titleIsTask } from './tasktitle.js';
+import { runIsTaskRef } from './runnames.js';
+import { idRef } from './taskref.js';
 import { LEGACY_WORKFLOW_FILE } from './legacy.js';
 import { workflowPathFilters as readWorkflowPathFilters } from './deployable.js';
 import { collapseBySha, onProdBranch, type DeployRun } from './proddeploy.js';
@@ -183,6 +185,8 @@ export interface ChecksSummary {
   deploy: string | null;
   // The cancelled Deploy run to re-run when deploy is 'cancelled'.
   cancelledRunId: number | null;
+  // The failed Deploy run to re-run when deploy is 'failed' (cancelled or failed: the run a rebuild starts from).
+  failedRunId: number | null;
 }
 
 interface RawCheckRun {
@@ -277,7 +281,24 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
     pending: runs.filter((r) => !done(r)).map((r) => r.name),
     deploy,
     cancelledRunId: deploy === 'cancelled' ? (bad?.id ?? null) : null,
+    failedRunId: deploy === 'failed' ? (bad?.id ?? null) : null,
   };
+}
+
+// OP #759: a check job that fails cancels the other check jobs of its run (`Stop the other checks` step), and GitHub then
+// calls the whole run "cancelled". That run failed: a job really failed in it. Pure: the conclusion to use for a run.
+export function conclusionFromJobs(conclusion: string | null, jobs: { conclusion: string | null }[]): string | null {
+  return conclusion === 'cancelled' && jobs.some((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out') ? 'failure' : conclusion;
+}
+
+// Reads the jobs of every finished run that GitHub calls cancelled and turns the ones with a failed job into failures.
+// A cancelled run with no failed job (a duplicate, a newer push) is left alone, as before. A failed read changes nothing.
+export async function settleCancelledRuns<T extends { id?: number; status: string; conclusion: string | null }>(repo: Repo, runs: T[]): Promise<T[]> {
+  return Promise.all(runs.map(async (r) => {
+    if (r.status !== 'completed' || r.conclusion !== 'cancelled' || typeof r.id !== 'number') return r;
+    const { status, body } = await gh<{ jobs: { conclusion: string | null }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${r.id}/jobs?per_page=100`);
+    return status === 200 ? { ...r, conclusion: conclusionFromJobs(r.conclusion, body?.jobs ?? []) } : r;
+  }));
 }
 
 // Pure: ids of the newest run of each workflow and event that finished badly
@@ -289,7 +310,7 @@ export function failedRunIds(raw: RawCheckRun[]): number[] {
 
 export async function failedRuns(repo: Repo, sha: string): Promise<number[] | null> {
   const { status, body } = await gh<{ workflow_runs: RawCheckRun[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${sha}&per_page=100`);
-  return status === 200 ? failedRunIds(body?.workflow_runs ?? []) : null;
+  return status === 200 ? failedRunIds(await settleCancelledRuns(repo, body?.workflow_runs ?? [])) : null;
 }
 
 // Pushes an empty commit on `branch` (same tree as its head) so CI runs again.
@@ -318,7 +339,7 @@ export async function readChecks(repo: Repo, sha: string): Promise<ChecksSummary
   const { status, body } = await gh<{ workflow_runs: RawCheckRun[] }>(
     `/repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${sha}&per_page=100`,
   );
-  return status === 200 ? summarizeRuns(body?.workflow_runs ?? []) : null;
+  return status === 200 ? summarizeRuns(await settleCancelledRuns(repo, body?.workflow_runs ?? [])) : null;
 }
 
 // True when the pull request changes app code: anything beyond notes and
@@ -529,6 +550,14 @@ export async function getFile(repo: Repo, path: string, ref: string): Promise<{ 
   return { text: Buffer.from(body.content, 'base64').toString('utf8'), sha: body.sha };
 }
 
+// When a path last changed on a ref (project memory age, OP #722). Null if GitHub does not say or nothing touched it.
+export async function lastCommitDate(repo: Repo, path: string, ref: string): Promise<string | null> {
+  const { status, body } = await gh<{ commit: { committer: { date: string } } }[]>(
+    `/repos/${repo.owner}/${repo.name}/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(ref)}&per_page=1`,
+  );
+  return status === 200 && Array.isArray(body) ? body[0]?.commit.committer.date ?? null : null;
+}
+
 // A file's bytes at a ref, for reading. A folder comes back as 'dir'.
 export async function readFileBytes(repo: Repo, path: string, ref: string): Promise<{ kind: 'file' | 'dir' | 'missing'; buffer?: Buffer }> {
   const { status, body } = await gh<{ content?: string; encoding?: string; type?: string; size?: number; download_url?: string | null } | unknown[]>(
@@ -687,7 +716,7 @@ export interface Run {
 export async function findRun(repo: Repo, workflow: string, taskId: number, since?: string | null): Promise<Run | null> {
   const sinceMs = since ? new Date(since).getTime() - 5000 : 0;
   // Newest first. A run from before the dispatch (`since`) is a different run.
-  const look = async (file: string) => (await listRuns(repo, file, '')).find((r) => titleIsTask(r.title, taskId) && new Date(r.run.createdAt).getTime() >= sinceMs)?.run ?? null;
+  const look = async (file: string) => (await listRuns(repo, file, '')).find((r) => (titleIsTask(r.title, taskId) || runIsTaskRef(r.title, idRef(taskId))) && new Date(r.run.createdAt).getTime() >= sinceMs)?.run ?? null;
   // A run started under the old workflow file (before the rename) is still found.
   return (await look(workflow)) ?? (workflow === 'openpocket.yml' ? await look(LEGACY_WORKFLOW_FILE) : null);
 }
@@ -809,7 +838,7 @@ export async function runsForSha(repo: Repo, sha: string): Promise<CheckRun[] | 
     `/repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${sha}&per_page=100`,
   );
   if (status !== 200) return null;
-  return (body?.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, path: r.path, workflowId: r.workflow_id, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.run_started_at ?? r.created_at ?? '' }));
+  return (await settleCancelledRuns(repo, body?.workflow_runs ?? [])).map((r) => ({ id: r.id, name: r.name, path: r.path, workflowId: r.workflow_id, status: r.status, conclusion: r.conclusion, url: r.html_url, createdAt: r.run_started_at ?? r.created_at ?? '' }));
 }
 
 // True when no job of the run got as far as passing or failing (cancelled before it started).
@@ -977,15 +1006,21 @@ export async function deploymentsForSha(repo: Repo, sha: string): Promise<import
 }
 
 // --- Actions minutes and billing (actionsbilling.ts, plan #325 part 2). Read-only.
-export interface RecentRun { id: number; name: string; title: string; path: string; event: string; status: string; conclusion: string | null; startedAt: string | null }
+export interface RecentRun { id: number; name: string; title: string; path: string; event: string; status: string; conclusion: string | null; startedAt: string | null; branch?: string | null; attempt?: number | null; prNumber?: number | null }
 
 // Finished runs created since `sinceIso`, newest first (one page of 100).
 export async function completedRunsSince(repo: Repo, sinceIso: string): Promise<RecentRun[]> {
-  const { status, body } = await gh<{ workflow_runs: (RawRunLite & { run_started_at: string | null; created_at: string })[] }>(
+  const { status, body } = await gh<{ workflow_runs: (RawRunLite & { run_started_at: string | null; created_at: string; head_branch?: string | null; run_attempt?: number; pull_requests?: { number: number }[] })[] }>(
     `/repos/${repo.owner}/${repo.name}/actions/runs?status=completed&created=%3E%3D${encodeURIComponent(sinceIso.slice(0, 10))}&per_page=100`,
   );
   if (status !== 200) return [];
-  return (body.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, title: r.display_title, path: r.path ?? '', event: r.event, status: r.status, conclusion: r.conclusion, startedAt: r.run_started_at ?? r.created_at }));
+  return (body.workflow_runs ?? []).map((r) => ({ id: r.id, name: r.name, title: r.display_title, path: r.path ?? '', event: r.event, status: r.status, conclusion: r.conclusion, startedAt: r.run_started_at ?? r.created_at, branch: r.head_branch ?? null, attempt: r.run_attempt ?? 1, prNumber: r.pull_requests?.[0]?.number ?? null }));
+}
+
+// Every job of a run with its own start and end (the ledger bills per job, GitHub rounds each up to a minute).
+export async function runJobsRaw(repo: Repo, runId: number): Promise<{ id: number; name: string; conclusion: string | null; started_at: string | null; completed_at: string | null; labels?: string[] }[] | null> {
+  const { status, body } = await gh<{ jobs: { id: number; name: string; conclusion: string | null; started_at: string | null; completed_at: string | null; labels?: string[] }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${runId}/jobs?per_page=100&filter=all`);
+  return status === 200 ? body.jobs ?? [] : null;
 }
 
 export async function runTiming(repo: Repo, runId: number): Promise<unknown | null> {

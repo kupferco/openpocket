@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, aheadOf, healthPath, appHealthy } from '../openpocket-agent.mjs';
+import { signToken, verifyToken, devCommand, startScriptCommand, startCommand, provideStartScript, checkoutIsValid, quickUrl, cloudflaredAsset, workDir, mirrorDir, readStreamLine, buildPrompt, gitEnv, Agent, renewEvery, readOpencodeLine, addOpencodeEvent, emptyGrokRun, findPostgres, databaseContract, databaseDigest, databaseName, launchEnv, postgresMissingReason, POSTGRES_INSTALL, LocalPostgres, runSeed, VERSION, claudeArgs, contextTokensOf, sessionIdOf, sessionMode, aheadOf, healthPath, appHealthy } from '../openpocket-agent.mjs';
 import { previewDatabaseReason } from '../../api/src/status.ts';
 import { signLiveToken, verifyLiveToken, livePreview } from '../../api/src/livepreview.ts';
 import { SYNC_SCRIPT } from '../../api/src/syncscript.ts';
@@ -725,4 +725,50 @@ test('the agent follows a moved OpenPocket address, but only to another plain ht
   assert.equal(followServerUrl('https://old.run.app/', 'https://app.openpocket.cloud/'), 'https://app.openpocket.cloud');
   assert.equal(followServerUrl('https://app.openpocket.cloud', 'https://app.openpocket.cloud'), null);
   for (const bad of [undefined, '', 'http://evil.test', 'https://u:p@evil.test', 'https://evil.test/path', 'https://evil.test/?a=1', 'not a url']) assert.equal(followServerUrl('https://old.run.app', bad), null, String(bad));
+});
+
+test('feature session: resume goes to the CLI, a fresh session carries the seed, a resumed one the header (OP #721)', () => {
+  const base = { taskId: 5, branch: 'feat/x', defaultBranch: 'main' };
+  assert.ok(!claudeArgs('p', 'Bash', base).includes('--resume'));
+  const a = claudeArgs('p', 'Bash', base, 'abcdef123456');
+  assert.deepEqual(a.slice(a.indexOf('--resume'), a.indexOf('--resume') + 2), ['--resume', 'abcdef123456']);
+  const session = { mode: 'resume', id: 'abcdef123456', seed: 'SEED LINE', header: 'HEADER LINE', keep: true };
+  const resumed = buildPrompt({ payload: { ...base, session } }, 'b.md', 'pr.md', false, 'resume');
+  const fresh = buildPrompt({ payload: { ...base, session } }, 'b.md', 'pr.md', false, 'fresh');
+  assert.match(resumed, /^HEADER LINE\n/); assert.doesNotMatch(resumed, /SEED LINE/);
+  assert.match(fresh, /^SEED LINE\n/); assert.doesNotMatch(fresh, /HEADER LINE/);
+  assert.doesNotMatch(buildPrompt({ payload: base }, 'b.md', 'pr.md', false), /LINE/);
+});
+
+test('feature session: the job says what to do, a bad id is never resumed (OP #721)', () => {
+  assert.deepEqual(sessionMode({}), { mode: 'none', id: null });
+  assert.deepEqual(sessionMode({ session: { mode: 'resume', id: 'abcdef123456' } }), { mode: 'resume', id: 'abcdef123456' });
+  assert.deepEqual(sessionMode({ session: { mode: 'compact', id: 'abcdef123456' } }), { mode: 'compact', id: 'abcdef123456' });
+  assert.deepEqual(sessionMode({ session: { mode: 'resume', id: '--evil flag' } }), { mode: 'fresh', id: null });
+  assert.deepEqual(sessionMode({ session: { mode: 'fresh' } }), { mode: 'fresh', id: null });
+});
+
+test('feature session: id and context size are read from the stream (OP #721)', () => {
+  assert.equal(sessionIdOf(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'abcdef123456' })), 'abcdef123456');
+  assert.equal(sessionIdOf('not json'), null);
+  assert.equal(contextTokensOf(JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 90, output_tokens: 5 } } })), 1100);
+  assert.equal(contextTokensOf(JSON.stringify({ type: 'result' })), null);
+  assert.equal(readStreamLine(JSON.stringify({ type: 'result', subtype: 'success', session_id: 'abcdef123456', result: 'ok' })).sessionId, 'abcdef123456');
+});
+
+test('agent updates are accepted only with a signature from a trusted key (OP #724)', async () => {
+  const { generateKeyPairSync, sign, createHash } = await import('node:crypto');
+  const { verifyAgentSignature, signedMessage, keyIdOf } = await import('../openpocket-agent.mjs');
+  const mk = () => { const { privateKey, publicKey } = generateKeyPairSync('ed25519'); return { privateKey, spki: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }; };
+  const a = mk(), b = mk();
+  const file = Buffer.from("export const VERSION = '9.9.9';");
+  const sha256 = createHash('sha256').update(file).digest('hex');
+  const doc = (k) => ({ version: '9.9.9', sha256, keyId: keyIdOf(k.spki), sig: sign(null, Buffer.from(signedMessage('9.9.9', sha256)), k.privateKey).toString('base64') });
+  assert.equal(verifyAgentSignature(file, doc(a), [a.spki]).ok, true);
+  assert.equal(verifyAgentSignature(file, doc(a), [b.spki, a.spki]).ok, true, 'rotation: either listed key');
+  assert.equal(verifyAgentSignature(file, doc(b), [a.spki]).ok, false, 'an untrusted key');
+  assert.equal(verifyAgentSignature(Buffer.from('changed'), doc(a), [a.spki]).ok, false, 'a different file');
+  assert.equal(verifyAgentSignature(file, { ...doc(a), version: '9.9.8' }, [a.spki]).ok, false, 'a changed version');
+  assert.equal(verifyAgentSignature(file, null, [a.spki]).ok, false, 'no signature');
+  assert.match(verifyAgentSignature(file, doc(a), []).reason, /no signing key/, 'no keys set up refuses');
 });

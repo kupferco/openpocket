@@ -11,7 +11,7 @@
 #
 # Needs the Actions secrets OPENPOCKET_URL and OPENPOCKET_HOOK_SECRET (onboarding sets them).
 name: static-preview
-run-name: ${{ github.event.pull_request.title }}
+run-name: "${{ github.event_name == 'pull_request' && format('Preview · {0}', github.event.pull_request.title) || github.workflow }}"
 on:
   pull_request:
     types: [opened, synchronize, reopened]

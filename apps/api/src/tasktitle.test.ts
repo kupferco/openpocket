@@ -23,8 +23,8 @@ test('merge subject: one task, and a batch listing every number', () => {
 test('run name: uses PR title or commit message, falls back to the default', () => {
   const rn = deployRunName();
   assert.match(rn, /Preview/);
-  assert.match(rn, /Deploy prod/);
-  assert.match(rn, /Deploy staging/);
+  assert.match(rn, /Prod deploy/);
+  assert.match(rn, /Staging deploy/);
   assert.match(rn, /contains\(github\.event\.pull_request\.title, 'OpenPocket #'\)/);
   assert.match(rn, /\|\| github\.workflow \}\}$/);
 });

@@ -79,3 +79,41 @@ export async function purgeTaskFiles(keepDays = 14): Promise<number> {
   );
   return rowCount ?? 0;
 }
+
+// OP #756: the PR's files as 'pr' rows, so the conflict engine reads one table. Replaces the task's earlier 'pr' rows;
+// a file that was also declared or edited keeps its stronger row. Reported rows are never touched.
+export async function syncPrFiles(taskId: number, paths: string[]): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE', [taskId]);
+    await client.query("DELETE FROM task_files WHERE task_id = $1 AND source = 'pr' AND NOT (path = ANY($2))", [taskId, paths]);
+    if (paths.length) {
+      await client.query(
+        `INSERT INTO task_files (task_id, path, source) SELECT $1, p, 'pr' FROM unnest($2::text[]) AS p
+         ON CONFLICT (task_id, path) DO UPDATE SET released_at = NULL WHERE task_files.source = 'pr'`,
+        [taskId, paths],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// The scope of a task's project, from its own row (never from a request).
+export async function scopeOfTask(taskId: number): Promise<{ orgId: number; projectId: number } | null> {
+  const { rows } = await pool.query<{ org_id: string | null; project_id: string }>('SELECT org_id, project_id FROM tasks WHERE id = $1', [taskId]);
+  const r = rows[0];
+  return r && r.org_id != null ? { orgId: Number(r.org_id), projectId: Number(r.project_id) } : null;
+}
+
+// Every task of one project with the feature it is in, read only by (org_id, project_id).
+export async function projectTaskFeatures(scope: { orgId: number; projectId: number }): Promise<Map<number, number | null>> {
+  const { rows } = await pool.query<{ id: string; release_id: string | null }>(
+    "SELECT id, release_id FROM tasks WHERE org_id = $1 AND project_id = $2 AND state NOT IN ('closed')", [scope.orgId, scope.projectId]);
+  return new Map(rows.map((r) => [Number(r.id), r.release_id == null ? null : Number(r.release_id)]));
+}
