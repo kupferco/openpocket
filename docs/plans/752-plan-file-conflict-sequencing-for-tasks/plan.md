@@ -226,7 +226,7 @@ Answer: Yes. When a feature is ready to go out (plus a "Bring in main now" butto
 Context: the owner asked for workspace and project keys on every query and everything inside a project; a view across projects of one workspace would be a separate decision. Also, the members plan OP-713 could not be found, so the keys follow `scope()` and may need adjusting to it.
 Assumed: Yes, project only. Please point me to the OP-713 plan if it changes how access to a project is decided.
 Type: business
-Answer: _open_
+Answer: Yes — per project only. No cross-project view; tasks in different projects never share files.
 
 ### Q8. Should the screens (feature page line, table chip) wait until the Features table plan (700) is built?
 Context: both change the same files; building in parallel would conflict.
