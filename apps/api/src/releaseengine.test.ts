@@ -48,7 +48,7 @@ test('features engine: every task in a feature, approve, reject, put back, take 
       openPull: async (_r, head, base) => (calls.push(`pr ${head}->${base}`), { number: ++n, url: `u${n}` }),
       mergePull: async (_r, _n, title, body) => (calls.push(`merge ${title}|${body ?? ''}`), { ok: true, message: 'ok', sha: `m${n}` }),
       headSha: async () => 'head',
-      mergeBranch: async () => ({ result: 'merged' as const, sha: 'mb' }),
+      mergeBranch: async (_r, base, head) => (calls.push(`update ${base}<-${head}`), { result: 'merged' as const, sha: 'mb' }),
       revertMerge: async (_r, b, sha) => (calls.push(`revert ${b} ${sha}`), revertResult),
       comment: async () => undefined,
       files: async () => ['src/a.ts'],
@@ -75,6 +75,9 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     assert.match(merge, /Reason: looks right/);
     assert.match(merge, /Approved-by:/);
     assert.equal((await repo.getReleaseTask(t1))!.state, 'in_feature');
+    // OP #759 (1): approving into a feature starts no full check: main is not merged in and no pull request into main is opened
+    assert.ok(!calls.some((c) => c.startsWith('update ')), 'no merge of main on approve');
+    assert.ok(!calls.some((c) => c.endsWith('->main')), 'no pull request into main on approve');
     assert.equal((await repo.listReleaseEvents(A.id)).find((e) => e.kind === 'task_approved')!.reason, 'looks right');
     assert.equal((await eng.approveIntoFeature(t1, actor, deps)).ok, false, 'not twice');
 
@@ -104,13 +107,21 @@ test('features engine: every task in a feature, approve, reject, put back, take 
     // t3 is still waiting: Next is held
     const held = await eng.goOut(A.id, actor, deps);
     assert.ok(!held.ok && /still waiting/.test(held.reason));
-    assert.ok((await eng.removeTask(t3, actor)).ok);
-    assert.ok(await repo.releaseOfTask(t3), 'back in a feature of its own');
+    const B = await eng.createFeature(1, 'Second', actor, []);
+    assert.ok((await eng.removeTask(t3, actor, deps, B.id)).ok, 'every task lives in a feature: moved to the second one');
+    assert.equal((await repo.releaseOfTask(t3))?.id, B.id);
 
     // ---- no lock of ours (OP #669): a second feature goes out right after the first; GitHub queues the deploys
-    const B = await eng.createFeature(1, 'Second', actor, [t3]);
     assert.ok((await eng.approveIntoFeature(t3, actor, deps)).ok);
+    const before = calls.length;
     const out = await eng.goOut(A.id, actor, deps);
+    // OP #759 (2): going out merges main into the feature first, then opens the pull request into main (one full check on the result), once each
+    const after = calls.slice(before);
+    const upd = after.findIndex((c) => c === `update ${A.branch}<-main`);
+    const pr = after.findIndex((c) => c === `pr ${A.branch}->main`);
+    assert.ok(upd >= 0 && pr > upd, `main is merged first, then the check starts: ${after.join(' | ')}`);
+    assert.equal(after.filter((c) => c.startsWith(`update ${A.branch}`)).length, 1);
+    assert.ok(after.findIndex((c) => c.startsWith('merge Feature')) > upd, 'the feature merges only after main was brought in (the pull request is reused, not opened twice)');
     assert.ok(out.ok && !('queued' in out && out.queued));
     assert.equal((await repo.getRelease(A.id))!.state, 'going_out');
     const second = await eng.goOut(B.id, actor, deps);

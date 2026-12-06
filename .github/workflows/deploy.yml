@@ -69,7 +69,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
     # A newer commit on the same branch/PR stops the older check. main and
     # staging are never cancelled.
     concurrency:
@@ -343,6 +343,14 @@ jobs:
           npm test
           npm run build
 
+      # OP #759: stop paying for check jobs that can no longer pass. The check jobs run side by side; when one fails, the others
+      # of this run are cancelled. GitHub then calls the run "cancelled", and OpenPocket reads it as Failed, naming this job (the one
+      # with a failed job in it), never as a cancelled run. A green run is as fast as before.
+      - name: Stop the other checks (this one failed)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   # OP #637 (Q8): the browser layout check (about 2 minutes) runs side by side with the unit tests (about 1 minute), not after
   # them. It still runs in the same cases as before: never on an in-between round or a tree that already passed in full, and
@@ -354,7 +362,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
     concurrency:
       group: browser-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: ${{ github.ref_name != 'main' && github.ref_name != 'staging' }}
@@ -469,6 +477,14 @@ jobs:
         with:
           name: ui-screenshots
           path: docs/screenshots/
+      # OP #759: stop paying for check jobs that can no longer pass. The check jobs run side by side; when one fails, the others
+      # of this run are cancelled. GitHub then calls the run "cancelled", and OpenPocket reads it as Failed, naming this job (the one
+      # with a failed job in it), never as a cancelled run. A green run is as fast as before.
+      - name: Stop the other checks (this one failed)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   # The required check, and the verdict the deploy job reads. It waits for the unit tests and the browser check (OP #637) and
   # records what ran: the artifact says whether the tests were the full suite (checks-ok-<tree>, the only record that lets a later
