@@ -190,7 +190,7 @@ Slice 1 (engine + task hold) first, then slice 2. Do not start slice 2's screens
 Context: plan 614 and plan 694 Q5 decided "warn only for now"; the owner now wants sequencing. This reverses part of that, for tasks in the same feature only.
 Assumed: Yes. Hold the later task while an earlier task of the same feature is active on the same file; features themselves stay warn-only first come first served.
 Type: business
-Answer: _open_
+Answer: Yes. Hold the later task while an earlier task of the same feature is active on the same file, and show a warning on it saying why it is held and what it waits for. Features themselves stay warn-only, first come first served.
 
 ### Q2. Should the first slice use only reported and PR files, and leave guessing files from the brief for later?
 Context: guessing costs an AI call per task and is often wrong; it only helps for the first minute of a task.
