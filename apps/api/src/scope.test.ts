@@ -36,7 +36,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /notify-channels': ['notifications.get'], 'PUT /notify-channels': ['notifications.setContacts'], 'POST /notify-channels/rotate': ['notifications.rotate'], 'POST /notify-test': ['notifications.test'],
   'GET /settings/defaults': PUBLIC, 'PUT /settings/defaults': PUBLIC, // the owner's own sizing defaults
   'GET /notification-settings': PUBLIC, 'PUT /notification-settings': PUBLIC, // the owner's own push settings, not project or task data
-  'GET /limits': ['limits.mine'], 'POST /limits': ['limits.override'],
+  'GET /limits': ['limits.mine'], 'POST /limits': ['limits.override', 'limits.overrideOrg', 'limits.isOwner'], 'GET /owner/signups': ['limits.isOwner', 'limits.signups'], 'POST /owner/kill-switch': ['limits.isOwner', 'limits.setKill'],
   'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
   'GET /machines': ['machines.list'], 'POST /machines': ['machines.add'], 'PUT /machines/:id': ['machines.update'], 'POST /machines/:id/pair': ['machines.repair'], 'DELETE /machines/:id': ['machines.remove'], 'POST /machines/:id/preview-slots/:task/stop': ['machines.stopPreview'], 'POST /machines/:id/preview-slots/:task/retry': ['machines.retryPreview'],
   'GET /projects/:id/preview-secrets': ['projects.previewSecretNames'], 'PUT /projects/:id/preview-secrets': ['projects.setPreviewSecrets'], 'DELETE /projects/:id/preview-secrets/:name': ['projects.removePreviewSecret'],

@@ -45,7 +45,8 @@ import { orgsFor } from './orgapi.js';
 import { orgAdminFor } from './orgadmin.js';
 import { teamFor } from './teamapi.js';
 import { can, type Action } from './permissions.js';
-import { getLimits, monthlyStatus, setLimits } from './userlimitsdb.js';
+import { getKillSwitch, getLimits, monthlyStatus, setKillSwitch, setLimits, setOrgLimits } from './userlimitsdb.js';
+import { signupView } from './signupview.js';
 import { previewSavings } from './previewrule.js';
 import * as sketches from './sketch.js';
 import * as github from './github.js';
@@ -276,6 +277,12 @@ export function scope(userId: number, orgId?: number) {
     limits: {
       mine: async () => ({ limits: await getLimits(userId), monthly: await monthlyStatus(userId) }),
       override: (patch: unknown, forUser?: number | null) => setLimits(forUser === undefined ? userId : forUser, patch),
+      overrideOrg: (orgId: number, patch: unknown) => setOrgLimits(orgId, patch),
+      // Owner only: the instance owner is user 1 (converted instances keep it); single mode has one user.
+      isOwner: () => config.mode === 'single' || userId === 1,
+      kill: () => getKillSwitch(),
+      setKill: (on: boolean, reason: string) => setKillSwitch(on, reason),
+      signups: (days?: number) => signupView(days),
     },
 
     // Vercel connections and project links (OP T25), for this user only.
