@@ -475,6 +475,11 @@ admin.put('/projects/:id/placement', async (req, res) => {
   if (!b.success) return void res.status(400).json({ error: 'Bad placement' });
   try { res.json(await S(res).machines.setPlacement(Number(req.params.id), b.data)); } catch (err) { machineErr(res, err); }
 });
+admin.put('/projects/:id/default-machine', async (req, res) => {
+  const b = z.object({ machineId: z.number().int().nullable(), fallback: z.boolean() }).safeParse(req.body ?? {});
+  if (!b.success) return void res.status(400).json({ error: 'Bad default machine' });
+  try { res.json(await S(res).machines.setDefaultMachine(Number(req.params.id), b.data.machineId, b.data.fallback)); } catch (err) { machineErr(res, err); }
+});
 admin.put('/tasks/:id/asleep', async (req, res) => {
   const v = (req.body as { choice?: unknown })?.choice;
   if (v !== null && v !== 'wait' && v !== 'fall_through' && v !== 'wait_then_fall') return void res.status(400).json({ error: 'Bad choice' });

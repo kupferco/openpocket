@@ -569,6 +569,8 @@ export interface ChipInput {
   stage: BoardStage | null;
   // The owner's machine by name, or null/"GitHub" when the coding run is on GitHub Actions.
   runsOn: string | null;
+  // OP #774: set when that machine is offline, asleep or disabled: "Waiting: Demo Mac offline" instead of looking like coding.
+  runsOnWaiting?: string | null;
   // OpenPocket's run log for a machine run (null when there is none).
   agentLogUrl: string | null;
   // The GitHub Actions run (coding run, checks, preview or deploy), when known.
@@ -590,7 +592,9 @@ export function cardChips(i: ChipInput): CardChip[] {
   const s = i.stage;
   if (s === 'coding') {
     const mac = i.runsOn && i.runsOn !== 'GitHub' ? i.runsOn : null;
-    out.push(mac
+    out.push(mac && i.runsOnWaiting
+      ? { key: 'where', label: i.runsOnWaiting, href: i.agentLogUrl, internal: true }
+      : mac
       ? { key: 'where', label: `Agent: ${mac}`, href: i.agentLogUrl, internal: true }
       : { key: 'where', label: 'Agent: GitHub', href: i.actionsUrl });
   } else if (s === 'checking' || s === 'previewing' || s === 'staging' || s === 'deploying') {

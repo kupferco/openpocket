@@ -179,7 +179,7 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
   const risk = stage === 'waiting' && t.status.key === 'ready' && typeof t.riskScore === 'number' && t.riskScore >= RISK_MIN
     ? `Risk ${t.riskScore.toFixed(2)} ${t.riskScore >= 0.7 ? 'high' : 'medium'}` : null;
   return cardChips({
-    stage, runsOn: t.runsOn ?? null,
+    stage, runsOn: t.runsOn ?? null, runsOnWaiting: t.runsOnWaiting ?? null,
     agentLogUrl: run && run.startsWith('/run-log') ? run : null,
     actionsUrl: run && !run.startsWith('/run-log') ? run : null,
     kindLabel: typeLabel(t),

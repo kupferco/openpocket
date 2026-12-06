@@ -70,6 +70,8 @@ export interface Task {
   projectName: string;
   /** The machine its open run is on or waits for (OP #528); null = GitHub Actions, or nothing running. */
   runsOn?: string | null;
+  /** OP #774: "Waiting: <machine> offline" when the machine of the open run cannot work now. */
+  runsOnWaiting?: string | null;
   title: string;
   plan?: string;
   branch: string;
@@ -338,6 +340,7 @@ export interface Machine {
   tunnel: { state: 'off' | 'starting' | 'up' | 'down'; hostname: string | null; mode: 'named' | 'quick' | null; reason: string | null } | null;
   // What runs on it now (OP #528).
   currentRuns: CurrentRun[];
+  defaultFor?: { id: number; name: string }[];
   // Preview host (OP #553): the versions kept running here and the fixed address of each served project.
   previewSlots?: PreviewSlot[];
   previewAddresses?: { projectId: number; url: string }[];
@@ -347,7 +350,7 @@ export interface LivePreview { available: boolean; state: 'up' | 'down'; reason:
 export interface Pairing { machine: Machine; code: string; expiresAt: string; command: string }
 export type Preset = 'always_github' | 'cheapest_first' | 'fastest_finish';
 export type AsleepChoice = 'wait' | 'fall_through' | 'wait_then_fall';
-export interface Placement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: { id: Preset; label: string; text: string }[]; asleepChoices: { id: AsleepChoice; label: string }[] }
+export interface Placement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: { id: Preset; label: string; text: string }[]; asleepChoices: { id: AsleepChoice; label: string }[]; default: { machineId: number | null; key: string; fallback: boolean; label: string } }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -498,6 +501,7 @@ export const api = {
   updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { slotsPerProject?: number; slotDiskGb?: number; slotIdleDays?: number } & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   removeMachine: (id: number) => call<{ ok: true }>(`/machines/${id}`, { method: 'DELETE' }),
   placement: (projectId: number) => call<Placement>(`/projects/${projectId}/placement`),
+  setDefaultMachine: (projectId: number, machineId: number | null, fallback: boolean) => call<Placement>(`/projects/${projectId}/default-machine`, { method: 'PUT', body: JSON.stringify({ machineId, fallback }) }),
   setPlacement: (projectId: number, p: { preset?: Preset; asleep?: AsleepChoice }) => call<Placement>(`/projects/${projectId}/placement`, { method: 'PUT', body: JSON.stringify(p) }),
   taskUsage: () => call<Record<number, UsageLine>>('/usage/tasks'),
   projectUsage: () => call<Record<number, UsageLine>>('/usage/projects'),

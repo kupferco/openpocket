@@ -8,6 +8,7 @@ import { pool } from './db.js';
 import { coderText } from './coder.js';
 import { tailLog } from './details.js';
 import { redact } from './redact.js';
+import { machineStatus, machineWaitText, type Machine } from './placement.js';
 import type { RunProgress } from './runprogress.js';
 
 // The newest part of a run log kept per job; the agent keeps the whole file on the machine.
@@ -227,4 +228,18 @@ export function failureFromLog(log: string, phase: string | null, machineName: s
   const marked = [...log.matchAll(/^(?:\S+\s+)?(?:ERROR|FAILED|error):\s*(.+)$/gm)].map((m) => m[1]!.trim()).filter(Boolean);
   const error = marked.at(-1) ?? t.errors.at(-1) ?? '';
   return { step: `${phaseLabel(phase)} (on ${machineName})`, error: error.slice(0, 500) };
+}
+
+// OP #774: tasks whose open run is on a machine that is offline, asleep or disabled, with the plain line to show instead of "Coding".
+export async function offlineRunMachines(taskIds: number[], now = Date.now()): Promise<Map<number, string>> {
+  if (!taskIds.length) return new Map();
+  const { rows } = await pool.query<{ task_id: string; name: string; kind: Machine['kind']; disabled: boolean; capacity: number; last_seen_at: Date | null }>(
+    `SELECT DISTINCT ON (j.task_id) j.task_id, r.name, r.kind, r.disabled, r.capacity, r.last_seen_at FROM runner_jobs j JOIN runners r ON r.id = j.runner_id
+      WHERE j.task_id = ANY($1::bigint[]) AND j.status IN ('queued','leased') ORDER BY j.task_id, j.id DESC`, [taskIds]);
+  const out = new Map<number, string>();
+  for (const r of rows) {
+    const text = machineWaitText(r.name, machineStatus({ kind: r.kind, disabled: r.disabled, capacity: r.capacity, lastSeenAt: r.last_seen_at ? r.last_seen_at.getTime() : null, running: 0 }, now));
+    if (text) out.set(Number(r.task_id), text);
+  }
+  return out;
 }
