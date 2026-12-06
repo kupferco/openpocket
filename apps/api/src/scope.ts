@@ -56,6 +56,8 @@ import { writeAudit } from './repos/audit.js';
 import { HOBBY_NOTICE, checkPreview, connectVercel, linkProject } from './vercelconnect.js';
 import { linkProjectRow, vercelDeps } from './vercelwire.js';
 import { type JitState, type Moment, type Provider } from './justintime.js';
+import { mayActOnOwned, OWNER_DENIED } from './owners.js';
+import { taskOwnerId } from './repos/owners.js';
 import { setChecksChoice, answerHostOffline, answerStartFailure } from './fastmodewire.js';
 import { listUntracked, trackUntracked, closeUntracked, previewUntracked } from './untrackedwire.js';
 import { setUntrackedPreview } from './repos/untracked.js';
@@ -118,6 +120,14 @@ export function scope(userId: number, orgId?: number) {
       await task(id);
       return fn(id, ...rest);
     }) as unknown as Tail<F>;
+
+  // OP #750: the one owner rule for tasks. The role on the task's project and the task's creator decide (owners.ts).
+  const ownOnly = async (id: number): Promise<void> => {
+    const t = await task(id);
+    const p = await principalFor(userId, orgId);
+    const role = p ? await roleOnProject(p, t.projectId) : null;
+    if (role === null || !mayActOnOwned(role, userId, await taskOwnerId(id))) throw new Error(OWNER_DENIED);
+  };
 
   return {
     userId,
@@ -580,7 +590,7 @@ export function scope(userId: number, orgId?: number) {
         return service.sendBackManyToUpdate(ids, ...rest);
       },
       archiveMany: async (ids: number[], ...rest: DropFirst<typeof service.archiveMany>) => {
-        for (const i of ids) await task(i);
+        for (const i of ids) await ownOnly(i);
         return service.archiveMany(ids, ...rest);
       },
       scheduleTask: async (id: number, deps: Parameters<typeof service.scheduleTask>[1], instruction?: string | null) => {
@@ -622,8 +632,9 @@ export function scope(userId: number, orgId?: number) {
         if (role === null || !can(role, 'release_prod_lock')) throw new Error("Your role on this project can't release the prod lock: only people who can approve deploys here can.");
         return service.releaseProdLock(projectId, userId);
       },
-      closeTask: byTask(service.closeTask),
-      archiveTask: byTask(service.archiveTask),
+      // OP #750: only the task's owner or a project owner/admin closes or archives it.
+      closeTask: byTask(async (id: number, ...rest: DropFirst<typeof service.closeTask>) => { await ownOnly(id); return service.closeTask(id, ...rest); }),
+      archiveTask: byTask(async (id: number, ...rest: DropFirst<typeof service.archiveTask>) => { await ownOnly(id); return service.archiveTask(id, ...rest); }),
       unarchiveTask: byTask(service.unarchiveTask),
       rerunPreview: byTask(service.rerunPreview),
       requestFullCheck: byTask(service.requestFullCheck),

@@ -1719,3 +1719,6 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+
+-- Owners (OP #750): a feature made before owners existed belongs to the user of its project (user 1 on a converted instance).
+UPDATE releases r SET created_by_user_id = p.user_id FROM projects p WHERE p.id = r.project_id AND r.created_by_user_id IS NULL;
