@@ -49,6 +49,7 @@ import { githubHook } from './routes/githubhook.js';
 import { sketchRoutes } from './routes/sketch.js';
 import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
+import { sweepPublicUrl } from './publicurlwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
 import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
@@ -207,6 +208,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     })],
     ['stuck runs', stopStuckRuns],
     ['stuck safety net', checkStuck],
+    ['public address', throttled(5 * 60_000, sweepPublicUrl)],
     ['project contracts', throttled(30 * 60_000, sweepContracts)],
     ['usage limits', checkUsageLimits],
     ['machines', checkMachines],

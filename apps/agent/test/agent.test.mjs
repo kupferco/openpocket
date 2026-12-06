@@ -715,3 +715,11 @@ test('OP #697: a failed push comes back as an error with git\'s reason', async (
   assert.equal(r.pushed, false);
   assert.match(r.error, /403|rejected|denied/i);
 });
+
+test('the agent follows a moved OpenPocket address, but only to another plain https origin (OP #726)', async () => {
+  const { followServerUrl } = await import('../openpocket-agent.mjs');
+  assert.equal(followServerUrl('https://old.run.app', 'https://app.openpocket.cloud'), 'https://app.openpocket.cloud');
+  assert.equal(followServerUrl('https://old.run.app/', 'https://app.openpocket.cloud/'), 'https://app.openpocket.cloud');
+  assert.equal(followServerUrl('https://app.openpocket.cloud', 'https://app.openpocket.cloud'), null);
+  for (const bad of [undefined, '', 'http://evil.test', 'https://u:p@evil.test', 'https://evil.test/path', 'https://evil.test/?a=1', 'not a url']) assert.equal(followServerUrl('https://old.run.app', bad), null, String(bad));
+});
