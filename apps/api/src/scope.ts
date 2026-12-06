@@ -660,6 +660,7 @@ export function scope(userId: number, orgId?: number) {
       markLive: byTask(service.markLive),
       stopDeploy: byTask(service.stopDeploy),
       retryStuck: byTask(service.retryStuck),
+      runOnGithubInstead: byTask(service.runOnGithubInstead),
       manualDone: byTask(service.manualDone),
       schemaApprovalView: byTask(service.schemaApprovalView),
       requestSchemaCode: byTask(service.requestSchemaCode),

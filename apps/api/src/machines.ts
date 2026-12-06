@@ -351,6 +351,11 @@ export async function loadMachines(projectId: number): Promise<Machine[]> {
 }
 
 // Where does this run go? Real instances only: preview and staging copies never reach real machines.
+// The built-in GitHub machine of a project's org, for a run that must go there whatever the list says (OP #771).
+export async function githubMachine(projectId: number): Promise<Machine | null> {
+  return (await loadMachines(projectId)).find((m) => m.kind === 'github_actions' && !m.disabled) ?? null;
+}
+
 export async function placeRun(projectId: number, taskId: number, exclude: number[] = [], now = Date.now()): Promise<Placement> {
   const pp = await getProjectPlacement(projectId);
   const t = await pool.query<{ asleep_choice: AsleepChoice | null; machine_wait_since: Date | null }>('SELECT asleep_choice, machine_wait_since FROM tasks WHERE id = $1', [taskId]);

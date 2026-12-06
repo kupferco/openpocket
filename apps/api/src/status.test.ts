@@ -515,3 +515,16 @@ test('OP #666: a task whose preview cannot start can be approved only after the 
   assert.equal(chosen.key, 'ready');
   assert.equal(s({ ...stuck, approveWithoutPreview: true, checks: 'failed' }).key !== 'ready', true);
 });
+
+test('a run queued on an offline machine says so and is never Coding (OP #771)', () => {
+  const short = s({ state: 'queued', runActive: true, jobOpen: true, machineOffline: { name: 'Demo Mac', long: false } });
+  assert.equal(short.key, 'awaiting');
+  assert.equal(short.reason, 'Waiting: Demo Mac is offline');
+  assert.equal(short.activity, null);
+  const long = s({ state: 'queued', runActive: true, jobOpen: true, machineOffline: { name: 'Demo Mac', long: true } });
+  assert.equal(long.key, 'blocked');
+  assert.equal(long.waiting, 'Waiting: Demo Mac is offline');
+  assert.match(long.next, /Run it on GitHub instead/);
+  // Once the machine has started it, there is no queued job on an offline machine and the task is Coding again.
+  assert.equal(s({ state: 'working', runActive: true, jobOpen: true, machineOffline: null }).key, 'working');
+});

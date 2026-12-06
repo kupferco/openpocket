@@ -2,7 +2,7 @@ import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, isStale, STALE_LABEL, OUTCOME_CLOSED, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, RUN_ON_GITHUB_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, isStale, STALE_LABEL, OUTCOME_CLOSED, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
 // OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
@@ -284,7 +284,7 @@ export function blockerLines(tasks: Task[]): string[] {
   return [...by.values()].map((b) => `${b.project} previews blocked: add ${b.secrets.join(', ')}, affects ${b.ids.sort((x, y) => x - y).join(', ')}`);
 }
 
-export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task' | 'approve_feature';
+export type ActionKey = 'deploy_prod' | 'deploy_staging' | 'promote' | 'fix' | 'continue' | 'close' | 'stop' | 'archive' | 'unarchive' | 'mark_live' | 'mark_live_anyway' | 'stop_deploy' | 'manual_done' | 'rerun_preview' | 'start_now' | 'edit_deps' | 'start_backlog' | 'edit_backlog' | 'approve_schema' | 'run_after' | 'unschedule' | 'cancel_deploy_after' | 'cancel_send_after' | 'retry_stuck' | 'run_on_github' | 'find_out' | 'retry_deploy' | 'deploy_after_fix' | 'retry_checks' | 'fix_task' | 'approve_feature';
 
 export const ACTION_LABEL: Record<ActionKey, string> = {
   deploy_prod: 'Approve',
@@ -311,6 +311,7 @@ export const ACTION_LABEL: Record<ActionKey, string> = {
   cancel_deploy_after: 'Cancel going live',
   cancel_send_after: 'Cancel follow-up',
   retry_stuck: STUCK_ACTION.label,
+  run_on_github: RUN_ON_GITHUB_ACTION.label,
   find_out: 'Find out what failed',
   retry_deploy: 'Retry deploy',
   deploy_after_fix: 'Deploy after another task',
@@ -520,6 +521,7 @@ export const schemaWaiting = (t: Task): boolean => !!t.schemaWait && (t.state ==
 
 function workActions(t: Task): ActionKey[] {
   if (isStuck(t)) return [STUCK_ACTION.key];
+  if (t.machineOffline?.long) return [RUN_ON_GITHUB_ACTION.key, 'close'];
   if (schemaWaiting(t)) return ['approve_schema'];
   const open = !!t.prUrl && t.state !== 'merged' && t.state !== 'closed';
   switch (t.status.key) {
