@@ -6,7 +6,8 @@ export type Criterion = 'after_ready' | 'after_merged' | 'after_live';
 // `auto`: added by the one-at-a-time rules (serial.ts), not chosen by the owner.
 // `project`: the other project's name, set when the task it waits for is in a different project.
 // `now`: the stage word the task it waits for is in right now ("In feature", "Working"), kept fresh by the release check (OP #746).
-export interface Dep { taskId: number; criterion: Criterion; auto?: boolean; project?: string; now?: string }
+// `hold`: 'files' = held by the conflict engine because an earlier task of the same feature changes the same files (OP #756); it ends when that task is approved into the feature, closed, failed or paused.
+export interface Dep { taskId: number; criterion: Criterion; auto?: boolean; hold?: 'files'; project?: string; now?: string }
 
 export const DEFAULT_CRITERION: Criterion = 'after_live';
 export const CRITERION_WORD: Record<Criterion, string> = { after_ready: 'ready', after_merged: 'merged', after_live: 'live' };
