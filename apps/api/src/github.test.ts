@@ -236,3 +236,10 @@ test('re-running the checks ignores the cancelled run when the same workflow pas
   ]);
   assert.equal(plan.action, 'refuse');
 });
+
+test('OP #728: a failed deploy run names the run to re-run', () => {
+  const r = summarizeRuns([run({ id: 9, conclusion: 'failure' })]);
+  assert.equal(r.deploy, 'failed');
+  assert.equal(r.failedRunId, 9);
+  assert.equal(r.cancelledRunId, null);
+});

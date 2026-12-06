@@ -407,16 +407,15 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
-  // OP #757: bring main in first, once; the checks then run once, on the merged result.
-  const brought = await bringIn(r, project, actor, deps, reason);
-  if (brought.kind === 'conflict') return fail(brought.line, true);
-  if (brought.kind === 'merged') {
-    await markWaitingForChecks(r, actor.userId, reason, brought.line);
-    return { ok: true, queued: true };
-  }
-  // OP #759: the one full check of a feature. Approving tasks into it ran nothing; now main is merged in first (once per request,
-  // not again while it waits) and the feature's pull request is opened, which starts the full checks on the merged result.
+  // OP #759 + #757: the one full check of a feature. Main is brought in first when it changed files the feature also changes
+  // (once, not again while it waits), then the target is merged and the feature's pull request opened, which starts the full checks.
   if (r.prodState !== 'checking') {
+    const brought = await bringIn(r, project, actor, deps, reason);
+    if (brought.kind === 'conflict') return fail(brought.line, true);
+    if (brought.kind === 'merged') {
+      await markWaitingForChecks(r, actor.userId, reason, brought.line);
+      return { ok: true, queued: true };
+    }
     const prep = await prepareFullCheck(r, project, actor, deps);
     if (prep) return fail(prep.message, true);
   }

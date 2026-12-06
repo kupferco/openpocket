@@ -127,3 +127,23 @@ Every project gets a working preview database on a preview machine with no speci
 - The seed runs after the schema in the version's folder (after the dependencies are installed) with `DATABASE_URL` and `APP_ENV=preview`. It must be safe on an empty database, use fake data only and finish in 60 seconds. Its output is in the version's log. A project that makes its own tables on start declares no schema; the seed or the app fills the data.
 - `"health"` (optional, default `/`): the path the agent asks before it calls a version warm (agent 1.9.1). Any answer below 500 is healthy. A version whose app does not answer stays starting, then fails with the log tail, instead of showing Ready over a blank page.
 - GitHub and Cloud previews have no machine: their workflow is left alone and the card says "No preview database here, use the machine preview.". It never fails the task.
+
+## Warm slots (OP #720, plan #710 part 1)
+
+A coding run no longer gets a fresh folder per task. The agent (1.10.0) keeps **slots**: `~/.openpocket/slots/<repo>/<n>`, a worktree of the project's mirror with its dependencies installed, and one marker file `<n>.json` beside it.
+
+- **Taking a slot.** The slot the task used last, else the least recently used free one, else a new one (a run never waits for a slot). Before the run it is reset: an unfinished merge is aborted, uncommitted work is committed to the task's branch (never thrown away), `git clean -fdx` removes build output but keeps `node_modules` and the project's `keepPaths`, then the task's branch is checked out.
+- **Dependencies.** Installed again only when the hash of the lockfile (or the declared key files) differs from the one the slot was installed for. npm, pnpm and yarn are automatic. Any other stack declares it in `.openpocket/project.json`: `"warm": { "install": "uv sync", "keyFiles": ["uv.lock"], "keepPaths": [".venv"] }` (all three optional; keep installed paths in `.gitignore`).
+- **Hand-back.** The slot is cleaned and detached so the branch is free. A dev server started for the task keeps its slot until it stops.
+- **One budget.** Task and preview worktrees share one disk budget and one eviction order (`apps/api/src/slots.ts`, the agent carries the same rules; a test runs both on the same cases): ended, idle for the set days, over the project's slot limit, then least recently used while over the disk budget. Defaults: 2 slots per project, 20 GB per machine, 7 days idle. Edit them on the Machines page ("Warm slots"). Preview worktrees count against the budget but are still stopped and removed by the preview host's own rules.
+- **Old folders.** `work/<repo>/<task>` from before slots are removed at start when nothing is lost (clean and contained in a branch on GitHub); the rest are kept and logged.
+- **Placement.** Each heartbeat reports `load.warm[<owner/name>]` (slots, last use, dependencies current, bytes). `warmState` (fresh: used within a day with current dependencies; stale; cold) is read when placing a run, and `fastest_finish` ranks a machine with a fresh slot first. Cheapest first keeps its order.
+- **A machine is a machine.** No distinction between your own and a colleague's, no restricted default, no first-time tap.
+
+Not in this part: one session per feature (resume), project memory, change-sized checks, signed agent updates, the prerequisite check in `pair`.
+
+## Feature sessions (agent 1.11.0, OP #721)
+
+On an owner's own machine, all tasks of a feature share one Claude Code session. The job carries `featureId` and `session` (`mode` resume, fresh or compact, `id`, `seed`, `header`, `keep`), decided by `featuresession.ts`; the agent only obeys: `--resume <id>` for a resume, `/compact` first for a compact, the seed in the prompt for a fresh session, one header line (task, branch, base) for a resumed one. The result reports `session { id, contextTokens, resumed }`; OpenPocket keeps it in `feature_sessions` (a cache: deleting a row costs one cold start). Size is the only reset: compact at 120,000 context tokens, a fresh session at 170,000 (settings `session_soft_tokens`, `session_hard_tokens`). A resume the CLI refuses runs once more fresh, with the seed. A feature's session is per machine; another machine, or a second task of the feature running while the first holds the session, starts fresh (the second does not write its id back). GitHub runs never resume.
+
+**Signed agent updates** (OP #724, agent 1.12.0; `docs/agent-signing.md`, `scripts/agent-sign.mjs`). The agent installs an update only with an Ed25519 signature from a key in `TRUSTED_KEYS`; the private key stays off the server. No key set up = no updates accepted.

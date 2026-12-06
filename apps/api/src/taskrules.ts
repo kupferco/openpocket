@@ -181,10 +181,15 @@ export const CHECKS_CHOICES: { id: ChecksChoiceId; label: string; hint: string }
 // existing `ready` status. Being built, queued behind another task or failed (fixing, manual, ...) is not that, so no button and
 // no "Waiting for you". Screens and the server read these two; nothing else decides it.
 // Plans and diagnoses have no preview or checks to wait for: their own review stages (OP #714) count as ready for review.
-export const readyForFeatureReview = (t: { statusKey: string }): boolean => t.statusKey === 'ready' || t.statusKey === 'plan' || t.statusKey === 'diagnosis';
+// OP #728: a preview is something to look at, never a gate. `nopreview` (off, missing, stale, host not up) is reviewable from the PR's files, and a
+// preview deploy that failed or was cancelled with passing checks and no conflict is too; the task shows why and offers a rebuild instead.
+export function readyForFeatureReview(t: { statusKey: string; previewDeploy?: string | null; checks?: string | null; conflicts?: boolean }): boolean {
+  if (t.statusKey === 'ready' || t.statusKey === 'plan' || t.statusKey === 'diagnosis' || t.statusKey === 'nopreview') return true;
+  return t.statusKey === 'fixing' && (t.previewDeploy === 'failed' || t.previewDeploy === 'cancelled') && t.checks === 'passed' && !t.conflicts;
+}
 
 export type FeatureTaskAction = 'approve' | 'reject' | 'take_out' | 'put_back';
-export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string }): FeatureTaskAction[] {
+export function featureTaskActions(i: { featureOpen: boolean; state: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string; previewDeploy?: string | null; checks?: string | null; conflicts?: boolean }): FeatureTaskAction[] {
   if (!i.featureOpen) return [];
   if (i.state === 'waiting') return readyForFeatureReview(i) ? ['approve', 'reject'] : [];
   return i.state === 'in_feature' ? ['take_out'] : ['put_back'];
@@ -206,7 +211,7 @@ export function approveDecision(f: Pick<TaskFeatureInfo, 'stageLabel' | 'taskSta
   return { show: true, target: 'feature', label: APPROVE_INTO_FEATURE_LABEL, line: approveIntoFeatureLine(f) };
 }
 // The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
-export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
+export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string; previewDeploy?: string | null; checks?: string | null; conflicts?: boolean }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
 
 // OP #679 (plan #675): where a version's preview database comes from. THE rule: nothing else picks a source (a test fails
 // when another file reads these facts to decide). First that applies wins: none (the project says it needs no database),
@@ -285,13 +290,26 @@ export function canonicalSearch(search: string, known: { task?: { ref: string } 
 // ---- Stale, and what "merged" means (OP #730) ---------------------------------------------------------------------------
 /** The one name of the category (the owner may rename it here). */
 export const STALE_LABEL = 'Stale';
-export const STALE_HINT = 'Closed or archived, never merged, in no feature';
+export const STALE_HINT = 'Closed without ever being merged';
+/** OP #764: the two words for what happened to the work. "Archived" is never one of them. */
+export const OUTCOME_LIVE = 'Live';
+export const OUTCOME_CLOSED = 'Closed';
+/** The two places a thing has on the board: Active while it needs the owner, Archive once finished and tidied away (tasks: Stale). */
+export const PLACE_ACTIVE = 'Active';
+export const PLACE_ARCHIVE = 'Archive';
 /**
- * A stale task: closed or archived, never merged, and in no feature. It is not Live, not Done, not part of anything, and nothing happens to it.
- * A task that is in a feature, or merged anywhere, is never stale. Web and API both read this one rule.
+ * A stale task: closed (or put away by hand), never merged. It is not Live, not Done, and nothing happens to it. Whether a leftover
+ * feature row exists does not matter: a leftover row can never hide a task. Web and API both read this one rule.
  */
 export const isStale = (t: { state: string; archiveOverride?: string | null; feature?: unknown | null }): boolean =>
-  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && !t.feature;
+  (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged';
+/** The one outcome of a task: Live when it shipped, Closed when it never merged and was closed, else null (still going). */
+export const taskOutcome = (t: { state: string; archiveOverride?: string | null; status?: { key?: string } | null }): string | null =>
+  t.state === 'merged' || t.status?.key === 'live' ? OUTCOME_LIVE : isStale(t) || t.status?.key === 'closed' ? OUTCOME_CLOSED : null;
+/** The one outcome of a feature: Live or Closed once finished, else null. */
+export const featureOutcome = (state: string): string | null => (state === 'live' ? OUTCOME_LIVE : state === 'closed' ? OUTCOME_CLOSED : null);
+/** The one place of a feature or task given whether it is finished and tidied away. */
+export const placeOf = (archived: boolean): string => (archived ? PLACE_ARCHIVE : PLACE_ACTIVE);
 
 /**
  * Live means merged into the default branch (and deployed). A pull request merged into anything else (a feature's release branch)

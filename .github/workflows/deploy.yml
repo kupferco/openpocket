@@ -162,7 +162,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           REPO_ID: ${{ github.event.repository.id }}
-          LIGHT_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'op-light') }}
+          LIGHT_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'op-light') || contains(github.event.pull_request.labels.*.name, 'op-checks-light') }}
           ACTION: ${{ github.event.action }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"
@@ -373,7 +373,7 @@ jobs:
           REPO_ID: ${{ github.event.repository.id }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
-          LIGHT_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'op-light') }}
+          LIGHT_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'op-light') || contains(github.event.pull_request.labels.*.name, 'op-checks-light') }}
           ACTION: ${{ github.event.action }}
         run: |
           tree="$(git rev-parse 'HEAD^{tree}')"

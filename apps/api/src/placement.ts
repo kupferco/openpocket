@@ -35,6 +35,8 @@ export interface Machine {
   model?: 'sonnet' | 'opus' | null;
   // Runs in flight on it now.
   running: number;
+  // OP #720: is a slot of THIS project warm on it (slots.ts warmState)? Unknown is the same as cold.
+  warm?: 'fresh' | 'stale' | 'cold';
 }
 
 export function machineStatus(m: Pick<Machine, 'kind' | 'disabled' | 'capacity' | 'lastSeenAt' | 'running'>, now: number): MachineStatus {
@@ -53,8 +55,9 @@ export function presetList(preset: Preset, machines: Machine[], projectId: numbe
   if (preset === 'always_github') return github;
   const mine = machines.filter((m) => m.kind === 'local_agent' && !m.disabled && m.allowedProjects.includes(projectId));
   if (preset === 'cheapest_first') return [...mine.map((m) => m.id), ...github];
-  // Fastest finish: awake machines with a free slot first; GitHub goes before the ones that are busy or away.
-  const free = mine.filter((m) => machineStatus(m, now) === 'online').map((m) => m.id);
+  // Fastest finish: awake machines with a free slot first, one with a fresh warm slot before the rest; GitHub goes before the ones that are busy or away.
+  // A machine with a fresh slot goes before one that must clone or install (sort is stable: ties keep the list order).
+  const free = mine.filter((m) => machineStatus(m, now) === 'online').sort((a, b) => Number(b.warm === 'fresh') - Number(a.warm === 'fresh')).map((m) => m.id);
   const rest = mine.filter((m) => machineStatus(m, now) !== 'online').map((m) => m.id);
   return [...free, ...github, ...rest];
 }

@@ -149,6 +149,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/deploy': ['svc.deployToStaging', 'svc.deployToProdWeb', 'svc.putOnStaging'],
   'POST /projects/:id/reset-staging': ['projects.get', 'svc.resetStaging'],
   'GET /projects/:id/preview-link': ['projects.get', 'svc.previewOpen'], 'GET /projects/:id/preview-open': ['projects.get', 'svc.previewOpen'],
+  'GET /projects/:id/memory': ['projects.get'], 'POST /projects/:id/memory/refresh': ['projects.get'],
   'GET /projects/:id/preview-data': ['projects.get', 'svc.previewData', 'svc.previewOpens'],
   'POST /projects/:id/reset-preview-data': ['projects.get', 'svc.resetPreviewData'], 'POST /projects/:id/approve-preview-migration': ['projects.get', 'svc.approvePreviewMigration'],
   'POST /tasks/:id/unqueue': ['svc.removeFromProdBatch'],

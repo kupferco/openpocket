@@ -917,7 +917,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
     },
     stop: () => ask(`Pause ${ref}? Work so far is kept on the branch.`, () => api.stopTask(task.id)),
     archive: () => {
-      const q = mergedNotLive(task) ? "This task's changes are merged but not live in production yet. Archive anyway?" : `Archive ${ref}? It moves to Archived; Unarchive brings it back.`;
+      const q = mergedNotLive(task) ? "This task's changes are merged but not live in production yet. Close it anyway?" : `Close ${ref}? It moves to Stale and shows as Closed; Reopen brings it back.`;
       const reason = window.prompt(`${q}\n\nReason (optional):`);
       if (reason !== null) void run(async () => (await api.archiveTask(task.id, reason)).text);
     },
@@ -2055,7 +2055,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
           <TaskProgress task={task} />
           <MachineRunLine taskId={task.id} rev={task.updatedAt} running={task.state === 'queued' || task.state === 'working' || task.runActive} />
           {task.state === 'awaiting' && task.waitReason && <p className="muted" role="note">{task.waitReason}</p>}
-          {task.archiveOverride === 'archived' && task.archiveReason && <p className="archive-reason"><strong>Archived:</strong> {task.archiveReason}</p>}
+          {task.archiveOverride === 'archived' && task.archiveReason && <p className="archive-reason"><strong>Closed:</strong> {task.archiveReason}</p>}
           {task.status.key === 'paused' && (
             <p>Paused <time title={task.updatedAt}>{ago(task.updatedAt)}</time>. The commits made so far are kept on <code>{task.branch}</code>{task.prUrl ? ', and the pull request is open' : ''}.</p>
           )}
@@ -2155,7 +2155,7 @@ function BulkNotice({ result, tasks, onClose, onOpen }: { result: BulkResult; ta
   } else if (n > 0) {
     tone = 'ok';
     headline = what === 'archive' ? `${noun} archived` : `${noun} sent back to update`;
-    detail = what === 'archive' ? 'Find them under Stale, or in their feature.' : 'Each branch is updated from main and conflicts are resolved.';
+    detail = what === 'archive' ? 'Find them under Stale.' : 'Each branch is updated from main and conflicts are resolved.';
   }
   const title = (id: number) => tasks.find((t) => t.id === id)?.title ?? idRef(id);
   return (

@@ -96,6 +96,9 @@ git log and git diff \${{ github.event.repository.default_branch }}... before ch
 You are already on the branch \${{ inputs.branch }}. Commit your work to it. Do not push,
 do not open a pull request, do not merge: the workflow does that after you finish.
 Start every commit message subject with "OpenPocket #\${{ inputs.task_id }}: " followed by what the commit does.
+Read .openpocket/memory.md first if it exists: it is the project's curated map. Do not edit it in this task.
+If something in it was wrong or missing for what you just did, add one line "OpenPocket-Memory: <what is wrong>"
+to your final answer; a memory refresh task collects them.
 Before you edit anything, tell OpenPocket which files you plan to touch: run
 \`\${{ runner.temp }}/openpocket-progress/openpocket-files <repo-relative path>...\` (directories as "dir/").
 If you later need another file, run it again with that file. It is information only: it never blocks,
@@ -594,6 +597,34 @@ ${SYNC_SCRIPT.replace(/^/gm, '          ')}
             exit 1
           fi
 
+      # A memory refresh (OP #722) may only write the project memory: .openpocket/memory.md and .openpocket/memory/. Any other changed
+      # file (also uncommitted) fails the run: the branch is put back as it started and nothing is pushed. The same rule is memoryPaths in projectmemory.ts.
+      - name: Memory task changed app files
+        id: memory
+        if: always()
+        run: |
+          grep -qxF 'OpenPocket-Task-Type: memory' "$RUNNER_TEMP/openpocket-brief.md" || exit 0
+          git fetch origin "$BASE" >/dev/null 2>&1 || true
+          {
+            git log --no-merges --name-only --format= "origin/$BASE..HEAD" 2>/dev/null
+            git status --porcelain -uall | sed -E 's/^.{3}//; s/^.* -> //'
+          } | sed '/^$/d' | sort -u > "$RUNNER_TEMP/memory-changed.txt"
+          BAD="$(grep -vE '^[.]openpocket/(memory[.]md|memory/[^/].*)$' "$RUNNER_TEMP/memory-changed.txt" || true)"
+          BAD="$(printf '%s\\n' "$BAD" "$(grep -E '(^|/)[.][.](/|$)' "$RUNNER_TEMP/memory-changed.txt" || true)" | sed '/^$/d' | sort -u)"
+          if [ -n "$BAD" ]; then
+            LIST="$(printf '%s\\n' "$BAD" | head -n 10 | paste -sd, - | sed 's/,/, /g')"
+            MORE=$(( $(printf '%s\\n' "$BAD" | wc -l) - 10 ))
+            [ "$MORE" -le 0 ] || LIST="$LIST, and $MORE more"
+            MSG="Memory task changed app files: $LIST. A memory refresh may only write .openpocket/memory.md and .openpocket/memory/, so nothing was pushed."
+            echo "$MSG"
+            git merge --abort 2>/dev/null || true
+            git reset --hard "\${{ steps.branch.outputs.start }}" >/dev/null
+            git clean -fdq
+            DELIM="openpocket_$RANDOM$RANDOM"
+            { echo "error<<$DELIM"; echo "$MSG"; echo "$DELIM"; } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
       # Plan and findings documents never contain an instance address (OP #677). Any changed docs/plans or docs/diagnoses
       # markdown file is rewritten and committed before the push, so a session that still wrote one cannot turn main red.
       # The same rules are SCRUB_RULES in docscrub.ts.
@@ -665,7 +696,7 @@ ${SYNC_SCRIPT.replace(/^/gm, '          ')}
           GROK_USAGE: \${{ steps.grok.outputs.usage }}
           PUSHED: \${{ steps.push.outputs.pushed }}
           MERGE_ONLY: \${{ steps.push.outputs.merge_only }}
-          PUSH_ERROR: \${{ steps.push.outputs.error || steps.diag.outputs.error }}
+          PUSH_ERROR: \${{ steps.push.outputs.error || steps.diag.outputs.error || steps.memory.outputs.error }}
           PUSH_OUTCOME: \${{ steps.push.outcome }}
           SYNC_STATUS: \${{ steps.sync.outputs.status }}
           SYNC_NOTE: \${{ steps.sync.outputs.note }}
@@ -853,6 +884,15 @@ When the brief says \`OpenPocket-Task-Type: diagnosis\`, find out what is wrong 
 - Merging a diagnosis keeps the document on main; nothing deploys.
 `;
 
+export const MEMORY_BLOCK = `### Project memory
+
+\`.openpocket/memory.md\` is the project's curated map (architecture, glossary, gotchas, file index). Read it first.
+
+- Only a memory refresh task (brief says \`OpenPocket-Task-Type: memory\`) may change it, and it may write only \`.openpocket/memory.md\` and \`.openpocket/memory/\`. Any other changed file fails the run ("Memory task changed app files") and nothing is pushed.
+- Any other task never edits it. If it was wrong or missing something, add one line \`OpenPocket-Memory: <what is wrong>\` to your final answer.
+- Keep it under about 4,000 tokens; mark each item that points at a file with \`source: <repo path>\`; never put secrets or an earlier task's conversation in it.
+`;
+
 export function claudeBlock(ownerName: string = config.ownerName, repo: string = reportActionRepo()): string {
   return `${START}
 ## Sessions started by OpenPocket
@@ -885,6 +925,7 @@ ${MANUAL_RULES}
 ${DRAFT_RULES}
 
 ${DIAGNOSIS_BLOCK}
+${MEMORY_BLOCK}
 
 ${hookRules(repo)}
 ${END}`;
