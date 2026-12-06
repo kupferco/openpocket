@@ -39,7 +39,7 @@ test('OP #744: running, passed, failed and none', () => {
   const failed = featureChecksState({ headSha: 'a', runsSha: 'a', runs: [rf('in_progress', null), rf('completed', 'failure')], failedJob: 'browser: ui:check failed' });
   assert.equal(failed.state, 'failed'); assert.equal(failed.failedJob, 'browser: ui:check failed'); assert.match(failed.detail, /browser: ui:check failed/);
   const none = featureChecksState({ headSha: 'a', runsSha: 'a', runs: [] });
-  assert.equal(none.state, 'none'); assert.equal(none.url, null); assert.equal(none.text, 'Not run');
+  assert.equal(none.state, 'none'); assert.equal(none.url, null); assert.equal(none.text, 'Runs once when the feature is ready to go out');
 });
 test('OP #744: runs of another commit do not count (stale commit)', () => {
   assert.equal(featureChecksState({ headSha: 'new', runsSha: 'old', runs: [rf('completed', 'failure')] }).state, 'none');

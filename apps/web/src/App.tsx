@@ -29,6 +29,7 @@ import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLiv
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
 import { UsagePage, UsageLineText } from './Usage';
+import { UsageMeter } from './UsageRings';
 import { bannerLevel, DISMISS_KEY, dismissToken, isDismissed } from './usagedismiss';
 import { MachinesPage } from './Machines';
 import { MachineRunLine, RunLogPage } from './RunLog';
@@ -1537,6 +1538,14 @@ function PlanPanel({ task, onDone }: { task: Task; onDone: (message: string) => 
           } catch (e) { onDone((e as Error).message); }
         }} />
       ))}
+      {!!view.held && !locked && (
+        <p>
+          <button type="button" className="btn primary" onClick={async () => {
+            try { onDone((await api.donePlanAnswers(task.id)).text); setRev((n) => n + 1); } catch (e) { onDone((e as Error).message); }
+          }}>Done answering ({view.held} held)</button>
+          <span className="muted small"> Answers are saved in one commit, or by themselves after 10 quiet minutes.</span>
+        </p>
+      )}
       {view.total > 0 && left === 0 && !locked && (view.spawned?.length ? <p className="muted" role="status">Tasks created: {taskRange(view.spawned)}</p> : <SplitEditor task={task} view={view} onDone={onDone} />)}
     </div>
   );
@@ -2870,6 +2879,7 @@ function AppInner() {
           </>
         ) : undefined}
         action={tab === 'tasks' ? <button type="button" className="bd-new" data-tour="create" aria-label={onFeatures ? 'New feature' : 'New task'} onClick={() => (onFeatures ? setNewFeature((n) => n + 1) : setNewTask((n) => n + 1))}><Icon n="plus" size={16} /><span className="bd-new-t">{onFeatures ? 'New feature' : 'New task'}</span></button> : undefined}
+        usage={<UsageMeter onOpenPage={() => { setAdminOpen(true); setAdminSection('usage'); setAdminKey((k) => k + 1); go('admin'); }} />}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
       <FeatureNav.Provider value={featureNav}>

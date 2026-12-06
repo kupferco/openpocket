@@ -3,10 +3,8 @@ name: gitleaks
 # Fails the build when a new secret shows up in the tree or in a pull request's commits.
 # Config and the two allowed fake test values: .gitleaks.toml. The same scan runs locally
 # through .pre-commit-config.yaml.
+# OP #718: the scan runs as a step of the Deploy workflow's `unit` job (feature PRs and main), one job fewer. This one is manual only.
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
