@@ -9,6 +9,7 @@ import { featureDeployReported, realDeps as featureDeps } from './releasewire.js
 import { assertSetupMerged } from './setuppr.js';
 import { needsOwnDatabase } from './sharedpreview.js';
 import { queueSharedMigrate } from './sharedpreviewwire.js';
+import { planChecks, checkLabelChange } from './checkplan.js';
 import { LIGHT_LABEL, FULL_CHECK_STARTED, modeForFollowUp, mustFullCheckFirst } from './roundmode.js';
 import { approveChecksDetail, vercelChecks } from './copilotchecks.js';
 import { mergeTrailers } from './repos/approvals.js';
@@ -70,6 +71,7 @@ import { lastEventAt } from './repos/events.js';
 import { judgeStuck, nextStep, bugLine, type Catch, type Phase, type StuckRecord } from './stuck.js';
 import { logCatch } from './repos/stuck.js';
 import { getSettings } from './repos/settings.js';
+import { sessionPayload } from './featuresessionwire.js';
 import { sizePlan, sizingFrom, offerText } from './sizing.js';
 import { bigBrief } from './bigbrief.js';
 import { afterBigRun, applyRunAnswer, failedStepNote, initialProgress, nextStep as nextBigStep, parseProgress, withProgress } from './bigrun.js';
@@ -246,12 +248,12 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
     if (placed.kind === 'wait' && placed.machine) {
       // Queued on that machine; the sweep (checkMachines) moves it on once the wake wait is over.
       await markWaiting(task.id);
-      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder) });
+      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder), ...(await sessionPayload(task, placed.machine.id, settings, project.defaultBranch)) });
       await updateTask(task.id, { waitReason: placed.reason, runUrl: runLogUrl(task.id, jobId) });
       return;
     }
     if (placed.kind === 'machine' && placed.machine.kind === 'local_agent') {
-      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder) });
+      const jobId = await queueJob(placed.machine.id, task.id, op, { ...localPayload(project, task, text, requestIds, model, checks), ...coderPayload(coder), ...(await sessionPayload(task, placed.machine.id, settings, project.defaultBranch)) });
       await recordMachine(task.id, placed.machine.id, placed.machine.name);
       // The run link is the machine's live log from the start (OP #528); the task turns "working" when the machine takes it.
       await updateTask(task.id, { waitReason: null, runUrl: runLogUrl(task.id, jobId), lastNote: `Waiting for ${placed.machine.name} to pick it up` });
@@ -1526,6 +1528,7 @@ export async function refresh(taskId: number): Promise<Status> {
     const needsPreviewNow = fetchedFiles || task.previewChoice !== null ? needsPreview({ files: fetchedFiles ? fetchedFiles.map((f) => f.path) : null, kind: kindNow, taskType: task.taskType, chosenKind: task.kindSource === 'chosen', choice: task.previewChoice }) ?? (fetchedFiles ? null : task.needsPreview) : task.needsPreview;
     if (guessNow !== task.previewGuess || (pr.headSha && pr.headSha !== task.headSha)) await updateTask(task.id, { previewGuessed: guessNow, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
     await syncPreviewLabel({ ...task, needsPreview: needsPreviewNow }, project, pr.number);
+    if (fetchedFiles) await syncChecksLabel(task, project, pr.number, fetchedFiles);
     const changeType = change ? change.type : fetchedFiles ? null : task.changeType;
     const changeAlso = change ? change.also : fetchedFiles ? [] : task.changeAlso;
     if (
@@ -3693,6 +3696,20 @@ async function syncPreviewLabel(task: Task, project: Project, prNumber: number):
   if (added) await updateTask(task.id, { previewLabel: ch.add });
 }
 
+// OP #723: the PR carries how much the pipeline checks, decided by size (checkplan.ts). Best effort; no label = the pipeline's own rules (full).
+async function syncChecksLabel(task: Task, project: Project, prNumber: number, files: { path: string; add: number; del: number }[]): Promise<void> {
+  if (config.isPreview) return;
+  const s = (await getSettings(project.id).catch(() => null)) ?? defaultSettings();
+  const plan = planChecks({ files, kind: task.kind, also: task.changeAlso, maxFiles: Number(s.checks_small_files), maxLines: Number(s.checks_small_lines), enabled: s.checks_by_size === true });
+  const repo = repoOf(project);
+  const have = await github.pullLabels(repo, prNumber).catch(() => null);
+  if (!have) return;
+  const ch = checkLabelChange(have, plan.level);
+  if (!ch) return;
+  if (ch.add) await github.addPullLabel(repo, prNumber, ch.add).catch(() => false);
+  for (const l of ch.remove) await github.removePullLabel(repo, prNumber, l).catch(() => false);
+}
+
 // The owner's one-tap preview switch on the task (web, MCP `set_task_preview`). `choice` null goes back to the guess.
 // Turning it on for a PR asks the pipeline for a preview of the head (the label event); off stops building one.
 export async function setPreviewChoice(taskId: number, choice: boolean | null): Promise<string> {
@@ -4097,24 +4114,32 @@ export async function deployReported(project: Project, r: DeployReport): Promise
 
 // A preview deploy that was cancelled with nothing newer to replace it: run
 // the same workflow run again. No coding session starts.
-export async function rerunPreview(taskId: number): Promise<string> {
+export async function rerunPreview(taskId: number): Promise<string> { return (await rebuildPreview(taskId)).message; }
+
+// The one way a preview is rebuilt, by hand or by autopilot (OP #728). `done` is false when nothing was started, so a caller never
+// records "re-ran the preview" for a no-op. Cancelled and FAILED deploys are re-run (before, a failed one was "not cancelled, nothing
+// to re-run" and stayed failed for ever); a missing or older-commit preview gets the label again so the pipeline builds the head.
+export async function rebuildPreview(taskId: number): Promise<{ done: boolean; message: string }> {
   const { task, project } = await loadTask(taskId);
   const repo = repoOf(project);
   const pr = await github.findPull(repo, task.branch);
-  if (!pr || pr.state !== 'open') return 'That task has no open pull request, so there is no preview to re-run.';
+  if (!pr || pr.state !== 'open') return { done: false, message: 'That task has no open pull request, so there is no preview to re-run.' };
   const ci = await github.checks(repo, pr.headSha);
+  const badRun = ci.deploy === 'cancelled' ? ci.cancelledRunId : ci.deploy === 'failed' ? ci.failedRunId : null;
+  if (badRun) {
+    if (!(await github.rerunRun(repo, badRun))) throw new Error("GitHub wouldn't re-run the deploy");
+    await updateTask(task.id, { previewDeploy: 'running', lastNote: `Preview deploy re-run after it ${ci.deploy === 'failed' ? 'failed' : 'was cancelled'}` });
+    return { done: true, message: 'The preview deploy is running again. I will tell you when the preview is ready.' };
+  }
   // OP #534: a preview task whose preview is from an older commit (or missing): put the op-preview label on again.
   // The pipeline then builds the preview of the head, reusing the checks that already passed on it.
-  if ((ci.deploy !== 'cancelled' || !ci.cancelledRunId) && task.needsPreview !== false && ci.deploy !== 'running' && (task.previewSha !== pr.headSha || !task.previewUrl) && !config.isPreview) {
+  if (task.needsPreview !== false && ci.deploy !== 'running' && (task.previewSha !== pr.headSha || !task.previewUrl) && !config.isPreview) {
     await github.removePullLabel(repo, pr.number, PREVIEW_ON_LABEL).catch(() => false);
     if (!(await github.addPullLabel(repo, pr.number, PREVIEW_ON_LABEL).catch(() => false))) throw new Error("GitHub wouldn't label the pull request");
     await updateTask(task.id, { previewLabel: PREVIEW_ON_LABEL, lastNote: 'Preview of the latest commit requested' });
-    return 'The preview of the latest commit is being built. I will tell you when it is ready.';
+    return { done: true, message: 'The preview of the latest commit is being built. I will tell you when it is ready.' };
   }
-  if (ci.deploy !== 'cancelled' || !ci.cancelledRunId) return 'The preview deploy is not cancelled, so there is nothing to re-run.';
-  if (!(await github.rerunRun(repo, ci.cancelledRunId))) throw new Error("GitHub wouldn't re-run the deploy");
-  await updateTask(task.id, { previewDeploy: 'running', lastNote: 'Preview deploy re-run after it was cancelled' });
-  return 'The preview deploy is running again. I will tell you when the preview is ready.';
+  return { done: false, message: ci.deploy === 'running' ? 'The preview is already being built.' : 'The preview is up to date, so there is nothing to re-run.' };
 }
 
 // OP #596: the person chose "Build the preview on GitHub instead" after a version failed to start on the machine. The label overrides
@@ -5142,6 +5167,7 @@ const toEngine = (t: Task): EngineTask => ({
   checks: t.checks, previewDeploy: t.previewDeploy, conflicts: t.conflicts, failure: t.failure, manual: !!t.manual,
   agentSteps: t.agentSteps, agentSafe: t.agentSafe, schemaWait: !!t.schemaWait, depBlock: t.depBlock, followups: t.followups.length,
   kind: t.kind, kindAlso: t.kindAlso, changeType: t.changeType, riskScore: t.riskScore, approved: !!t.autopilotApprovedAt,
+  previewStale: t.status.key === 'nopreview' && t.needsPreview !== false && t.state !== 'merged',
 });
 
 const ACTION_BRIEF: Record<AutoAction, string> = {
@@ -5167,7 +5193,7 @@ export async function runAutopilot(): Promise<number> {
       try {
         if (v.action === 'send_back') await continueTask(t.id, v.brief!, [], 'auto');
         else if (v.action === 'rerun_checks') await rerunFailedChecks(t.id, 'auto');
-        else if (v.action === 'rerun_preview') await rerunPreview(t.id);
+        else if (v.action === 'rerun_preview') { const r = await rebuildPreview(t.id); if (!r.done) throw new Error(r.message); }
         else if (v.action === 'approve') {
           await updateTask(t.id, { autopilotApprovedAt: new Date().toISOString(), lastNote: 'Approved by autopilot' });
           // The driver acts only through the machine: the same move the owner's "go live" makes, judged by the table.

@@ -183,6 +183,8 @@ export interface ChecksSummary {
   deploy: string | null;
   // The cancelled Deploy run to re-run when deploy is 'cancelled'.
   cancelledRunId: number | null;
+  // The failed Deploy run to re-run when deploy is 'failed' (cancelled or failed: the run a rebuild starts from).
+  failedRunId: number | null;
 }
 
 interface RawCheckRun {
@@ -277,6 +279,7 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
     pending: runs.filter((r) => !done(r)).map((r) => r.name),
     deploy,
     cancelledRunId: deploy === 'cancelled' ? (bad?.id ?? null) : null,
+    failedRunId: deploy === 'failed' ? (bad?.id ?? null) : null,
   };
 }
 
@@ -543,6 +546,14 @@ export async function getFile(repo: Repo, path: string, ref: string): Promise<{ 
   );
   if (status !== 200) return null;
   return { text: Buffer.from(body.content, 'base64').toString('utf8'), sha: body.sha };
+}
+
+// When a path last changed on a ref (project memory age, OP #722). Null if GitHub does not say or nothing touched it.
+export async function lastCommitDate(repo: Repo, path: string, ref: string): Promise<string | null> {
+  const { status, body } = await gh<{ commit: { committer: { date: string } } }[]>(
+    `/repos/${repo.owner}/${repo.name}/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(ref)}&per_page=1`,
+  );
+  return status === 200 && Array.isArray(body) ? body[0]?.commit.committer.date ?? null : null;
 }
 
 // A file's bytes at a ref, for reading. A folder comes back as 'dir'.

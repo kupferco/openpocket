@@ -1,7 +1,7 @@
 // Admin → Projects: workspaces and projects on the design system (OP #499 follow-up). Table on desktop, grouped rows on
 // phones, one modal per workspace or project with tabs. Replaces the old Projects screen; no old-style controls.
 import { useCallback, useEffect, useState } from 'react';
-import { api, AUTOPILOT_CATEGORIES, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type Project, type ProjectSettings, type StagingStatus, type WorkspaceRow } from './api';
+import { api, AUTOPILOT_CATEGORIES, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type Project, type ProjectMemory, type ProjectSettings, type StagingStatus, type WorkspaceRow } from './api';
 import { TASK_CODE_HELP, cleanCodeInput, codePreview, taskCodeProblem } from '../../api/src/taskref';
 import { suggestCode } from './firstrun';
 import { WorkspaceModal } from './team';
@@ -218,6 +218,25 @@ function TaskCodeField({ project, onChanged }: { project: Project; onChanged: ()
   );
 }
 
+// Project memory (OP #722): size and age of .openpocket/memory.md, and a button that asks for a refresh task (a normal pull request).
+function MemoryField({ project }: { project: Project }) {
+  const [m, setM] = useState<ProjectMemory | null>(null);
+  const [note, setNote] = useState('');
+  const load = useCallback(() => { void api.projectMemory(project.id).then(setM, () => setM(null)); }, [project.id]);
+  useEffect(load, [load]);
+  const age = !m || m.ageDays === null ? '' : m.ageDays === 0 ? ', changed today' : `, changed ${m.ageDays} day${m.ageDays === 1 ? '' : 's'} ago`;
+  const text = !m ? 'Reading…' : !m.exists ? 'No memory yet.' : `About ${m.tokens.toLocaleString('en-US')} tokens (${Math.max(1, Math.round(m.bytes / 1024))} KB)${age}${m.overBudget ? ', over the 4,000 token budget' : ''}.`;
+  return (
+    <Setting label="Project memory" help="A short map of the project in the repo (.openpocket/memory.md). Every task reads it first. Only a refresh task changes it, through a normal pull request.">
+      <span className="tm-acts" data-testid="project-memory">
+        <span role="status">{text}</span>
+        <Btn icon="refresh" disabled={!m || m.open} onClick={() => { setNote(''); void api.refreshProjectMemory(project.id).then(() => { setNote('Refresh task started.'); load(); }, (e: Error) => setNote(e.message)); }}>{m?.open ? 'Refresh running' : 'Refresh memory'}</Btn>
+        {note && <span className="muted small">{note}</span>}
+      </span>
+    </Setting>
+  );
+}
+
 function ProjectModal({ project: p, templates, onClose, onChanged }: { project: Project; templates: AutopilotTemplate[]; onClose: () => void; onChanged: () => void }) {
   const [tab, setTab] = useState('General');
   const [error, setError] = useState('');
@@ -251,6 +270,7 @@ function ProjectModal({ project: p, templates, onClose, onChanged }: { project: 
             <Btn icon="refresh" onClick={() => void api.resyncProject(p.id).then((r) => setResync(r.steps), (e: Error) => setError(e.message))}>Re-sync</Btn>
           </Setting>
           {resync && <ul className="tm-plain">{resync.map((s) => <li key={s}>{s}</li>)}</ul>}
+          <MemoryField project={p} />
           <Setting label="Move to another repository" help={`Points ${p.name} at a different repo and keeps its tasks, numbers and history. Refused while any task is running, queued or going live. ${(p.previousRepos ?? []).length ? `Earlier: ${(p.previousRepos ?? []).join(', ')}.` : ''}`}>
             <Inline label="new repository" mono value="" placeholder="owner/name" onSave={(v) => {
               const repo = v.trim();

@@ -189,6 +189,7 @@ function MachineCard({ m, projects, onChange, onPair }: { m: Machine; projects: 
               </div>
             )}
           </fieldset>
+          <SlotLimits m={m} set={set} />
           <PreviewHost m={m} projects={projects} set={set} onChange={onChange} />
           <div className="row">
             <button type="button" className="ghost small" onClick={() => void set({ disabled: !m.disabled })}>{m.disabled ? 'Switch on' : 'Switch off'}</button>
@@ -202,6 +203,24 @@ function MachineCard({ m, projects, onChange, onPair }: { m: Machine; projects: 
 }
 
 const SLOT_STATE: Record<PreviewSlot['state'], string> = { warm: 'Ready', starting: 'Starting', cold: 'Not started', failed: 'Failed', evicted: 'Stopped' };
+
+// Warm slots (OP #720, plan #710): the worktrees this machine keeps for coding runs and previews, one budget for both.
+function SlotLimits({ m, set }: { m: Machine; set: (patch: Parameters<typeof api.updateMachine>[1]) => Promise<void> }) {
+  const s = m.slots ?? { perProject: 2, diskGb: 20, idleDays: 7 };
+  const held = Object.entries(m.warm ?? {});
+  return (
+    <fieldset className="machine-allow slot-limits" data-slot-limits="1">
+      <legend>Warm slots</legend>
+      <p className="muted small">The machine keeps a checkout with its dependencies installed per project, so a run starts without a clone or an install. The least recently used one is removed first.</p>
+      <div className="row machine-set">
+        <label>Slots per project <input type="number" min={1} max={16} aria-label="Slots per project" value={s.perProject} onChange={(e) => void set({ slotsPerProject: Number(e.target.value) })} /></label>
+        <label>Disk for all slots (GB) <input type="number" min={1} max={2000} aria-label="Slot disk in GB" value={s.diskGb} onChange={(e) => void set({ slotDiskGb: Number(e.target.value) })} /></label>
+        <label>Removed after idle days <input type="number" min={1} max={90} aria-label="Days idle before removal" value={s.idleDays} onChange={(e) => void set({ slotIdleDays: Number(e.target.value) })} /></label>
+      </div>
+      {held.length > 0 && <p className="muted small">{held.map(([repo, w]) => `${repo}: ${w.slots} slot${w.slots === 1 ? '' : 's'}, ${(w.bytes / 1024 ** 3).toFixed(1)} GB`).join(' · ')}</p>}
+    </fieldset>
+  );
+}
 
 // Preview host (OP #553, plan #475): the machine keeps a few versions of the projects it serves running, so "Try the preview"
 // opens at once. Opt-in per machine and project; nothing changes for a project that is not ticked.
