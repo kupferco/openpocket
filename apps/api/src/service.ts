@@ -2,9 +2,9 @@ import { idRef , missingTask } from './taskref.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
-import { releaseOfTask, goingOutReleases, projectsWithQueuedReleases, projectsWithOpenReleases, listReleaseEvents as listFeatureEvents, updateRelease as updateFeature, listReleases, listReleaseTasks, getRelease, getReleaseTask } from './repos/releases.js';
-import { releaseLive, startWaitingFeatures, bringInForReady, addFeatureEvent } from './releasefacade.js';
-import { batchOutcome, featureRunVerdict, goingOutDecision, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
+import { releaseOfTask, projectsWithQueuedReleases, projectsWithOpenReleases, listReleases, listReleaseTasks, getRelease, getReleaseTask, type Release } from './repos/releases.js';
+import { releaseLive, startWaitingFeatures, bringInForReady, addFeatureEvent, reconcileReleases } from './releasefacade.js';
+import { batchOutcome, featureRunVerdict, releaseLockBlocker, lockReleasedLine, stalledReleasable } from './prodlock.js';
 import { featureDeployReported, realDeps as featureDeps } from './releasewire.js';
 import { assertSetupMerged } from './setuppr.js';
 import { needsOwnDatabase } from './sharedpreview.js';
@@ -3410,8 +3410,6 @@ export async function ensureTrainJobs(): Promise<number> {
 }
 
 
-const RERUN_NOTE = 'The production deploy failed. Its failed jobs were re-run once';
-
 // OP #647: the prod lock is released from what GitHub says, not only from a report. A deploying or stalled batch whose
 // tasks have a verdict (read from the declared run by reconcileProd) is finished; a going-out feature whose run for the
 // merge commit has ended is released as Live (or back to Building when the run failed). Runs every sweep.
@@ -3452,60 +3450,9 @@ export async function healProdLocks(): Promise<number> {
       }
     } catch (err) { console.error(`prod lock: batch ${b.id} could not be checked`, err); }
   }
-  for (const r of await goingOutReleases()) {
-    try {
-      const project = await getProject(r.projectId);
-      if (!project) continue;
-      const repo = repoOf(project);
-      const wf = project.contract?.prodWorkflow ?? undefined;
-      let run: Awaited<ReturnType<typeof pickRun>> = null;
-      let later: { status: string; conclusion: string | null } | null = null;
-      if (r.deploySha) {
-        const runs = await github.prodRuns(repo, project.defaultBranch, r.deploySha, wf);
-        run = pickRun(runs, r.deploySha, new Set(), null, true);
-        // A run cancelled by a newer push (or no run of its own) is followed to the newest later run that contains the commit.
-        if (!run || (run.status === 'completed' && run.conclusion === 'cancelled')) {
-          const after = runs.filter((x) => x.headSha !== r.deploySha && (!run || Date.parse(latestStart(x)) >= Date.parse(latestStart(run))))
-            .sort((a, b) => Date.parse(latestStart(b)) - Date.parse(latestStart(a)));
-          for (const x of after.slice(0, 5)) {
-            if (await github.contains(repo, r.deploySha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion }; break; }
-          }
-        }
-      }
-      const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
-      const commitRuns = !run && !later && r.deploySha ? (await github.runsForSha(repo, r.deploySha).catch(() => null))?.length ?? null : null;
-      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active, commitRuns });
-      if (d.action === 'wait') {
-        // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
-        const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';
-        if (r.prodState !== ps) await updateFeature(r.id, { prodState: ps });
-      } else if (d.action === 'live') { await releaseLive(r.id); healed++; }
-      else if (d.action === 'nothing') {
-        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
-        await releaseLive(r.id); healed++;
-      }
-      else if (d.action === 'failed' && run && run.conclusion === 'failure' && !(await listFeatureEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE))) {
-        // OP #669: a failed deploy gets one automatic re-run of its failed jobs (hiccups); the feature stays out and the sweep reads the new attempt.
-        if (await github.rerunFailedJobs(repo, run.id).catch(() => false)) {
-          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${RERUN_NOTE} (${run.url}). If it fails again the feature is sent back to Building.` });
-        } else {
-          await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
-          await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note} (${run.url}) The prod lock was released. Look at the run, then send the feature on again.` });
-          healed++;
-        }
-      } else if (d.action === 'failed') {
-        await updateFeature(r.id, { state: 'open', prodState: 'failed', goingOutAt: null });
-        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${d.note}${run?.url ? ` (${run.url})` : ''} The prod lock was released. Look at the run, then send the feature on again.` });
-        await startWaitingFeatures(r.projectId);
-        healed++;
-      } else if (d.action === 'release') {
-        await updateFeature(r.id, { state: 'open', goingOutAt: null, ...(r.deploySha ? {} : { prodState: null }) });
-        await addFeatureEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
-        await startWaitingFeatures(r.projectId);
-        healed++;
-      }
-    } catch (err) { console.error(`prod lock: feature ${r.id} could not be checked`, err); }
-  }
+  // OP #760: every feature that may have gone out is derived from GitHub in one place (releaseengine `reconcileRelease`): merged or not,
+  // its production run and result, or no run at all. The same step runs when a feature page or the Features table opens.
+  try { healed += await reconcileReleases(); } catch (err) { console.error('prod lock: features could not be reconciled', err); }
   // OP #669: features that asked to go out and are waiting (checks, an earlier feature) are sent on by the sweep too.
   for (const projectId of await projectsWithQueuedReleases()) {
     try { if ((await startWaitingFeatures(projectId)).length) healed++; } catch (err) { console.error(`prod lock: queue of project ${projectId} could not start`, err); }
@@ -3521,6 +3468,58 @@ async function actorLabel(userId: number | null): Promise<string> {
   if (userId === null) return 'Someone';
   const { rows } = await pool.query('SELECT name, login FROM users WHERE id = $1', [userId]);
   return (rows[0]?.name as string | undefined) || (rows[0]?.login as string | undefined) || `User ${userId}`;
+}
+
+/**
+ * OP #760: what GitHub says about a feature that went out, for `reconcileRelease`. Merged: the release PR of its branch merged into the target
+ * (found by head branch, so a merge made on GitHub itself counts), or the stored merge commit is contained in the target. Deploy: the declared
+ * production run for the merge commit, the newest later run that carries it, runs still active, and how many runs of any workflow GitHub has for
+ * the commit. "No deploy will run" is read from exactly that: runs exist for the commit, none is the production deploy and none is active.
+ */
+export async function readFeatureMerge(r: Release): Promise<{ merged: boolean; sha: string | null; prNumber: number | null } | null> {
+  const project = await getProject(r.projectId);
+  if (!project) return null;
+  const repo = repoOf(project);
+  const target = r.targetBranch ?? project.defaultBranch;
+  const prs = await github.pullsFromBranch(repo, r.branch);
+  if (prs === null) return null;
+  const done = prs.filter((p) => p.merged && p.base === target).sort((a, b) => Date.parse(b.mergedAt ?? '') - Date.parse(a.mergedAt ?? ''));
+  const hit = (r.prNumber ? done.find((p) => p.number === r.prNumber) : null) ?? done[0];
+  if (hit) return { merged: true, sha: hit.mergeSha ?? r.mergeSha, prNumber: hit.number };
+  // No merged PR for the branch: the stored merge commit may still be in the target (merged by hand, PR looked up wrongly).
+  if (r.mergeSha) {
+    const inTarget = await github.contains(repo, r.mergeSha, target).catch(() => null);
+    if (inTarget === null) return null;
+    if (inTarget) return { merged: true, sha: r.mergeSha, prNumber: r.prNumber };
+  }
+  return { merged: false, sha: null, prNumber: null };
+}
+
+export async function readFeatureDeploy(r: Release, sha: string) {
+  const project = await getProject(r.projectId);
+  if (!project) return null;
+  const repo = repoOf(project);
+  const wf = project.contract?.prodWorkflow ?? undefined;
+  const runs = await github.prodRuns(repo, project.defaultBranch, sha, wf);
+  const run = pickRun(runs, sha, new Set(), null, true);
+  let later: { status: string; conclusion: string | null } | null = null;
+  // A run cancelled by a newer push (or no run of its own) is followed to the newest later run that contains the commit.
+  if (!run || (run.status === 'completed' && run.conclusion === 'cancelled')) {
+    const after = runs.filter((x) => x.headSha !== sha && (!run || Date.parse(latestStart(x)) >= Date.parse(latestStart(run))))
+      .sort((a, b) => Date.parse(latestStart(b)) - Date.parse(latestStart(a)));
+    for (const x of after.slice(0, 5)) {
+      if (await github.contains(repo, sha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion }; break; }
+    }
+  }
+  const activeRuns = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
+  const commitRuns = !run && !later ? (await github.runsForSha(repo, sha).catch(() => null))?.length ?? null : null;
+  return { run: run ? { status: run.status, conclusion: run.conclusion, url: run.url, id: run.id } : null, later, activeRuns, commitRuns };
+}
+
+export async function rerunFailedFeatureDeploy(r: Release, run: { id?: number }): Promise<boolean> {
+  const project = await getProject(r.projectId);
+  if (!project || run.id === undefined) return false;
+  return github.rerunFailedJobs(repoOf(project), run.id).catch(() => false);
 }
 
 // "Release the prod lock": for whoever can approve on the project (the caller checks the role). Reads GitHub first and
