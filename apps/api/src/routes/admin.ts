@@ -1,3 +1,4 @@
+import { principalFor } from '../orgs.js';
 import { measureLines } from '../filemeasure.js';
 import { taskExtras } from '../taskextras.js';
 import { attachWaits } from '../waits.js';
@@ -203,7 +204,9 @@ admin.get('/me', async (req, res) => {
   const user = (config.mode === 'multi' || freshLoginEnabled(config.environment)) && userId !== null && userId !== 1 ? await pgAccountStore.profile(userId).catch(() => null) : null;
   // A hosted (or fresh preview) user with no project yet starts at the first-run journey (/welcome).
   const needsSetup = user !== null && userId !== null && (await scope(userId).projects.list().catch(() => [1])).length === 0;
-  res.json({ signedIn: userId !== null, mode: config.mode, user: user ? { login: user.login, name: user.name } : null, needsSetup });
+  // OP #750: who "Mine" means, and whether this person owns the org (then the Owner filter starts on All).
+  const p = userId !== null ? await principalFor(userId).catch(() => null) : null;
+  res.json({ signedIn: userId !== null, mode: config.mode, user: user ? { login: user.login, name: user.name } : null, needsSetup, userId, projectOwner: !p || p.orgRole !== null });
 });
 
 // Kill switch (T15): revoke every token of one user (their connections and Claude connector tokens), pause their tasks.

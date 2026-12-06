@@ -99,6 +99,13 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   changes nothing. The claim (`pgAppStore.upsertUser`): the first GitHub sign-in whose login is `OWNER_GITHUB_LOGIN` (and numeric id `OWNER_GITHUB_ID` when set) takes user 1 and stores `github_id`; everyone else is a new user.
   After the claim the web password login is off (`/api/login` answers 403); `convert-cli recover` opens it for 30 minutes. Before the claim `convert-cli revert` goes back to single; after it only the backup. `convert-cli dry-run --copy`
   runs everything on a database copy and rolls back. Per-user coding key and ntfy topic were already the multi-mode rule; the instance values stay refused there and are not carried over (the owner sets both after signing in).
+- **Owners on features and tasks** (OP #750; `owners.ts` pure rules shared by API and web, `repos/owners.ts`, tests in `owners.test.ts`). The owner is the user who created it
+  (`tasks.created_by_user_id`, `releases.created_by_user_id`; old rows were backfilled to the project's user, user 1 on a converted instance). A task made without a feature gets one made by the same user,
+  so they match; a colleague who adds a task to someone's feature owns that task, the feature stays with its creator. `owner` rides on `taskExtras` and `FeatureView`. Shown (avatar, name) in an Owner column
+  after Project, on cards, the task window and the feature page, only when more than one person owns something, so a one-person instance looks as before. Owner filter in the top bar (All, Mine, one person),
+  remembered per user in this browser; the default is Mine for people who are not org owner/admin. The one permission rule is `mayActOnOwned`: org owner/admin and project admin act on anything, a contributor only on
+  their own (rows with no owner stay open), viewer and QA never; it guards approve, reject and take out of a task, deleting a feature (`featureapi.ts` `needOwn`), and close and archive of a task (`scope.ts` `ownOnly`). Everyone can still comment.
+  Notifications go to the task's owner, or the feature's (`announce` `ownerUserId`), else the project's user. Not here: the MCP tools' own guards beyond these shared functions, archiving a feature.
 - **Organisations own everything** (OP #438, part 1 of plan #434; `orgs.ts`, `permissions.ts`, end of `schema.sql`). The owning unit is the org
   (never "tenant"; a workspace is a grouping inside an org, see the next entry). Every user always has one, made by a trigger on `users` (solo user = org of one, owner); `org_id` sits on projects
   and every owned table, filled by trigger from `user_id` and checked by a test. `user_id` still means "who did it". Projects are unique per
