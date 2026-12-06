@@ -86,10 +86,10 @@ jobs:
           MERGED=false
           CONFLICT=false
           if git fetch origin "$BASE" 2>&1; then
-            if git merge --no-edit -m "OpenPocket #${{ inputs.task_id }}: merge $BASE into $BRANCH" "origin/$BASE"; then
-              # START is the post-merge point; the branch step's start is the pre-merge head.
-              START="$(git rev-parse HEAD)"
-              [ "$START" = "${{ steps.branch.outputs.start }}" ] || MERGED=true
+            # OP #718: main is pulled in only to resolve a real conflict. A clean merge is not made (it would only add a commit
+            # that starts another run); a conflicting one is left in the tree for the session, as before.
+            if git merge --no-commit --no-ff "origin/$BASE"; then
+              git merge --abort 2>/dev/null || true
             elif [ -n "$(git diff --name-only --diff-filter=U)" ]; then
               CONFLICT=true
               git diff --name-only --diff-filter=U > "$RUNNER_TEMP/openpocket-conflicts.txt"
@@ -1031,7 +1031,8 @@ jobs:
           if git merge-base --is-ancestor "origin/$BASE" HEAD; then out current "Up to date with $BASE"; exit 0; fi
           PRE="$(git rev-parse HEAD)"
           MSG="OpenPocket #$TASK_ID: merge $BASE into $BRANCH"
-          if git merge --no-edit -m "$MSG" "origin/$BASE"; then out synced "Synced with $BASE, no conflicts"; exit 0; fi
+          # OP #718: behind main without a conflict is left alone; only a real conflict gets main pulled in.
+          if git merge --no-commit --no-ff "origin/$BASE"; then git merge --abort 2>/dev/null || true; out current "Behind $BASE, no conflict: left as it is"; exit 0; fi
           git merge --abort 2>/dev/null || true
           if git merge --no-edit -Xignore-space-change -m "$MSG" "origin/$BASE"; then out synced "Synced with $BASE, ignoring whitespace differences"; exit 0; fi
           R="$OP_TEMP/openpocket-resolver.mjs"

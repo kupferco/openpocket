@@ -201,6 +201,8 @@ interface RawCheckRun {
   // A re-run keeps id and created_at; these show the latest attempt.
   run_started_at?: string | null;
   run_attempt?: number;
+  // OP #759: the job that failed when GitHub called the run cancelled (a failed check stopped the others); named on the board.
+  failedJob?: string;
 }
 
 // When the newest attempt of a run began. A re-run moves this, created_at stays.
@@ -277,7 +279,7 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
   return {
     total: runs.length,
     passed: runs.filter((r) => done(r) && ok.has(r.conclusion ?? '')).length,
-    failed: runs.filter((r) => done(r) && !ok.has(r.conclusion ?? '') && !(isDeploy(r) && replaced(r))).map((r) => r.name),
+    failed: runs.filter((r) => done(r) && !ok.has(r.conclusion ?? '') && !(isDeploy(r) && replaced(r))).map((r) => r.failedJob ?? r.name),
     pending: runs.filter((r) => !done(r)).map((r) => r.name),
     deploy,
     cancelledRunId: deploy === 'cancelled' ? (bad?.id ?? null) : null,
@@ -287,6 +289,9 @@ export function summarizeRuns(raw: RawCheckRun[]): ChecksSummary {
 
 // OP #759: a check job that fails cancels the other check jobs of its run (`Stop the other checks` step), and GitHub then
 // calls the whole run "cancelled". That run failed: a job really failed in it. Pure: the conclusion to use for a run.
+export const failedJobName = (jobs: { name?: string; conclusion: string | null }[]): string | undefined =>
+  jobs.find((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out')?.name;
+
 export function conclusionFromJobs(conclusion: string | null, jobs: { conclusion: string | null }[]): string | null {
   return conclusion === 'cancelled' && jobs.some((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out') ? 'failure' : conclusion;
 }
@@ -296,8 +301,11 @@ export function conclusionFromJobs(conclusion: string | null, jobs: { conclusion
 export async function settleCancelledRuns<T extends { id?: number; status: string; conclusion: string | null }>(repo: Repo, runs: T[]): Promise<T[]> {
   return Promise.all(runs.map(async (r) => {
     if (r.status !== 'completed' || r.conclusion !== 'cancelled' || typeof r.id !== 'number') return r;
-    const { status, body } = await gh<{ jobs: { conclusion: string | null }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${r.id}/jobs?per_page=100`);
-    return status === 200 ? { ...r, conclusion: conclusionFromJobs(r.conclusion, body?.jobs ?? []) } : r;
+    const { status, body } = await gh<{ jobs: { name?: string; conclusion: string | null }[] }>(`/repos/${repo.owner}/${repo.name}/actions/runs/${r.id}/jobs?per_page=100`);
+    if (status !== 200) return r;
+    const conclusion = conclusionFromJobs(r.conclusion, body?.jobs ?? []);
+    const failedJob = conclusion === 'failure' ? failedJobName(body?.jobs ?? []) : undefined;
+    return failedJob ? { ...r, conclusion, failedJob } : { ...r, conclusion };
   }));
 }
 
