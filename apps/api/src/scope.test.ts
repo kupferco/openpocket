@@ -37,7 +37,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /settings/defaults': PUBLIC, 'PUT /settings/defaults': PUBLIC, // the owner's own sizing defaults
   'GET /notification-settings': PUBLIC, 'PUT /notification-settings': PUBLIC, // the owner's own push settings, not project or task data
   'GET /limits': ['limits.mine'], 'POST /limits': ['limits.override'],
-  'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
+  'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/ledger': ['usage.ledger'], 'GET /usage/by-tag': ['usage.byTag'], 'GET /usage/combined': ['usage.combined'], 'POST /usage/outside': ['usage.saveOutside'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
   'GET /machines': ['machines.list'], 'POST /machines': ['machines.add'], 'PUT /machines/:id': ['machines.update'], 'POST /machines/:id/pair': ['machines.repair'], 'DELETE /machines/:id': ['machines.remove'], 'POST /machines/:id/preview-slots/:task/stop': ['machines.stopPreview'], 'POST /machines/:id/preview-slots/:task/retry': ['machines.retryPreview'],
   'GET /projects/:id/preview-secrets': ['projects.previewSecretNames'], 'PUT /projects/:id/preview-secrets': ['projects.setPreviewSecrets'], 'DELETE /projects/:id/preview-secrets/:name': ['projects.removePreviewSecret'],
   'GET /projects/:id/placement': ['machines.placement'], 'PUT /projects/:id/placement': ['machines.setPlacement'], 'PUT /tasks/:id/asleep': ['machines.setTaskAsleep'], 'GET /tasks/:id/live-preview': ['machines.livePreview'],
@@ -130,6 +130,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/manual-done': ['svc.manualDone'],
   'POST /tasks/:id/diagnosis/fix-task': ['svc.turnDiagnosisIntoTask'],
   'POST /tasks/:id/plan/answer': ['svc.answerPlanQuestion'],
+  'POST /tasks/:id/plan/done': ['svc.commitPlanAnswers'],
   'POST /tasks/:id/plan/spawn': ['svc.spawnTasksFromPlan'],
   'POST /tasks/:id/computer-pushed': ['svc.computerPushed'],
   'POST /tasks/:id/start-backlog': ['svc.startBacklogTask'],

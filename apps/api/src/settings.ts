@@ -62,6 +62,10 @@ export const SETTING_DEFS: SettingDef[] = [
   // subscription's limits several times faster, so it is never the default.
   { key: 'run_on_opus', type: 'boolean', default: false, label: 'Run coding sessions on Claude Opus (off = Sonnet; Opus uses subscription limits much faster)', group: 'Sizing', tighter: 'lower' },
   { key: 'big_max_minutes', type: 'count', default: 300, label: 'Safety cap for one big run (minutes, under the 6-hour job limit)', group: 'Sizing', min: 30, max: 340 },
+  // OP #719 (plan #701 part 4): hard cancel of a coding run. Stopping leaves the task Paused (resumable), never failed.
+  { key: 'run_warn_minutes', type: 'count', default: 15, label: 'Tell me when a coding run has gone on this long (minutes)', group: 'Sizing', min: 1, max: 340, tighter: 'lower' },
+  { key: 'run_stop_minutes', type: 'count', default: 30, label: 'Stop a coding run after this long (minutes; big tasks use their own cap)', group: 'Sizing', min: 5, max: 340, tighter: 'lower' },
+  { key: 'run_quiet_minutes', type: 'count', default: 10, label: 'Stop a coding run that reports no progress for this long (minutes)', group: 'Sizing', min: 2, max: 120, tighter: 'lower' },
   // Approvals (#439). Self-approval is allowed unless a layer turns these on; an org lock keeps projects from turning them off.
   { key: 'approval_four_eyes', type: 'boolean', default: false, label: 'Four eyes: someone else must approve (needs 2 or more approvers)', group: 'Approvals', tighter: 'higher' },
   { key: 'approval_no_self', type: 'boolean', default: false, label: 'Nobody approves a change they started', group: 'Approvals', tighter: 'higher' },
