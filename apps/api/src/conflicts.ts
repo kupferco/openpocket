@@ -1,4 +1,4 @@
-import { idRef } from './taskref.js';
+import { conflictsText } from './conflictengine.js';
 // Conflict events (part 1 of the conflict strategy, docs/plans/plan-conflict-strategy.md).
 // Each one is a task_rounds row of kind 'conflict' with a `conflict` JSON: the files, a type from
 // the paths, and how it was resolved. Measurement only: nothing is gated on it.
@@ -56,15 +56,7 @@ export function conflictLine(c: ConflictCounts): string {
   return `${c.total} ${c.total === 1 ? 'conflict' : 'conflicts'}: ${parts.join(', ')}.`;
 }
 
-export interface ConflictOther { id: number; files: string[]; state: string; at?: string | null }
+export type { ConflictOther } from './conflictengine.js';
 
-// "Conflicts with #196 (merged), in status.ts": the other tasks on the project whose files the
-// conflicted task also changes. Merged ones first, they are the likely cause. Null when none is known.
-export function conflictWithNote(mine: string[], others: ConflictOther[]): string | null {
-  const set = new Set(mine);
-  const hits = others.map((o) => ({ ...o, shared: o.files.filter((f) => set.has(f)) })).filter((o) => o.shared.length > 0)
-    .sort((a, b) => Number(b.state === 'merged') - Number(a.state === 'merged') || b.id - a.id).slice(0, 3);
-  if (!hits.length) return null;
-  const word = (s: string) => (s === 'merged' ? 'merged' : s === 'on_staging' ? 'on staging' : 'still open');
-  return 'Conflicts with ' + hits.map((h) => `${idRef(h.id)} (${word(h.state)}), in ${h.shared.slice(0, 2).join(', ')}${h.shared.length > 2 ? ` and ${h.shared.length - 2} more` : ''}`).join('; ') + '.';
-}
+// "Conflicts with #196 (merged), in status.ts": the engine writes it (conflictengine.ts), from the same file sets as the heads-up.
+export const conflictWithNote = conflictsText;

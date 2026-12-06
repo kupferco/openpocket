@@ -45,7 +45,7 @@ test('the workflow check applies the same rule as diagnosisPaths', async () => {
   assert.match(WORKFLOW, /unset-all http\.https:\/\/github\.com\/\.extraheader/);
   assert.match(WORKFLOW, /steps\.kind\.outputs\.deny/);
   assert.match(WORKFLOW, /Bash\(git push:\*\)/);
-  assert.match(WORKFLOW, /PUSH_ERROR: \$\{\{ steps\.push\.outputs\.error \|\| steps\.diag\.outputs\.error \}\}/);
+  assert.match(WORKFLOW, /PUSH_ERROR: \$\{\{ steps\.push\.outputs\.error \|\| steps\.diag\.outputs\.error/);
 });
 
 test('the rules name the folder, the marker and the sections', () => {

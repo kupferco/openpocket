@@ -57,3 +57,16 @@ describe('presetList', () => {
   it('fastest: a free machine first', () => assert.deepEqual(presetList('fastest_finish', [gh, mac()], 7, NOW), [2, 1]));
   it('always GitHub is only GitHub', () => assert.deepEqual(presetList('always_github', [gh, mac()], 7, NOW), [1]));
 });
+
+describe('warm slots', () => {
+  const a = mac({ id: 2, name: 'A' }), b = mac({ id: 3, name: 'B', warm: 'fresh' });
+  it('fastest finish ranks a machine with a fresh slot first', () => {
+    assert.equal(id(place(base({ machines: [gh, a, b], preset: 'fastest_finish' }))), 3);
+    assert.deepEqual(presetList('fastest_finish', [gh, a, b], 7, NOW), [3, 2, 1]);
+  });
+  it('a stale or cold slot does not change the order, and a busy fresh machine does not jump the queue', () => {
+    assert.deepEqual(presetList('fastest_finish', [gh, a, mac({ id: 3, warm: 'stale' })], 7, NOW), [2, 3, 1]);
+    assert.deepEqual(presetList('fastest_finish', [gh, a, mac({ id: 3, warm: 'fresh', running: 2 })], 7, NOW), [2, 1, 3]);
+  });
+  it('cheapest first keeps its list order', () => assert.deepEqual(presetList('cheapest_first', [gh, a, b], 7, NOW), [2, 3, 1]));
+});

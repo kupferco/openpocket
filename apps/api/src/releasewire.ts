@@ -8,6 +8,7 @@ import { getProject, type Project } from './repos/projects.js';
 import { updateTask } from './repos/tasks.js';
 import * as github from './github.js';
 import { featureSyncPlan } from './featuresync.js';
+import { projectFeatureVerdicts } from './conflictenginewire.js';
 
 const repoOf = (p: Project): github.Repo => ({ owner: p.repoOwner, name: p.repoName });
 
@@ -49,6 +50,17 @@ export async function realDeps(): Promise<EngineDeps> {
       await svc.continueTask(task.id, `Feature #${feature.number} (${feature.title}): ${why}. Merge the latest feature branch (${feature.branch}) into this branch, resolve the conflicts keeping both sides, run the checks and commit.`, [], 'auto');
     },
     taskApproved: async (taskId) => { await svc.releaseDependentsOf(taskId); },
+    // OP #757: main when it changed files this feature also changes; a feature that is already going out. Branches only, never a guess.
+    mergeFirst: async (r) => {
+      const project = await getProject(r.projectId);
+      if (!project) return [];
+      const { releases, verdicts } = await projectFeatureVerdicts(r.projectId);
+      const v = verdicts.get(r.id);
+      if (!v || v.kind !== 'merge_first') return [];
+      if (v.target === 'main') return [{ branch: r.targetBranch ?? project.defaultBranch, label: r.targetBranch ?? project.defaultBranch, files: v.files }];
+      const other = releases.find((x) => x.id === (v.target as { featureId: number }).featureId);
+      return other ? [{ branch: other.branch, label: v.target.ref, files: v.files }] : [];
+    },
     taskLive: async (task, _feature, _sha) => {
       const project = await getProject(task.projectId);
       if (!project) return;

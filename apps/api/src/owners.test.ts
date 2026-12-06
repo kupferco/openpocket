@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultOwnerFilter, mayActOnOwned, ownerFilterKey, ownerMatches, ownersIn, readOwnerFilter, showOwners, ownerName } from './owners.js';
-import { withOwnerColumn } from '../../web/src/tasktablerules.js';
+// A variable path: the web file is outside this package's rootDir, so tsc must not follow it (the test still loads it).
+const webRules = '../../web/src/tasktablerules.js';
 
 test('only the owner and the project owner act on a thing; others comment', () => {
   for (const role of ['owner', 'admin', 'project_admin'] as const) assert.equal(mayActOnOwned(role, 2, 1), true);
@@ -43,7 +44,8 @@ test('owners show only when several people own things', () => {
   assert.equal(ownerName({ name: ' ', login: 'x' }), 'x');
 });
 
-test('the Owner column is added after Project, and only when shown', () => {
+test('the Owner column is added after Project, and only when shown', async () => {
+  const { withOwnerColumn } = (await import(webRules)) as { withOwnerColumn: (c: string[], on: boolean) => string[] };
   const cols = ['task', 'project', 'status'] as const;
   assert.deepEqual(withOwnerColumn([...cols], true), ['task', 'project', 'owner', 'status']);
   assert.deepEqual(withOwnerColumn([...cols], false), [...cols]);

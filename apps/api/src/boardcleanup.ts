@@ -102,3 +102,49 @@ export async function detachStaleTasks(): Promise<string[]> {
   }
   return out;
 }
+
+/** OP #764: closing a task takes it out of its feature in the same write (the sweep step stays as a safety net). Merged work stays. */
+export async function detachClosedTask(taskId: number): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT t.state, t.archive_override, rt.state AS place FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id WHERE t.id = $1`, [taskId]);
+  const r = rows[0];
+  if (!r || !taskIsGone({ state: r.state as string, archiveOverride: r.archive_override as string | null }, r.place)) return false;
+  await closeFinishedFeatures(); // a feature whose tasks are now all closed goes to the Archive as Closed, before the task leaves it
+  await removeTaskFromRelease(taskId);
+  return true;
+}
+
+/**
+ * OP #764: an open feature whose task rows are all closed (or put away) and none merged is finished without shipping: it becomes
+ * `closed`, which the Features Archive shows as Closed. Runs before the tasks are detached, so the feature still knows its tasks.
+ */
+export async function closeFinishedFeatures(): Promise<string[]> {
+  const { rows } = await pool.query(
+    `UPDATE releases r SET state = 'closed', updated_at = now()
+      WHERE r.state = 'open'
+        AND EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.release_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
+                         WHERE rt.release_id = r.id
+                           AND NOT ((t.state = 'closed' OR t.archive_override = 'archived') AND t.state <> 'merged' AND rt.state <> 'in_feature'))
+      RETURNING r.title`);
+  return rows.map((r) => r.title as string);
+}
+
+/** An open feature with no task row at all is deleted (as at start, now on every sweep). */
+export async function deleteEmptyFeatures(): Promise<string[]> {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.title FROM releases r WHERE r.state = 'open'
+        AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.release_id = r.id) AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.release_id = r.id)`);
+  const out: string[] = [];
+  for (const r of rows) {
+    try { if (await deleteRelease(Number(r.id))) out.push(r.title as string); } catch (err) { console.error(`board cleanup: deleting feature ${r.id} failed`, err); }
+  }
+  return out;
+}
+
+/** The sweep step: features with only closed tasks close, closed tasks leave, features left with nothing are deleted. */
+export async function sweepStaleAndEmpty(): Promise<string[]> {
+  const closed = await closeFinishedFeatures();
+  const detached = await detachStaleTasks();
+  return [...closed, ...detached, ...(await deleteEmptyFeatures())];
+}

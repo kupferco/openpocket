@@ -128,6 +128,8 @@ export interface Task {
   // OP #557: how many checks run between rounds, chosen for this task (null = the project's checks_mode), and the offline-host prompt.
   checksChoice: 'full' | 'cheap' | 'none' | null;
   hostOfflineChoice: 'github' | 'wait' | null;
+  /** OP #763: the owner's choice of where this task's preview lives: 'cloud' or 'machine'; null follows the machine that serves it. */
+  previewPlaceChoice: 'cloud' | 'machine' | null;
   startFailureChoice: 'github' | 'machine' | null;
   startFailureRound: number | null;
   /** OP #666: the owner chose to approve this round without a preview. */
@@ -279,6 +281,7 @@ interface Row {
   preview_choice: boolean | null;
   checks_choice: 'full' | 'cheap' | 'none' | null;
   host_offline_choice: 'github' | 'wait' | null;
+  preview_place_choice: 'cloud' | 'machine' | null;
   start_failure_choice: 'github' | 'machine' | null;
   start_failure_round: number | null;
   approve_without_preview_round: number | null;
@@ -461,6 +464,7 @@ function map(raw: Row): Task {
     previewChoice: r.preview_choice ?? null,
     checksChoice: r.checks_choice ?? null,
     hostOfflineChoice: r.host_offline_choice ?? null,
+    previewPlaceChoice: r.preview_place_choice ?? null,
     startFailureChoice: r.start_failure_choice ?? null,
     startFailureRound: r.start_failure_round ?? null,
     approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length,
@@ -835,6 +839,7 @@ export interface TaskPatch {
   previewChoice?: boolean | null;
   checksChoice?: 'full' | 'cheap' | 'none' | null;
   hostOfflineChoice?: 'github' | 'wait' | null;
+  previewPlaceChoice?: 'cloud' | 'machine' | null;
   startFailureChoice?: 'github' | 'machine' | null;
   startFailureRound?: number | null;
   approveWithoutPreviewRound?: number | null;
@@ -943,6 +948,7 @@ export async function updateTask(id: number, patch: TaskPatch, why: TransitionWh
     previewChoice: 'preview_choice',
     checksChoice: 'checks_choice',
     hostOfflineChoice: 'host_offline_choice',
+    previewPlaceChoice: 'preview_place_choice',
     startFailureChoice: 'start_failure_choice',
     startFailureRound: 'start_failure_round',
     approveWithoutPreviewRound: 'approve_without_preview_round',

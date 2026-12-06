@@ -2,7 +2,7 @@ import { idRef } from '../../api/src/taskref';
 import type { Kind, Round, Task } from './api';
 import { featureStageOf, type FeatureStageKey } from '../../api/src/featureruns';
 import { cardChips, type BoardStage, type CardChip } from '../../api/src/status';
-import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, isStale, STALE_LABEL, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
+import { CHIP_LABEL, NEEDS_ORDER, NEEDS_LABEL, STUCK_ACTION, isStuck, NEEDS_HINT, taskFacts, hasVisual as rulesHasVisual, needsGroup as rulesNeedsGroup, groupRank, kindRank as rulesKindRank, featureStage, featureStripRows, approveDecision, APPROVE_INTO_FEATURE_LABEL, isStale, STALE_LABEL, OUTCOME_CLOSED, type FactsInput, type NeedsGroup, type TaskFacts } from '../../api/src/taskrules';
 export type { NeedsGroup } from '../../api/src/taskrules';
 // OP #679: the words for a missing preview database live in status.ts; screens show them as they are.
 export { previewDatabaseReason, type PreviewDatabaseReasonInput } from '../../api/src/status';
@@ -48,7 +48,7 @@ export const PHASE_LABEL: Record<string, string> = { wait: 'Wait for the machine
 export const phaseLabel = (phase: string): string => PHASE_LABEL[phase] ?? titleCase(phase);
 export const kindLabel = (k: string): string => (KIND_LABEL as Record<string, string>)[k] ?? titleCase(k);
 
-export const STALE_NOTE = `${STALE_LABEL}: closed or archived without ever being merged, and in no feature. Nothing happens to these. Open one to revive it (Unarchive, or send a follow-up), or leave it here.`;
+export const STALE_NOTE = `${STALE_LABEL}: closed without ever being merged. Nothing happens to these. Open one to revive it (Reopen, or send a follow-up), or leave it here.`;
 const ARCHIVE_MS = 7 * 86_400_000;
 
 // By hand when chosen; otherwise Closed at once, Live or Nothing changed for more than a week. Paused tasks stay until continued, closed or archived.
@@ -115,7 +115,21 @@ export function sinceShort(iso: string, now = Date.now()): string {
 // The stage bucket only: "Needs action", "Coding", "Checking", ... (no detail).
 export function stageName(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
-  return featureStage(t.feature, stale(t) ? STALE_LABEL : archived(t, now) ? 'Archived' : v ? viewLabel(v) : 'Closed');
+  return featureStage(t.feature, stale(t) ? OUTCOME_CLOSED : v ? stageLabelOf(t, v) : OUTCOME_CLOSED);
+}
+
+// OP #762: a task whose conflict with its feature is being fixed shows that, not a bare "Coding".
+export const FIXING_CONFLICT_LABEL = 'Fixing a conflict';
+const stageLabelOf = (t: Task, v: string): string => (v === 'coding' && t.feature?.fixingConflict ? FIXING_CONFLICT_LABEL : viewLabel(v));
+
+/**
+ * OP #762: THE handler for the result of approving a task into a feature, on every screen (feature page sheet, Tasks list, task window).
+ * `merged: false` means nothing was merged but work was started (conflict resolver, branch update): the screen shows the text as a
+ * notice with a single OK and never offers Approve again; the task's own row shows the new state.
+ */
+export interface ApproveResult { text?: string; merged?: boolean }
+export function approveOutcome(r: ApproveResult | null | undefined): { merged: boolean; text: string } {
+  return { merged: r?.merged !== false, text: r?.text ?? 'Approved into the feature.' };
 }
 
 // The status detail, without the stage word: what the owner must do, or what runs and for how long
@@ -125,7 +139,7 @@ export function statusDetail(t: Task, now = Date.now()): string {
   const v = viewOf(t, now);
   const dur = sinceShort(t.updatedAt, now);
   if ((v === 'staging' || v === 'deploying' || v === 'live') && t.feature) return featureStage(t.feature, viewLabel(v)); // the feature owns these stages
-  if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${viewLabel(v)} · ${dur}`;
+  if (v === 'coding' || v === 'checking' || v === 'previewing' || v === 'staging' || v === 'deploying') return `${stageLabelOf(t, v)} · ${dur}`;
   if (v === 'waiting') {
     if (st.waiting) return /merge conflict/i.test(st.waiting) ? 'Fix merge conflict' : st.waiting.replace(/^send back to fix:\s*/i, '').replace(/^./, (c) => c.toUpperCase());
     if (st.key === 'ready') return t.previewUrl && hasVisual(t) ? 'Preview' : 'Review and approve';
@@ -178,7 +192,7 @@ export function chipsOf(t: Task, now = Date.now()): CardChip[] {
 // What approving says while checks or tests still run (never a ready-looking button).
 export const approveWhileRunning = (t: Task): string | null => (t.status.activity?.key === 'checks' ? 'Tests running, deploy waits' : null);
 
-// OP #730 / #738: Stale (closed or archived, never merged, in no feature) is the only place a finished task has in the table: the rule is taskrules.ts `isStale`.
+// OP #730 / #738: Stale (closed, never merged) is the place a closed task has in the table; its label is Closed: the rule is taskrules.ts `isStale`.
 // A task in a feature shows with its feature; Archive is a category of features only.
 export const stale = (t: Task): boolean => isStale(t);
 export function matchesView(t: Task, view: View, now = Date.now()): boolean {
@@ -280,8 +294,8 @@ export const ACTION_LABEL: Record<ActionKey, string> = {
   continue: 'Continue',
   close: 'Close',
   stop: 'Pause task',
-  archive: 'Archive',
-  unarchive: 'Unarchive',
+  archive: 'Close',
+  unarchive: 'Reopen',
   mark_live: 'Mark as live',
   mark_live_anyway: 'Mark as live anyway…',
   stop_deploy: 'Stop the deploy',
@@ -592,8 +606,8 @@ export function roundLabel(r: Round): string {
     case 'prod': return 'Went live';
     case 'stop': return 'Paused';
     case 'close': return 'Closed';
-    case 'archive': return 'Archived';
-    case 'unarchive': return 'Unarchived';
+    case 'archive': return 'Closed';
+    case 'unarchive': return 'Reopened';
     case 'backlog': return 'Moved to backlog';
     case 'kind': return 'Kind changed';
     case 'conflict': return 'Conflict with main';

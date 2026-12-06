@@ -1,6 +1,8 @@
 // Features engine (OP #555, plan #554 part 1): the work. Pure rules are in releases.ts, storage in repos/releases.ts.
 // Everything that touches GitHub goes through `GitOps`, so the flows are tested with a fake and the real one is `githubOps`.
 // Features are always on for every project (OP #669): there is no switch.
+import { featureRef } from './taskrules.js';
+import { featureTitle, featureMergeSubject } from './runnames.js';
 import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
@@ -68,10 +70,19 @@ export interface EngineDeps {
   taskLive?(task: Task, feature: Release, sha: string): Promise<void>;
   /** OP #746: a task was approved into the feature; what waits for it to be ready or merged can start now. */
   taskApproved?(taskId: number): Promise<void>;
+  /**
+   * OP #757: what must be merged into this feature's branch before it goes out: main when it changed files the feature also changes,
+   * and a feature that is already going out. Empty or missing: nothing to bring in.
+   */
+  mergeFirst?(r: Release): Promise<{ branch: string; label: string; files: string[] }[]>;
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string; conflict?: boolean };
 const fail = (reason: string, conflict = false): { ok: false; reason: string; conflict?: boolean } => ({ ok: false, reason, ...(conflict ? { conflict } : {}) });
+
+/** What the owner reads when an approve merged nothing but started work (OP #762). Shown as a notice, never as an error with a live button. */
+export const NOT_MERGED_CONFLICT = "Not merged yet: this task clashes with other work in the feature. OpenPocket is fixing the clash now; approve it again when it's back to awaiting approval.";
+export const NOT_MERGED_UPDATED = "Not merged yet: the task branch was brought up to date with the feature. Its checks run again on the new commit; approve it again when they pass.";
 
 export interface Actor { userId: number | null; member: Member }
 
@@ -302,8 +313,8 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
       await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', taskId, actorUserId: actor.userId, body: merged.message });
       // OP #693 C: a clean update from the feature branch needs no AI; only a real conflict goes to the resolver.
       const how = await deps.sendBackConflict(t, r, 'it conflicts with what is already in the feature');
-      if (how === 'updated') return fail('The task branch was brought up to date with the feature without any conflict. Its checks run again on the new commit; approve it again when they pass.', true);
-      return fail('This task conflicts with the feature. It was sent to the conflict resolver; approve it again when that is done.', true);
+      if (how === 'updated') return fail(NOT_MERGED_UPDATED, true);
+      return fail(NOT_MERGED_CONFLICT, true);
     }
     return fail(`GitHub would not merge it: ${merged.message}`);
   }
@@ -396,6 +407,19 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
+  // OP #759 + #757: the one full check of a feature. Main is brought in first when it changed files the feature also changes
+  // (once, not again while it waits), then the target is merged and the feature's pull request opened, which starts the full checks.
+  if (r.prodState !== 'checking') {
+    const brought = await bringIn(r, project, actor, deps, reason);
+    if (brought.kind === 'conflict') return fail(brought.line, true);
+    if (brought.kind === 'merged') {
+      await markWaitingForChecks(r, actor.userId, reason, brought.line);
+      return { ok: true, queued: true };
+    }
+    const prep = await prepareFullCheck(r, project, actor, deps);
+    if (prep) return fail(prep.message, true);
+  }
+
   const gate = await checksGate(r, project, deps);
   if (gate?.action === 'failed') {
     await updateRelease(r.id, { goOutRequestedAt: null, prodState: null });
@@ -411,6 +435,87 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   // The claim is per feature only: a second tap on the same feature cannot start it twice.
   if (!(await claimGoingOut(r.id))) return fail('This feature is already going out.');
   return startGoingOut(r, project, actor, deps, reason);
+}
+
+type BringIn = { kind: 'nothing' } | { kind: 'merged'; line: string } | { kind: 'conflict'; line: string };
+
+/**
+ * OP #757 (plan #752, Q6): merges what the engine says must come first into the feature branch, with merge commits: main when it
+ * changed files the feature also changes, and a feature that is already going out. A clean merge returns `merged` and the caller waits
+ * for the checks of the new head (they run once, on the merged result, never before). A conflict is told to the owner with the files;
+ * nothing is merged half way (GitHub refuses a conflicting merge as a whole).
+ */
+async function bringIn(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps, reason: string | null): Promise<BringIn> {
+  const sources = (await deps.mergeFirst?.(r).catch(() => [])) ?? [];
+  if (!sources.length) return { kind: 'nothing' };
+  const repo = repoOf(project);
+  const done: string[] = [];
+  for (const s of sources) {
+    const res = await deps.git.mergeBranch(repo, r.branch, s.branch, `Merge ${s.branch} into feature #${r.number}`).catch(() => ({ result: 'error' as const, message: undefined }));
+    if (res.result === 'merged') { done.push(s.label); continue; }
+    if (res.result === 'nothing') continue;
+    const files = s.files.slice(0, 3).join(', ');
+    const line = res.result === 'conflict'
+      ? `${s.label} conflicts with this feature${files ? ` (${files})` : ''}${done.length ? `; ${done.join(' and ')} was merged first` : ''}. Resolve it on the feature branch, then send the feature on again.`
+      : `Could not bring ${s.label} into the feature branch (${'message' in res && res.message ? res.message : 'GitHub did not accept the merge'}). Try again.`;
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, reason, body: line });
+    return { kind: 'conflict', line };
+  }
+  if (!done.length) return { kind: 'nothing' };
+  const line = `${done.join(' and ')} was merged into the feature branch first. The feature goes out by itself when the checks pass on the merged result.`;
+  await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor?.userId ?? null, reason, body: line });
+  return { kind: 'merged', line };
+}
+
+/** "Bring in main now": the same merge, without sending the feature on. The checks of the new head run by themselves. */
+export async function bringInNow(releaseId: number, actor: Actor, deps: EngineDeps): Promise<Outcome<{ merged: boolean; line: string }>> {
+  const r = await getRelease(releaseId);
+  if (!r) return fail('No such feature.');
+  if (r.state !== 'open') return fail(r.state === 'going_out' ? 'This feature is already going out.' : `This feature is ${r.state}.`);
+  const project = await getProject(r.projectId);
+  if (!project) return fail('No such project.');
+  const b = await bringIn(r, project, actor, deps, null);
+  if (b.kind === 'conflict') return fail(b.line, true);
+  if (b.kind === 'merged') return { ok: true, merged: true, line: b.line };
+  return { ok: true, merged: false, line: 'Nothing to bring in: main changed none of the files this feature changes.' };
+}
+
+/**
+ * The sweep step: an open feature that is ready to go out (every task approved into it, not yet asked to go out) gets main brought in
+ * early, so its checks run once on the merged result before anyone taps Next. Returns the features it merged into.
+ */
+export async function bringInForReady(projectId: number, deps: EngineDeps): Promise<number[]> {
+  const project = await getProject(projectId);
+  if (!project || !deps.mergeFirst) return [];
+  const done: number[] = [];
+  for (const r of (await listReleases(projectId)).filter((x) => x.state === 'open' && !x.goOutRequestedAt)) {
+    const rows = await markGone(await listReleaseTasks(r.id));
+    if (rows.some((x) => !x.gone && x.state === 'waiting') || !rows.some((x) => !x.gone && x.state === 'in_feature')) continue; // a task still waits, or none is in it yet
+    const b = await bringIn(r, project, null, deps, null);
+    if (b.kind === 'merged') done.push(r.id);
+  }
+  return done;
+}
+
+/**
+ * Merge the target branch into the feature branch, then open the feature's pull request so its full checks run once on the
+ * merged result. Null = ready to wait for the checks; otherwise the conflict or error to tell the owner.
+ */
+async function prepareFullCheck(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps): Promise<{ message: string } | null> {
+  const repo = repoOf(project);
+  const target = r.targetBranch ?? project.defaultBranch;
+  const upd = await deps.git.mergeBranch(repo, r.branch, target, `Merge ${target} into feature #${r.number}`).catch(() => ({ result: 'error' as const, message: undefined as string | undefined }));
+  if (upd.result === 'conflict') {
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, body: upd.message ?? `The feature conflicts with ${target}.` });
+    return { message: `The feature conflicts with ${target}. Bring ${target} into the feature branch and try again.` };
+  }
+  if (upd.result === 'error') return { message: `GitHub would not bring ${target} into the feature branch: ${upd.message ?? 'unknown error'}` };
+  try {
+    await deps.git.openPull(repo, r.branch, target, `Feature #${r.number}: ${r.title}`, `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
+  } catch (err) {
+    return { message: (err as Error).message };
+  }
+  return null;
 }
 
 /** The checks of the feature branch head: the full run on the whole branch, for every feature (OP #696). Null: nothing to wait for. */
@@ -435,8 +540,9 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
   const repo = repoOf(project);
   const target = r.targetBranch ?? project.defaultBranch;
   try {
-    const pr = await deps.git.openPull(repo, r.branch, target, `Feature #${r.number}: ${r.title}`, `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
-    const merged = await deps.git.mergePull(repo, pr.number, `Feature #${r.number}: ${r.title}`, reason ? `Reason: ${reason}` : undefined);
+    const fref = featureRef(project.code, r.number);
+    const pr = await deps.git.openPull(repo, r.branch, target, featureTitle(fref, r.title), `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
+    const merged = await deps.git.mergePull(repo, pr.number, featureMergeSubject(fref, r.title, target), reason ? `Reason: ${reason}` : undefined);
     if (!merged.ok) {
       await updateRelease(r.id, { state: 'open', goingOutAt: null });
       if (merged.conflict) {
@@ -588,8 +694,8 @@ async function mergeToStaging(r: Release, project: NonNullable<Awaited<ReturnTyp
   const giveUp = async (): Promise<void> => void (await updateRelease(r.id, { stagingState: null, stagingRequestedAt: null }));
   try {
     await deps.git.ensureBranch(repo, STAGING_BRANCH, project.defaultBranch);
-    const pr = await deps.git.openPull(repo, r.branch, STAGING_BRANCH, stagingPullTitle(r.number, r.title), `Feature #${r.number} (${r.title}) to staging for testing.${reason ? `\n\nReason: ${reason}` : ''}`);
-    const merged = await deps.git.mergePull(repo, pr.number, stagingPullTitle(r.number, r.title), reason ? `Reason: ${reason}` : undefined);
+    const pr = await deps.git.openPull(repo, r.branch, STAGING_BRANCH, stagingPullTitle(featureRef(project.code, r.number), r.title), `Feature #${r.number} (${r.title}) to staging for testing.${reason ? `\n\nReason: ${reason}` : ''}`);
+    const merged = await deps.git.mergePull(repo, pr.number, stagingPullTitle(featureRef(project.code, r.number), r.title), reason ? `Reason: ${reason}` : undefined);
     if (!merged.ok) {
       await giveUp();
       if (merged.conflict) {

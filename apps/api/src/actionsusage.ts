@@ -1,7 +1,8 @@
 // Records GitHub Actions minutes per run and builds the Actions spend report (plan #325 part 2).
 import * as github from './github.js';
 import { alternatives, budgetStatus, classifyRun, cycleOf, DEFAULT_ACTIONS_BUDGET_USD, estimateCostUsd, parseActionsMinutes, parseBillingUsage, parseBudget, parseTiming, pickSpend, taskFromTitle, type BillingActions, type BillingMinutes, type BudgetStatus, type SpendSource } from './actionsbilling.js';
-import { actionsBreakdown, costSnapshots, knownRunIds, recordActionsRun, saveCostSnapshot, type ActionsBreakdown, type CostSnapshot } from './repos/actions.js';
+import { ledgerJobs } from './actionsledger.js';
+import { actionsBreakdown, costSnapshots, knownRunIds, ledgerRunIds, recordActionsRun, recordLedgerJobs, saveCostSnapshot, type ActionsBreakdown, type CostSnapshot } from './repos/actions.js';
 import { collectCosts, periodOf } from './costs.js';
 import { listProjects } from './repos/projects.js';
 
@@ -20,6 +21,12 @@ export async function syncActionsRuns(now: Date = new Date()): Promise<number> {
     try {
       const runs = (await github.completedRunsSince(repo, since)).filter((r) => r.startedAt && Date.parse(r.startedAt) >= Date.parse(since));
       const known = await knownRunIds(runs.map((r) => r.id));
+      // The job ledger: runs whose jobs are not stored yet (a run seen before the ledger existed is filled too).
+      const inLedger = await ledgerRunIds(runs.map((r) => r.id));
+      for (const r of runs.filter((r) => !inLedger.has(r.id)).slice(0, MAX_TIMINGS_PER_REPO)) {
+        const jobs = await github.runJobsRaw(repo, r.id);
+        if (jobs) await recordLedgerJobs(ledgerJobs({ id: r.id, projectId: p.id, path: r.path, name: r.name, title: r.title, event: r.event, branch: r.branch, attempt: r.attempt, prNumber: r.prNumber }, jobs));
+      }
       for (const r of runs.filter((r) => !known.has(r.id)).slice(0, MAX_TIMINGS_PER_REPO)) {
         const t = parseTiming(await github.runTiming(repo, r.id));
         if (!t) continue;

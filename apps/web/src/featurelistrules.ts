@@ -25,7 +25,7 @@ export interface FeatureListInput {
 }
 
 export const FEATURE_ARCHIVE_MS = 7 * 86_400_000;
-export const FEATURE_ARCHIVE_NOTE = 'Features move here 7 days after going live or being closed.';
+export const FEATURE_ARCHIVE_NOTE = 'Features move here 7 days after going live, or at once when closed without going live. Each row says Live or Closed.';
 
 /** Stages past Building: on staging, waiting for or past QA. They are on their way out, so Deploying. */
 const DEPLOY_STAGES = ['on_staging', 'ready_for_qa', 'qa_approved'];
@@ -38,7 +38,8 @@ const DEPLOY_PROD = ['checking', 'deploying', 'approval', 'schema'];
 export function featureArchived(f: FeatureListInput, now = Date.now()): boolean {
   if (f.archiveOverride === 'archived') return true;
   if (f.archiveOverride === 'active') return false;
-  if (f.state !== 'live' && f.state !== 'closed') return false;
+  if (f.state === 'closed') return true; // OP #764: closed without going live goes to the Archive at once, labelled Closed
+  if (f.state !== 'live') return false;
   const at = Date.parse(f.updatedAt ?? f.createdAt);
   return Number.isNaN(at) ? false : now - at > FEATURE_ARCHIVE_MS;
 }
