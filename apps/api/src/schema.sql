@@ -1736,6 +1736,8 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS preview_choice TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+-- OP #763: where a task's preview lives, chosen by the owner: cloud or machine (null follows the machine that serves the project).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_place_choice TEXT CHECK (preview_place_choice IN ('cloud','machine'));
 
 -- Actions ledger (OP #716, part 1 of plan #701; actionsledger.ts): one row per JOB of every run of an onboarded repo, with the
 -- minutes it bills (wall time rounded up to a minute), the task and feature it belongs to and why the run happened.

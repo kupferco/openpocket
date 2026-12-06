@@ -55,8 +55,11 @@ permissions:
 # the older run (its jobs end "cancelled" after a second, with no log); pushes to main, staging and every other event keep
 # a group of their own, so nothing there is ever cancelled by this line (the jobs below keep their own groups).
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # OP #763: a label event that starts nothing (any label but op-preview on `labeled`, any but op-light on `unlabeled`: every job
+  # of that run is skipped) gets a group of its own. Before, it joined the pull request's group and cancelled the real checks run,
+  # leaving a run with every job skipped and no checks at all (seen on a pull request into a feature branch).
+  group: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') }}
 
 jobs:
   # The unit tests (typecheck, the tests the change needs, build). The `check` job below is the required check on pull
@@ -872,7 +875,8 @@ jobs:
   # Closed or merged: delete the preview service and its database.
   preview-cleanup:
     # OP #718: only after a preview existed (the op-preview label); a task that never had one bills no minute here.
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'op-preview') }}
+    # OP #763: also when the owner moves the preview back to the machine (the op-github-preview label comes off, preview still labelled).
+    if: ${{ github.event_name == 'pull_request' && (github.event.action == 'closed' || (github.event.action == 'unlabeled' && github.event.label.name == 'op-github-preview')) && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'op-preview') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

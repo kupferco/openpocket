@@ -2,6 +2,7 @@
 // Deploys go only to production (main), staging (staging) and a cloud preview the owner chose. A preview on the owner's
 // machine creates nothing in the cloud; "cloud" is chosen per preview (a task's or a feature's), never by branch name.
 import type { MachineStatus } from './placement.js';
+import { PREVIEW_PLACE_CLOUD_TEXT, previewPlaceOnMachine, previewPlaceUnavailable } from './taskrules.js';
 
 export type PreviewChoice = 'machine' | 'cloud';
 
@@ -32,10 +33,10 @@ const WHY: Record<string, string> = { offline: 'offline', asleep: 'asleep', disa
 export function previewPlace(i: PreviewPlaceInput): PreviewPlace {
   const local = i.machineKey.startsWith('machine:');
   const where: PreviewChoice = i.choice ?? (local ? 'machine' : 'cloud');
-  if (where === 'cloud') return { where, text: 'In the cloud', unavailable: false, offerCloud: false, cloudDeploy: true };
+  if (where === 'cloud') return { where, text: PREVIEW_PLACE_CLOUD_TEXT, unavailable: false, offerCloud: false, cloudDeploy: true };
   const why = i.machineStatus ? WHY[i.machineStatus] : undefined;
-  if (why) return { where, text: `Your preview is on ${i.machineLabel}, which is ${why}`, unavailable: true, offerCloud: true, cloudDeploy: false };
-  return { where, text: `On ${i.machineLabel}`, unavailable: false, offerCloud: false, cloudDeploy: false };
+  if (why) return { where, text: previewPlaceUnavailable(i.machineLabel, why), unavailable: true, offerCloud: true, cloudDeploy: false };
+  return { where, text: previewPlaceOnMachine(i.machineLabel), unavailable: false, offerCloud: false, cloudDeploy: false };
 }
 
 /** What changes in the cloud when the choice moves: creating only after "cloud", deleting service and database on the way back. */
