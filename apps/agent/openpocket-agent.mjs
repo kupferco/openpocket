@@ -26,6 +26,9 @@ const execFileP = promisify(execFile);
 export const VERSION = '1.12.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
+// Two fetches of one mirror at once (two tasks of a project, the preview host) can race on a ref:
+// "cannot lock ref ... is at X but expected Y". The ref has moved on; asking again succeeds.
+export const isRefLockError = (err) => /cannot lock ref|unable to update local ref|couldn't lock ref|Unable to create '.*\.lock'/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
 export const HOME = process.env.OPENPOCKET_HOME || join(homedir(), '.openpocket');
 const CONFIG = join(HOME, 'config.json');
@@ -90,6 +93,15 @@ export function parseHost(hostHeader, domain) {
   const f = /^f(\d{1,8})--([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(first);
   if (f) return { kind: 'version', label: f[2], number: FEATURE_BASE + Number(f[1]) };
   return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(first) ? { kind: 'switcher', label: first } : null;
+}
+// OP #726: the address OpenPocket now answers on. The heartbeat carries `serverUrl`; the agent follows it only to another
+// https address (never to http, a bare path or anything with credentials), so a moved instance keeps its machines without re-pairing.
+export function followServerUrl(current, advertised) {
+  if (typeof advertised !== 'string' || !advertised) return null;
+  let u; try { u = new URL(advertised); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return null;
+  const next = u.origin;
+  return next === String(current || '').replace(/\/$/, '') ? null : next;
 }
 export const safePath = (p) => (typeof p === 'string' && /^\/(?!\/)[^\s\\]*$/.test(p) ? p : null);
 // noindex on everything; a version may be framed by its switcher and by OpenPocket only. The app's own frame blockers go.
@@ -934,7 +946,7 @@ class PreviewSlots {
       catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${repo}.git`, mirror]); }
       await this.agent.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     }
-    await this.agent.git(mirror, ['fetch', 'origin', '--prune']);
+    await this.agent.fetchMirror(mirror);
     return mirror;
   }
 
@@ -1125,6 +1137,11 @@ class Agent {
     let hb;
     try { hb = await this.api.call('/heartbeat', { method: 'POST', body }); } catch (err) { this.opens.unshift(...opens); throw err; }
     this.capacity = hb.capacity ?? this.capacity;
+    const moved = followServerUrl(this.cfg.url, hb.serverUrl);
+    if (moved) {
+      log(`OpenPocket moved from ${this.cfg.url} to ${moved}; following it.`);
+      this.cfg.url = moved; this.api = new Api(moved, this.cfg.credential); saveConfig(this.cfg);
+    }
     if (hb.settings) { this.settings = hb.settings; try { writeFileSync(SETTINGS, JSON.stringify(hb.settings)); } catch { /* read-only home */ } }
     this.disabled = !!hb.disabled;
     if (hb.slots) this.slotSettings = slotSettings(hb.slots);
@@ -1592,6 +1609,16 @@ class Agent {
       }
     }
   }
+  // `git fetch origin --prune` on a mirror, retried when another fetch moved a ref meanwhile.
+  async fetchMirror(mirror) {
+    for (let i = 0; ; i++) {
+      try { return await this.git(mirror, ['fetch', 'origin', '--prune']); }
+      catch (err) {
+        if (i >= 4 || !(isRefLockError(err) || isConfigLockError(err))) throw err;
+        await new Promise((r) => setTimeout(r, 400 * (i + 1) + Math.random() * 400));
+      }
+    }
+  }
 
   // Bare mirror per project, one worktree per task, never the user's own folder.
   async prepareWorkspace(job, signal, runLog = null, onInstall = () => {}) {
@@ -1606,7 +1633,7 @@ class Agent {
       catch { rmSync(mirror, { recursive: true, force: true }); await execFileP('git', ['clone', '--bare', `git@github.com:${p.repo}.git`, mirror], { signal }); }
       await this.git(mirror, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
     }
-    await this.git(mirror, ['fetch', 'origin', '--prune']);
+    await this.fetchMirror(mirror);
     // OP #720: a warm slot, reused. The one this task used last, else a free one, else a new one.
     const markers = readSlotMarkers(p.repo);
     const pick = pickTaskSlot(markers.map((m) => ({ n: m.n, taskId: m.taskId, usedAt: m.usedAt, busy: this.slotBusy(m) })), job.taskId);

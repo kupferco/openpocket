@@ -9,6 +9,8 @@ import { principalFor, roleOnProject } from './orgs.js';
 import { getProject, listProjects, type Project } from './repos/projects.js';
 import { getTasksByIds, listTasks, type Task } from './repos/tasks.js';
 import { taskExtras } from './taskextras.js';
+import { loadOwners, taskOwnerId } from './repos/owners.js';
+import { mayActOnOwned, OWNER_DENIED, type Owner } from './owners.js';
 import { attachWaits } from './waits.js';
 import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
@@ -62,6 +64,8 @@ export interface FeatureView {
   /** True when the feature is empty and open, so Delete works (OP #704). */
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
+  /** OP #750: who created the feature. */
+  owner: Owner | null;
   /** OP #748: the feature's pull request on GitHub (or the compare page); null while the release branch holds nothing. Built from stored data only. */
   prUrl: string | null;
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
@@ -111,6 +115,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     if (!can(role, action)) bad(`Your role on this project can't ${what}.`);
     return role;
   };
+  /** OP #750: only the owner of the thing, or a project owner/admin, may act on it; everyone else may comment. */
+  const needOwn = (role: Role, ownerId: number | null | undefined): void => { if (!mayActOnOwned(role, userId, ownerId)) bad(OWNER_DENIED); };
   const actor = async (projectId: number, role: Role): Promise<engine.Actor> => {
     const m = (await loadMembers(projectId)).members.find((x) => x.userId === userId);
     const member: Member = m ?? { userId, agent: false, role, riskLimit: null, kinds: null, legs: null, canOverride: null };
@@ -137,10 +143,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
   const view = async (r: Release, projectName: string, code: string | null, repo: { repoOwner: string; repoName: string }, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
     const { repoOwner, repoName } = repo;
     const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
+    const owner = r.createdByUserId ? (await loadOwners([r.createdByUserId])).get(r.createdByUserId) ?? null : null;
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
-      runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT,
+      runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
       prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
   };
@@ -335,6 +342,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     approve: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'approve a task into a feature');
+      needOwn(role, await taskOwnerId(taskId));
       if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key, previewDeploy: task.previewDeploy, checks: task.checks, conflicts: task.conflicts })) bad('This task is not ready for review yet.');
       const o = await engine.approveIntoFeature(taskId, await actor(release.projectId, role), await realDeps(), reason);
       // OP #762: nothing merged but work was started (conflict resolver, branch update): a result, not an error, so no screen keeps an Approve button live.
@@ -345,6 +353,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     reject: async (taskId: number, reason?: unknown) => {
       const { task, rt, release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'reject a task from a feature');
+      needOwn(role, await taskOwnerId(taskId));
       if (rt.state === 'waiting' && !readyForFeatureReview({ statusKey: task.status.key, previewDeploy: task.previewDeploy, checks: task.checks, conflicts: task.conflicts })) bad('This task is not ready for review yet.');
       done(await engine.rejectFromFeature(taskId, await actor(release.projectId, role), reason));
       return `Rejected. It stays listed in feature ${await label(release)}, greyed out, and can be put back in.`;
@@ -357,6 +366,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     takeOut: async (taskId: number, reason?: unknown) => {
       const { release } = await taskFeature(taskId);
       const role = await need(release.projectId, 'feature.approve', 'take a task out of a feature');
+      needOwn(role, await taskOwnerId(taskId));
       done(await engine.takeOut(taskId, await actor(release.projectId, role), await realDeps(), reason));
       return `Taken out of feature ${await label(release)}: its merge is reverted and the checks run again.`;
     },
@@ -382,7 +392,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     /** Delete feature: only an empty open feature. Any task (even rejected or taken out) blocks it; the gate is one rule shared with the screen. */
     remove: async (featureId: number) => {
       const r = await feature(featureId);
-      await need(r.projectId, 'feature.manage', 'delete a feature');
+      needOwn(await need(r.projectId, 'feature.manage', 'delete a feature'), r.createdByUserId);
       const rows = await engine.markGone(await listReleaseTasks(r.id));
       const g = deleteGate({ state: r.state, taskCount: rows.filter((x) => !x.gone).length });
       if (!g.allowed) bad(g.why);

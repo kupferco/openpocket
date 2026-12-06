@@ -1,7 +1,8 @@
 // The one task table (OP #684): the main Tasks list and a feature page's tasks both render it. Rows, columns and filter chips are
 // parameters from the caller (tasktable.ts has the defaults); the cells read the same chip engine, status words and times in both places.
+import type { Owner } from '../../api/src/owners';
 import { RenameTitle, renameApi } from './RenameTitle';
-import type { ReactNode, MouseEvent } from 'react';
+import { createContext, type ReactNode, type MouseEvent } from 'react';
 import type { CardChip } from '../../api/src/status';
 import type { Task } from './api';
 import { chipsOf, hasLiveRun, stageName, statusDetail, updatedLine } from './tasks';
@@ -26,6 +27,21 @@ export function TableChips({ chips, active, onPick, label = 'Filter by stage', t
         <button key={c.key} type="button" data-tour={c.key === tourKey ? `tab-${c.key}` : undefined} className={`bd-f${active === c.key ? ' on' : ''}`} aria-pressed={active === c.key} onClick={() => onPick(c.key)}>{c.label} <span className="tm-cnt">{c.count}</span></button>
       ))}
     </div>
+  );
+}
+
+/** True when several people own things on this instance; the owner shows on pages only then (OP #750). */
+export const ShowOwners = createContext(false);
+
+/** Who owns a task or feature: a small avatar and the name (OP #750). */
+export function OwnerChip({ owner, plain }: { owner?: Owner | null; plain?: boolean }) {
+  if (!owner) return plain ? null : <span className="muted">-</span>;
+  const initials = owner.name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase() || '?';
+  return (
+    <span className="own" title={`Owner: ${owner.name}`}>
+      {owner.avatarUrl ? <img className="own-av" src={owner.avatarUrl} alt="" width={18} height={18} /> : <span className="own-av ini" aria-hidden="true">{initials}</span>}
+      <span className="own-n">{owner.name}</span>
+    </span>
   );
 }
 
@@ -60,6 +76,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
     switch (k) {
       case 'featureTitle': return <><span className="ref tnum">{f.ref}</span> <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${f.ref} ${f.title}`}>{f.title}</button></>;
       case 'project': return f.projectName;
+      case 'owner': return <OwnerChip owner={f.owner} />;
       case 'stage': return f.stageLabel;
       case 'progress': return f.progress;
       case 'checks': {
@@ -82,6 +99,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       case 'select': return r.select;
       case 'task': return <><span className="ref tnum">{t.ref}</span> {title(t)} {r.titleExtra}{chipUnder(t)}{r.actions && <div className="bd-rowact" onClick={(e) => e.stopPropagation()}>{r.actions}</div>}</>;
       case 'project': return t.projectName;
+      case 'owner': return <OwnerChip owner={t.owner} />;
       case 'feature': {
         const f = featureCellOf(t);
         if (!f) return null;

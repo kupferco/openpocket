@@ -1740,6 +1740,9 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS preview_choice TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+
+-- Owners (OP #750): a feature made before owners existed belongs to the user of its project (user 1 on a converted instance).
+UPDATE releases r SET created_by_user_id = p.user_id FROM projects p WHERE p.id = r.project_id AND r.created_by_user_id IS NULL;
 -- OP #763: where a task's preview lives, chosen by the owner: cloud or machine (null follows the machine that serves the project).
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_place_choice TEXT CHECK (preview_place_choice IN ('cloud','machine'));
 
