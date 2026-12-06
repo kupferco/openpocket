@@ -254,6 +254,13 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   may be open, one goes out at a time (`claimGoingOut`, queue in request order, `releaseLive` starts the next). Every approve/reject takes an optional reason; a comment is one history row and
   one `feature.comment` event into `announce`, the existing dispatch. Settings: `use_staging`, `require_qa`, `checks_mode` (choice type). `can(role, 'feature.comment')`
   is every role. Not yet (parts 2 to 4): staging and QA stages (going out refuses with staging on), fast mode, warm-host versions, UI, MCP tools, the train carrying the feature PR.
+- **Feature overlaps and bring in main before going out** (OP #757, part 2 of plan #752; `conflictengine.ts` pure rules, `conflictenginewire.ts`, `releaseengine.ts` `bringIn` / `bringInNow` / `bringInForReady`,
+  `EngineDeps.mergeFirst`, `POST /features/:id/bring-in-main`, `FeatureDetail.overlap`). Per project only. A feature's files are the union of its tasks' files. Verdict per open feature: `free` (with warn-only
+  "Shares a.ts with OP-F31" lines between features still being built, first come first served), `merge_first` (main changed files the feature also changes, read with `changedOnBase`; or a feature that is already
+  going out) or `conflict`. Unknown main files never ask for a merge. `goOut` merges the `merge_first` branches into the feature branch first (merge commits); a clean merge makes it wait for the checks of the merged
+  head (`checking`), so the checks run once, after the merge; a conflict is told to the owner with the files and nothing goes out. The sweep (`healProdLocks`) does the same early for a feature whose tasks are all
+  approved and that has not asked to go out. "Bring in main now" is the same merge by hand. Not yet: the conflict resolver for a feature-side conflict (the owner resolves it on the feature branch), screens, the
+  task-level hold (part 1/3 of the plan).
 - **Fewer tests per change** (OP #637, part 2 of plan #633; `scripts/affected-tests.mjs`, `scripts/always-run-tests.mjs`, `nightly.ts`, `deploy.yml` jobs `unit` / `browser` / `check` / `nightly`).
   One selector: a test is affected when it imports a changed file (directly or through others) or names it as a path; the always-run list (guards, one file, a test fails when a
   repo-scanning test is missing) is added; everything runs when the list is missing, a lockfile/workflow/unknown file changed, or 70% is selected anyway. Used for the in-between

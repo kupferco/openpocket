@@ -70,6 +70,11 @@ export interface EngineDeps {
   taskLive?(task: Task, feature: Release, sha: string): Promise<void>;
   /** OP #746: a task was approved into the feature; what waits for it to be ready or merged can start now. */
   taskApproved?(taskId: number): Promise<void>;
+  /**
+   * OP #757: what must be merged into this feature's branch before it goes out: main when it changed files the feature also changes,
+   * and a feature that is already going out. Empty or missing: nothing to bring in.
+   */
+  mergeFirst?(r: Release): Promise<{ branch: string; label: string; files: string[] }[]>;
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string; conflict?: boolean };
@@ -398,6 +403,14 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
+  // OP #757: bring main in first, once; the checks then run once, on the merged result.
+  const brought = await bringIn(r, project, actor, deps, reason);
+  if (brought.kind === 'conflict') return fail(brought.line, true);
+  if (brought.kind === 'merged') {
+    await markWaitingForChecks(r, actor.userId, reason, brought.line);
+    return { ok: true, queued: true };
+  }
+
   const gate = await checksGate(r, project, deps);
   if (gate?.action === 'failed') {
     await updateRelease(r.id, { goOutRequestedAt: null, prodState: null });
@@ -413,6 +426,66 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   // The claim is per feature only: a second tap on the same feature cannot start it twice.
   if (!(await claimGoingOut(r.id))) return fail('This feature is already going out.');
   return startGoingOut(r, project, actor, deps, reason);
+}
+
+type BringIn = { kind: 'nothing' } | { kind: 'merged'; line: string } | { kind: 'conflict'; line: string };
+
+/**
+ * OP #757 (plan #752, Q6): merges what the engine says must come first into the feature branch, with merge commits: main when it
+ * changed files the feature also changes, and a feature that is already going out. A clean merge returns `merged` and the caller waits
+ * for the checks of the new head (they run once, on the merged result, never before). A conflict is told to the owner with the files;
+ * nothing is merged half way (GitHub refuses a conflicting merge as a whole).
+ */
+async function bringIn(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps, reason: string | null): Promise<BringIn> {
+  const sources = (await deps.mergeFirst?.(r).catch(() => [])) ?? [];
+  if (!sources.length) return { kind: 'nothing' };
+  const repo = repoOf(project);
+  const done: string[] = [];
+  for (const s of sources) {
+    const res = await deps.git.mergeBranch(repo, r.branch, s.branch, `Merge ${s.branch} into feature #${r.number}`).catch(() => ({ result: 'error' as const, message: undefined }));
+    if (res.result === 'merged') { done.push(s.label); continue; }
+    if (res.result === 'nothing') continue;
+    const files = s.files.slice(0, 3).join(', ');
+    const line = res.result === 'conflict'
+      ? `${s.label} conflicts with this feature${files ? ` (${files})` : ''}${done.length ? `; ${done.join(' and ')} was merged first` : ''}. Resolve it on the feature branch, then send the feature on again.`
+      : `Could not bring ${s.label} into the feature branch (${'message' in res && res.message ? res.message : 'GitHub did not accept the merge'}). Try again.`;
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, reason, body: line });
+    return { kind: 'conflict', line };
+  }
+  if (!done.length) return { kind: 'nothing' };
+  const line = `${done.join(' and ')} was merged into the feature branch first. The feature goes out by itself when the checks pass on the merged result.`;
+  await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', actorUserId: actor?.userId ?? null, reason, body: line });
+  return { kind: 'merged', line };
+}
+
+/** "Bring in main now": the same merge, without sending the feature on. The checks of the new head run by themselves. */
+export async function bringInNow(releaseId: number, actor: Actor, deps: EngineDeps): Promise<Outcome<{ merged: boolean; line: string }>> {
+  const r = await getRelease(releaseId);
+  if (!r) return fail('No such feature.');
+  if (r.state !== 'open') return fail(r.state === 'going_out' ? 'This feature is already going out.' : `This feature is ${r.state}.`);
+  const project = await getProject(r.projectId);
+  if (!project) return fail('No such project.');
+  const b = await bringIn(r, project, actor, deps, null);
+  if (b.kind === 'conflict') return fail(b.line, true);
+  if (b.kind === 'merged') return { ok: true, merged: true, line: b.line };
+  return { ok: true, merged: false, line: 'Nothing to bring in: main changed none of the files this feature changes.' };
+}
+
+/**
+ * The sweep step: an open feature that is ready to go out (every task approved into it, not yet asked to go out) gets main brought in
+ * early, so its checks run once on the merged result before anyone taps Next. Returns the features it merged into.
+ */
+export async function bringInForReady(projectId: number, deps: EngineDeps): Promise<number[]> {
+  const project = await getProject(projectId);
+  if (!project || !deps.mergeFirst) return [];
+  const done: number[] = [];
+  for (const r of (await listReleases(projectId)).filter((x) => x.state === 'open' && !x.goOutRequestedAt)) {
+    const rows = await markGone(await listReleaseTasks(r.id));
+    if (rows.some((x) => !x.gone && x.state === 'waiting') || !rows.some((x) => !x.gone && x.state === 'in_feature')) continue; // a task still waits, or none is in it yet
+    const b = await bringIn(r, project, null, deps, null);
+    if (b.kind === 'merged') done.push(r.id);
+  }
+  return done;
 }
 
 /** The checks of the feature branch head: the full run on the whole branch, for every feature (OP #696). Null: nothing to wait for. */

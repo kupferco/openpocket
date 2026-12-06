@@ -208,6 +208,12 @@ export async function projectsWithQueuedReleases(): Promise<number[]> {
   return rows.map((r: Row) => Number(r.project_id));
 }
 
+/** Projects with an open feature that has not asked to go out and has at least one task merged into it (OP #757: main is brought in early). */
+export async function projectsWithOpenReleases(): Promise<number[]> {
+  const { rows } = await pool.query(`SELECT DISTINCT r.project_id FROM releases r WHERE r.state = 'open' AND r.go_out_requested_at IS NULL AND EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id = r.id AND t.state = 'in_feature')`);
+  return rows.map((r: Row) => Number(r.project_id));
+}
+
 /**
  * OP #669 backfill: open tasks with no feature (made while the old switch was off). One at a time under an advisory lock,
  * so two instances starting together make one feature for each task, and a second run finds nothing to do.
