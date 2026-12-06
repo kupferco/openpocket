@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { planCleanup, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
+import { planCleanup, emptyFeatureExpired, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
 import { featureIsBacklog } from './taskrules.js';
 
 const f = (id: number, tasks: number, state = 'open'): CleanupFeature => ({ id, title: `F${id}`, state, tasks });
@@ -77,4 +77,19 @@ test('closing a task leaves its feature in the same write, and the sweep tidies 
   const b = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
   const sweep = b.slice(b.indexOf('export async function sweepStaleAndEmpty'));
   assert.ok(sweep.indexOf('detachStaleTasks') < sweep.indexOf('deleteEmptyFeatures'), 'empty features are deleted right after detaching');
+});
+
+test('OP #768: a feature made just now is kept, an old empty one is deleted by the same rule', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z');
+  const fresh: CleanupFeature = { ...f(1, 0), createdAt: '2026-12-06T11:59:00Z' };
+  const old: CleanupFeature = { ...f(2, 0), createdAt: '2026-11-01T00:00:00Z' };
+  assert.deepEqual(planCleanup([fresh, old], [], now).deleteFeatures.map((x) => x.id), [2]);
+  assert.equal(emptyFeatureExpired('2026-12-05T12:00:01Z', now), false);
+  assert.equal(emptyFeatureExpired('2026-12-05T12:00:00Z', now), true);
+});
+
+test('OP #768: the SQL delete honours the grace period too', () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'boardcleanup.ts'), 'utf8');
+  const fn = src.slice(src.indexOf('export async function deleteEmptyFeatures'), src.indexOf('export async function sweepStaleAndEmpty'));
+  assert.match(fn, /created_at < now\(\) - make_interval/);
 });
