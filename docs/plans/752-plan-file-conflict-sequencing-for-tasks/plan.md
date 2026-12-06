@@ -208,7 +208,7 @@ Answer: Yes. Unknown never holds anything; it shows "files not reported".
 Context: two tasks started in the same minute both see no files. Stopping at first declaration catches this; it needs a stop and a hold in the same step.
 Assumed: Decide at start only in slice 1; catch the first-declaration case in a small follow-up task. A task already mid-run is never paused for an overlap that appears later.
 Type: technical
-Answer: _open_
+Answer: Decide at start only in slice 1; catch the first-declaration case in a small follow-up task. A task already mid-run is never paused for an overlap that appears later.
 
 ### Q5. Should all shared files count the same, or should hub files that merge cleanly (CLAUDE.md, route lists) not hold anything?
 Context: same file does not always mean conflict; counting hubs would serialise a whole feature.
