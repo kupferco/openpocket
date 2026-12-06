@@ -12,7 +12,7 @@ export interface SettingDef {
   type: SettingType;
   default: number | boolean | string;
   label: string;
-  group: 'Deadlines' | 'Preview' | 'Risk' | 'Autopilot' | 'Deploy' | 'Notifications' | 'Sizing' | 'Approvals' | 'Agents' | 'Features';
+  group: 'Deadlines' | 'Preview' | 'Risk' | 'Autopilot' | 'Deploy' | 'Notifications' | 'Sizing' | 'Approvals' | 'Agents' | 'Features' | 'Sessions';
   min?: number;
   max?: number;
   // For type 'choice': the values it may take.
@@ -77,6 +77,9 @@ export const SETTING_DEFS: SettingDef[] = [
   { key: 'checks_mode', type: 'choice', default: 'full', choices: ['full', 'cheap', 'none'], label: 'Checks between rounds: full, cheap (typecheck, lint, changed tests) or none', group: 'Features' },
   // OP #638 (plan #633 part 3): how often the full test suite runs on main. The nightly workflow reads it. Default nightly.
   { key: 'full_test_frequency', type: 'choice', default: 'nightly', choices: ['every_deploy', 'every_feature_deploy', 'nightly'], label: 'Full test suite on main: every deploy, every feature deploy, or once a day in the evening', group: 'Deploy' },
+  // OP #721 (plan #710 part 2, featuresession.ts): a feature's session on an owner's machine is compacted at the soft size and replaced at the hard size (context tokens). Guesses, tuned from run_usage later.
+  { key: 'session_soft_tokens', type: 'count', default: 120000, label: 'Feature session: compact above this many context tokens', group: 'Sessions', min: 10000, max: 1000000 },
+  { key: 'session_hard_tokens', type: 'count', default: 170000, label: 'Feature session: start a fresh one above this many context tokens', group: 'Sessions', min: 10000, max: 1000000 },
   { key: 'notify_live', type: 'boolean', default: false, label: 'Tell me when it goes live', group: 'Notifications' },
   // Coding agent (OP #535, coder.ts). Which agent does a round; a task can override it. Grok needs XAI_API_KEY on the server.
   { key: 'coder_small_to_grok', type: 'boolean', default: true, label: 'Small rounds on Grok, large builds and planning on Claude', group: 'Agents' },
