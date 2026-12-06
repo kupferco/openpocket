@@ -192,6 +192,7 @@ export interface PlanView {
   total: number;
   suggested: { title: string; brief: string; after: number | null }[];
   spawned?: number[];
+  held?: number;
 }
 
 export interface DiagnosisFix { n: number; title: string; size: string | null; risk: string | null; kind: string | null; text: string }
@@ -398,6 +399,16 @@ export interface UsageReport {
   models?: (UsageRow & { model: string | null; label: string })[];
   note: string;
 }
+export interface UsageSide { tokens: number; costUsd: number }
+export interface UsageCombined { openpocket: UsageSide; outside: UsageSide; total: UsageSide; outsideShare: number | null }
+export interface UsageTagRow { key: string; runs: number; tokens: number; costUsd: number }
+export interface UsageLedger {
+  since: string; jobs: number; minutes: number; wastedMinutes: number;
+  byWorkflowJob: { workflow: string; job: string; jobs: number; minutes: number; wastedMinutes: number }[];
+  byWhy: { why: string; jobs: number; minutes: number }[];
+  byTask: { taskId: number; jobs: number; minutes: number }[];
+  byFeature: { releaseId: number; jobs: number; minutes: number }[];
+}
 export interface UsageLine { runs: number; tokens: number; costUsd: number; minutes?: number }
 
 // What /api/firstrun reports (apps/api/src/firstrun.ts FirstRunState).
@@ -467,6 +478,9 @@ export const api = {
   usageLimits: () => call<UsageLimits>('/usage/limits'),
   raiseUsageLimit: (monthlyUsd: number) => call<{ state: UsageLimits; resumed: number }>('/usage/limit', { method: 'POST', body: JSON.stringify({ monthlyUsd }) }),
   usage: () => call<UsageReport>('/usage'),
+  usageCombined: (days = 7) => call<UsageCombined>(`/usage/combined?days=${days}`),
+  usageByTag: (by: 'purpose' | 'provider' | 'task_type' | 'release_id', days = 30) => call<UsageTagRow[]>(`/usage/by-tag?by=${by}&days=${days}`),
+  usageLedger: (days = 7) => call<UsageLedger>(`/usage/ledger?days=${days}`),
   machines: () => call<Machine[]>('/machines'),
   livePreview: (taskId: number) => call<LivePreview>(`/tasks/${taskId}/live-preview`),
   addMachine: (name: string) => call<Pairing>('/machines', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -601,6 +615,8 @@ export const api = {
   diagnosis: (id: number) => call<DiagnosisView>(`/tasks/${id}/diagnosis`),
   turnDiagnosis: (id: number, fixes: number[], start = false) =>
     call<{ text: string; id: number | null }>(`/tasks/${id}/diagnosis/fix-task`, { method: 'POST', body: JSON.stringify({ fixes, start }) }),
+  donePlanAnswers: (id: number) =>
+    call<{ text: string; answered: number; total: number; held: number }>(`/tasks/${id}/plan/done`, { method: 'POST', body: '{}' }),
   answerPlan: (id: number, question: string, answer: string) =>
     call<{ text: string; answered: number; total: number }>(`/tasks/${id}/plan/answer`, { method: 'POST', body: JSON.stringify({ question, answer }) }),
   spawnFromPlan: (id: number, tasks: { title: string; brief: string; after: number | null }[], mode?: SizeMode, groups?: Milestone[]) =>

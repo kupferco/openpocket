@@ -793,3 +793,20 @@ html, body { overflow-x: hidden; }
 .tm-fstrip-r { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; min-width: 0; }
 .tm-fstrip-r > * { min-width: 0; overflow-wrap: anywhere; }
 .tm-fstrip-k { font-weight: 600; min-width: 7.5em; }
+
+/* Top-bar usage rings and the usage table (OP #717) */
+.um-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 16px; background: none; border: 0; color: var(--ink); cursor: pointer; }
+.um-btn:hover { background: var(--line); }
+.um-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; }
+.um-ring svg { position: absolute; inset: 0; }
+.um-ring b { font-size: 8px; font-weight: 650; line-height: 1; }
+.um-track { fill: none; stroke: var(--line); stroke-width: 2.4; }
+.um-fill { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+.um-warn .um-fill { stroke: #b7791f; }
+.um-over .um-fill { stroke: #c53030; }
+.um-table table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px; }
+.um-table th, .um-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.um-table th:not(:first-child), .um-table td:not(:first-child) { text-align: right; white-space: nowrap; }
+.um-table h3 { margin: 14px 0 6px; font-size: 13px; }
+.um-total td { font-weight: 650; }
+.um-more { margin-top: 8px; background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; cursor: pointer; }

@@ -16,6 +16,8 @@ import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
+import { config } from './config.js';
+import { mayHaveMerged } from './featurestate.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
 import { projectFeatureVerdicts } from './conflictenginewire.js';
@@ -168,7 +170,17 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return { repo, runs: sha ? (await github.runsForSha(repo, sha)) ?? [] : [] };
   };
 
+  /** OP #760: opening a feature or the Features table derives the going-out state from GitHub first (bounded wait, never throws; the sweep does the same). */
+  const settle = async (releases: Release[]): Promise<void> => {
+    const todo = releases.filter((x) => mayHaveMerged(x) || (x.state === 'live' && x.prodState !== 'live'));
+    if (!todo.length || config.isPreview) return;
+    const deps = await realDeps();
+    const work = Promise.all(todo.map((x) => engine.reconcileRelease(x.id, deps).catch((err) => console.error(`feature ${x.id} could not be reconciled`, (err as Error).message))));
+    await Promise.race([work, new Promise((res) => setTimeout(res, 3000))]);
+  };
+
   const detail = async (id: number): Promise<FeatureDetail> => {
+    await settle([await feature(id)]);
     const r = await feature(id);
     const project = (await getProject(r.projectId))!;
     const fs = await engine.featureSettings(r.projectId);
@@ -261,6 +273,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const projects = projectId ? [await sc.requireProject(projectId)] : await listProjects(userId, orgId);
       const out: FeatureView[] = [];
       for (const p of projects) {
+        await settle(await listReleases(p.id));
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
         const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));

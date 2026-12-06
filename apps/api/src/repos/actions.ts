@@ -1,5 +1,6 @@
 import { pool } from '../db.js';
 import { JOB_KINDS, type JobKind } from '../actionsbilling.js';
+import { type LedgerJob } from '../actionsledger.js';
 
 export interface ActionsRunRow {
   runId: number; projectId: number; taskId: number | null; workflow: string; kind: JobKind; event: string | null;
@@ -74,4 +75,51 @@ export async function saveCostSnapshot(c: CostSnapshot): Promise<void> {
 export async function costSnapshots(period: string): Promise<CostSnapshot[]> {
   const { rows } = await pool.query('SELECT provider, project_id, period, amount_usd, source, note FROM cost_snapshots WHERE period = $1 ORDER BY provider, project_id', [period]);
   return rows.map((r) => ({ provider: r.provider, projectId: Number(r.project_id), period: r.period, amountUsd: r.amount_usd == null ? null : Number(r.amount_usd), source: r.source, note: r.note }));
+}
+
+// Actions ledger (actionsledger.ts): one row per job; a job seen twice is the same row (a rerun has new job ids).
+export async function recordLedgerJobs(jobs: LedgerJob[]): Promise<void> {
+  for (const j of jobs) {
+    await pool.query(
+      `INSERT INTO actions_jobs (job_id, run_id, project_id, workflow, job_name, event, branch, pr_number, task_id, release_id, started_at, finished_at, conclusion, minutes, runner, why)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       ON CONFLICT (job_id) DO UPDATE SET conclusion = EXCLUDED.conclusion, finished_at = EXCLUDED.finished_at, minutes = EXCLUDED.minutes`,
+      [j.jobId, j.runId, j.projectId, j.workflow, j.jobName, j.event, j.branch, j.prNumber, j.taskId, j.releaseId, j.startedAt, j.finishedAt, j.conclusion, j.minutes, j.runner, j.why],
+    );
+  }
+}
+
+export async function ledgerRunIds(ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set();
+  const { rows } = await pool.query('SELECT DISTINCT run_id FROM actions_jobs WHERE run_id = ANY($1::bigint[])', [ids]);
+  return new Set(rows.map((r) => Number(r.run_id)));
+}
+
+export interface LedgerBaseline {
+  since: string; jobs: number; minutes: number; wastedMinutes: number;
+  byWorkflowJob: { workflow: string; job: string; jobs: number; minutes: number; wastedMinutes: number }[];
+  byWhy: { why: string; jobs: number; minutes: number }[];
+  byTask: { taskId: number; jobs: number; minutes: number }[];
+  byFeature: { releaseId: number; jobs: number; minutes: number }[];
+}
+
+// The baseline: what the ledger holds since a date, by workflow and job, reason, task and feature (top 20 of the last two).
+export async function ledgerBaseline(since: Date, projectId: number | null = null): Promise<LedgerBaseline> {
+  const where = 'started_at >= $1 AND ($2::bigint IS NULL OR project_id = $2)';
+  const a = [since, projectId];
+  const [wj, why, task, feat] = await Promise.all([
+    pool.query(`SELECT workflow, job_name, count(*)::int AS jobs, sum(minutes)::int AS minutes, COALESCE(sum(minutes) FILTER (WHERE conclusion IN ('cancelled','failure','timed_out')),0)::int AS wasted FROM actions_jobs WHERE ${where} GROUP BY 1,2 ORDER BY minutes DESC`, a),
+    pool.query(`SELECT why, count(*)::int AS jobs, sum(minutes)::int AS minutes FROM actions_jobs WHERE ${where} GROUP BY 1 ORDER BY minutes DESC`, a),
+    pool.query(`SELECT task_id, count(*)::int AS jobs, sum(minutes)::int AS minutes FROM actions_jobs WHERE ${where} AND task_id IS NOT NULL GROUP BY 1 ORDER BY minutes DESC LIMIT 20`, a),
+    pool.query(`SELECT release_id, count(*)::int AS jobs, sum(minutes)::int AS minutes FROM actions_jobs WHERE ${where} AND release_id IS NOT NULL GROUP BY 1 ORDER BY minutes DESC LIMIT 20`, a),
+  ]);
+  const byWorkflowJob = wj.rows.map((r) => ({ workflow: r.workflow, job: r.job_name, jobs: r.jobs, minutes: r.minutes, wastedMinutes: r.wasted }));
+  return {
+    since: since.toISOString(),
+    jobs: byWorkflowJob.reduce((s, r) => s + r.jobs, 0), minutes: byWorkflowJob.reduce((s, r) => s + r.minutes, 0), wastedMinutes: byWorkflowJob.reduce((s, r) => s + r.wastedMinutes, 0),
+    byWorkflowJob,
+    byWhy: why.rows.map((r) => ({ why: r.why, jobs: r.jobs, minutes: r.minutes })),
+    byTask: task.rows.map((r) => ({ taskId: Number(r.task_id), jobs: r.jobs, minutes: r.minutes })),
+    byFeature: feat.rows.map((r) => ({ releaseId: Number(r.release_id), jobs: r.jobs, minutes: r.minutes })),
+  };
 }

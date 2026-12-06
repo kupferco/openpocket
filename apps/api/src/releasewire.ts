@@ -61,6 +61,12 @@ export async function realDeps(): Promise<EngineDeps> {
       const other = releases.find((x) => x.id === (v.target as { featureId: number }).featureId);
       return other ? [{ branch: other.branch, label: v.target.ref, files: v.files }] : [];
     },
+    // OP #760: the facts reconcileRelease derives a going-out feature from (service.ts reads GitHub).
+    reconcile: {
+      merge: (r) => svc.readFeatureMerge(r),
+      deploy: (r, sha) => svc.readFeatureDeploy(r, sha),
+      rerunFailed: (r, run) => svc.rerunFailedFeatureDeploy(r, run),
+    },
     taskLive: async (task, _feature, _sha) => {
       const project = await getProject(task.projectId);
       if (!project) return;

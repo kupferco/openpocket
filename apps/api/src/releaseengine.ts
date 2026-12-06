@@ -3,13 +3,14 @@
 // Features are always on for every project (OP #669): there is no switch.
 import { featureRef } from './taskrules.js';
 import { featureTitle, featureMergeSubject } from './runnames.js';
+import { deriveRelease, mayHaveMerged, type DeployReading, type MergeFact } from './featurestate.js';
 import { featureChecksGate, type FeatureChecksGate } from './featurechecks.js';
 import { approvedByTrailers, type Member } from './approvals.js';
 import { can, isRole } from './permissions.js';
 import * as gh from './github.js';
 import { getProject } from './repos/projects.js';
 import {
-  addReleaseEvent, addTaskToRelease, openTaskPullsOnDefaultBranch, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
+  addReleaseEvent, addTaskToRelease, listReleaseEvents, releasesToReconcile, openTaskPullsOnDefaultBranch, openTasksWithoutRelease, withBackfillLock, claimGoingOut, claimStagingSlot, createRelease, getRelease, getReleaseTask, listReleaseTasks, listReleases, releaseComments,
   releaseOfTask, removeTaskFromRelease, setReleaseTaskState, updateRelease, type Release,
 } from './repos/releases.js';
 import { getLayeredSettings } from './repos/settings.js';
@@ -75,6 +76,17 @@ export interface EngineDeps {
    * and a feature that is already going out. Empty or missing: nothing to bring in.
    */
   mergeFirst?(r: Release): Promise<{ branch: string; label: string; files: string[] }[]>;
+  /**
+   * OP #760: what GitHub says about a feature that went out. `merge`: is the release branch merged into its target (release PR merged, or
+   * its commit contained in the target), with the merge commit; null when GitHub did not answer. `deploy`: the production run for the merge
+   * commit, a later run that carries it, runs still active and how many runs of any workflow exist for the commit; null when unreadable.
+   * `rerunFailed` re-runs a failed deploy's failed jobs once (a hiccup) and says whether it did. Without `merge` nothing is derived.
+   */
+  reconcile?: {
+    merge(r: Release): Promise<MergeFact | null>;
+    deploy(r: Release, sha: string): Promise<DeployReading | null>;
+    rerunFailed?(r: Release, run: { id?: number; url?: string | null }): Promise<boolean>;
+  };
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; reason: string; conflict?: boolean };
@@ -395,7 +407,14 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   if (!r) return fail('No such feature.');
   const project = await getProject(r.projectId);
   if (!project) return fail('No such project.');
-  if (r.state !== 'open') return fail(r.state === 'going_out' ? 'This feature is already going out.' : `This feature is ${r.state}.`);
+  // OP #760: a release that is already merged into main is never merged again. What GitHub says decides, not the stored state.
+  if (mayHaveMerged(r)) {
+    const rec = await reconcileRelease(r.id, deps);
+    const now = await getRelease(r.id);
+    if (rec.merged && now) return { ok: true, sha: now.mergeSha };
+  }
+  const cur = (await getRelease(r.id)) ?? r;
+  if (cur.state !== 'open') return fail(cur.state === 'going_out' ? 'This feature is already going out.' : `This feature is ${cur.state}.`);
   const tasks = await listReleaseTasks(r.id);
   const held = nextHeldBy(await markGone(tasks));
   if (held) return fail(held);
@@ -403,12 +422,13 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   const blocked = prodBlocker(effectiveRules(fs), r.stage, opts.skipStaging === true);
   if (blocked) return fail(blocked);
 
-  // OP #757: bring main in first, once; the checks then run once, on the merged result.
-  const brought = await bringIn(r, project, actor, deps, reason);
-  if (brought.kind === 'conflict') return fail(brought.line, true);
-  if (brought.kind === 'merged') {
-    await markWaitingForChecks(r, actor.userId, reason, brought.line);
-    return { ok: true, queued: true };
+  // OP #757 + #759: bring in what must come first (once), then the one full check of the feature: main is merged in (once per request,
+  // not again while it waits) and the feature's pull request is opened, which starts the full checks on the merged result.
+  if (r.prodState !== 'checking') {
+    const brought = await bringIn(r, project, actor, deps, reason);
+    if (brought.kind === 'conflict') return fail(brought.line, true);
+    const prep = await prepareFullCheck(r, project, actor, deps);
+    if (prep) return fail(prep.message, true);
   }
 
   const gate = await checksGate(r, project, deps);
@@ -488,6 +508,27 @@ export async function bringInForReady(projectId: number, deps: EngineDeps): Prom
   return done;
 }
 
+/**
+ * Merge the target branch into the feature branch, then open the feature's pull request so its full checks run once on the
+ * merged result. Null = ready to wait for the checks; otherwise the conflict or error to tell the owner.
+ */
+async function prepareFullCheck(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, actor: Actor | null, deps: EngineDeps): Promise<{ message: string } | null> {
+  const repo = repoOf(project);
+  const target = r.targetBranch ?? project.defaultBranch;
+  const upd = await deps.git.mergeBranch(repo, r.branch, target, `Merge ${target} into feature #${r.number}`).catch(() => ({ result: 'error' as const, message: undefined as string | undefined }));
+  if (upd.result === 'conflict') {
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'merge_conflict', actorUserId: actor?.userId ?? null, body: upd.message ?? `The feature conflicts with ${target}.` });
+    return { message: `The feature conflicts with ${target}. Bring ${target} into the feature branch and try again.` };
+  }
+  if (upd.result === 'error') return { message: `GitHub would not bring ${target} into the feature branch: ${upd.message ?? 'unknown error'}` };
+  try {
+    await deps.git.openPull(repo, r.branch, target, `Feature #${r.number}: ${r.title}`, `Feature #${r.number} (${r.title}). One deploy for every task in it.`);
+  } catch (err) {
+    return { message: (err as Error).message };
+  }
+  return null;
+}
+
 /** The checks of the feature branch head: the full run on the whole branch, for every feature (OP #696). Null: nothing to wait for. */
 async function checksGate(r: Release, project: NonNullable<Awaited<ReturnType<typeof getProject>>>, deps: EngineDeps): Promise<FeatureChecksGate | null> {
   if (!deps.git.checks) return null;
@@ -536,6 +577,54 @@ async function startGoingOut(r: Release, project: NonNullable<Awaited<ReturnType
     await updateRelease(r.id, { state: 'open', goingOutAt: null });
     throw err;
   }
+}
+
+/**
+ * OP #760: ONE place that decides where a feature that went out stands. Derived from GitHub every time (release merged? deploy run and its
+ * result? will none run?), never only from events. A merged release is never Building again and never opens a new pull request: it follows
+ * its deploy run (Live on success, failed with the reason otherwise) or, when the project's deploy workflow ran nothing for the merge commit,
+ * it simply goes Live. Impossible stored combinations (open with a merge sha, deploying without a run) are corrected from the derived state.
+ * Called by the sweep, when a feature page or the Features table opens, and before Approve. Idempotent; GitHub unreadable changes nothing.
+ */
+export async function reconcileRelease(releaseId: number, deps: EngineDeps): Promise<{ changed: boolean; merged: boolean; state: string }> {
+  const r = await getRelease(releaseId);
+  if (!r) return { changed: false, merged: false, state: 'closed' };
+  if (!deps.reconcile) return { changed: false, merged: r.state === 'live', state: r.state };
+  const settled = r.state === 'live' || r.state === 'closed';
+  const merge = settled || !mayHaveMerged(r) ? null : await deps.reconcile.merge(r).catch(() => null);
+  const sha = merge?.sha ?? r.mergeSha ?? r.deploySha;
+  const deploy = merge?.merged && sha ? await deps.reconcile.deploy(r, sha).catch(() => null) : null;
+  const d = deriveRelease(r, merge, deploy, Date.now());
+  const merged = r.state === 'live' || (merge?.merged ?? false);
+  if (d.state === 'live' && r.state !== 'live') {
+    // Went live: the same step a deploy report takes (state, History line, member tasks, the next waiting feature).
+    const { state: _s, stage: _g, prodState: _p, ...facts } = d.patch;
+    if (Object.keys(facts).length) await updateRelease(r.id, facts);
+    await releaseLive(r.id, deps);
+    return { changed: true, merged: true, state: 'live' };
+  }
+  const patch = { ...d.patch };
+  if (d.state === 'going_out' && r.state === 'open' && r.goingOutAt === null) Object.assign(patch, { goingOutAt: new Date() });
+  if (d.state === 'going_out' && d.patch.prodState === 'failed' && deploy?.run && d.failedRun && deps.reconcile.rerunFailed
+      && !(await listReleaseEvents(r.id)).some((e) => e.body?.startsWith(RERUN_NOTE)) && await deps.reconcile.rerunFailed(r, deploy.run).catch(() => false)) {
+    await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: `${RERUN_NOTE} (${deploy.run.url ?? 'run'}). If it fails again the feature stays failed until the deploy is retried.` });
+    patch.prodState = 'deploying';
+  }
+  if (!Object.keys(patch).length) return { changed: false, merged, state: r.state };
+  await updateRelease(r.id, patch);
+  if (d.note && !(await listReleaseEvents(r.id)).some((e) => e.body === d.note)) await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'moved', body: d.note });
+  if (patch.state === 'open') await startWaitingFeatures(r.projectId, deps);
+  return { changed: true, merged, state: patch.state ?? r.state };
+}
+export const RERUN_NOTE = 'The production deploy failed. Its failed jobs were re-run once';
+
+/** Every feature of a project (or all) that may have gone out, reconciled one by one; a failure of one never stops the others. */
+export async function reconcileReleases(deps: EngineDeps, projectId?: number): Promise<number> {
+  let changed = 0;
+  for (const r of await releasesToReconcile(projectId)) {
+    try { if ((await reconcileRelease(r.id, deps)).changed) changed++; } catch (err) { console.error(`feature ${r.id} could not be reconciled`, err); }
+  }
+  return changed;
 }
 
 /** The deploy of the feature's merge commit succeeded: the feature and all its merged tasks are live together; the next waiting feature starts. */

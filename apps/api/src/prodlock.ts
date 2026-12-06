@@ -80,10 +80,10 @@ export function stalledReleasable(o: { mergedAt: number | null; deadlineMs: numb
 //  - otherwise the run's own verdict.
 export const NO_SHA_GRACE_MS = 3 * 60_000;
 export const NO_RUN_MS = 20 * 60_000;
-// OP #760: GitHub has shown runs for the merge commit (so the push was processed) but none is the production deploy, and
+// OP #760 TRANSITION CASE, removable once every project uses the workflow where the deploy job always starts and ends
+// with "nothing to deploy" (OP-721; that is a successful run and needs no rule here). Until then: GitHub has shown runs for the merge commit (so the push was processed) but none is the production deploy, and
 // none is active: the project's workflow skipped the change (paths-ignore, docs or scripts only). Nothing will deploy.
 export const NOTHING_TO_DEPLOY_MS = 2 * 60_000;
-export const NOTHING_TO_DEPLOY_LINE = 'Nothing to deploy: the change does not touch the app';
 
 export interface RunFact { status: string; conclusion: string | null }
 export interface GoingOutFacts {
@@ -100,7 +100,7 @@ export interface GoingOutFacts {
 export type GoingOutDecision =
   | { action: 'wait' }
   | { action: 'live' }
-  | { action: 'nothing'; note: string }
+  | { action: 'nothing' }
   | { action: 'failed'; note: string }
   | { action: 'release'; note: string };
 
@@ -113,7 +113,7 @@ export function goingOutDecision(f: GoingOutFacts): GoingOutDecision {
   }
   if (!f.run) {
     if (f.later) return decide(f.later, 'later');
-    if (f.activeRuns === 0 && age >= NOTHING_TO_DEPLOY_MS && (f.commitRuns ?? 0) > 0) return { action: 'nothing', note: NOTHING_TO_DEPLOY_LINE };
+    if (f.activeRuns === 0 && age >= NOTHING_TO_DEPLOY_MS && (f.commitRuns ?? 0) > 0) return { action: 'nothing' };
     return f.activeRuns === 0 && age >= NO_RUN_MS
       ? { action: 'release', note: 'No production run for the merge commit was found after 20 minutes and none is active on GitHub (check that the workflow runs for this commit). The feature is back to Building.' }
       : { action: 'wait' };

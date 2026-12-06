@@ -202,6 +202,16 @@ export async function goingOutReleases(): Promise<Release[]> {
   return rows.map(rel);
 }
 
+/** OP #760: features whose going-out state is derived from GitHub: going out, or open with the traces of a merge (merge sha or PR), or live with a prod state that disagrees. */
+export async function releasesToReconcile(projectId?: number): Promise<Release[]> {
+  const { rows } = await pool.query(
+    `SELECT * FROM releases WHERE ($1::int IS NULL OR project_id = $1)
+       AND (state = 'going_out' OR (state = 'open' AND (merge_sha IS NOT NULL OR pr_number IS NOT NULL)) OR (state = 'live' AND prod_state IS DISTINCT FROM 'live')
+            OR (state = 'open' AND prod_state IN ('deploying', 'approval', 'queued')))
+     ORDER BY id`, [projectId ?? null]);
+  return rows.map(rel);
+}
+
 /** Projects with a feature that asked to go out and has not started (waiting for checks or for an earlier one). */
 export async function projectsWithQueuedReleases(): Promise<number[]> {
   const { rows } = await pool.query(`SELECT DISTINCT project_id FROM releases WHERE state = 'open' AND go_out_requested_at IS NOT NULL`);

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, goingOutDecision, NO_RUN_MS, NO_SHA_GRACE_MS, NOTHING_TO_DEPLOY_MS, NOTHING_TO_DEPLOY_LINE, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
+  BLOCKED_ANNOUNCE_MS, BLOCKED_MARK, batchOutcome, featureRunVerdict, goingOutDecision, NO_RUN_MS, NO_SHA_GRACE_MS, NOTHING_TO_DEPLOY_MS, lockReleasedLine, releaseLockBlocker, shouldAnnounceBlocked, whyItWaits,
 } from './prodlock.js';
 import { boardTask, memoryTrainRepo, tickBatch, finishDeploy, type TrainDeps, type TrainEvent } from './prodtrain.js';
 import { can, ROLES } from './permissions.js';
@@ -90,7 +90,7 @@ test('the release always happens in setProdState and refresh follows the approva
   const early = src.slice(src.indexOf('export async function setProdState'), src.indexOf('await updateTask(task.id, {\n    prodState: next,'));
   assert.match(early, /durableDeployFinished\(project, task\.id, next\)/, 'the early return must still release the lock');
   assert.match(src, /followApproval\(task, headBefore\)/, 'refresh moves the approval when OpenPocket merges main');
-  assert.match(src, /!approvedForProd\(task\)/, 'refresh does not sync approved tasks on file overlap');
+  assert.doesNotMatch(src, /staleOverlap/, 'refresh merges main only for a real conflict (OP #718)');
 });
 
 // OP #659
@@ -154,7 +154,7 @@ test('a going-out feature always frees itself (OP #669 step 1)', () => {
   // OP #760: a docs- or script-only merge: GitHub ran other workflows for the commit (gitleaks) but no production deploy
   const skipped = { ...base, goingOutAt: now - NOTHING_TO_DEPLOY_MS, commitRuns: 1 };
   const d = goingOutDecision(skipped);
-  assert.deepEqual(d, { action: 'nothing', note: NOTHING_TO_DEPLOY_LINE });
+  assert.deepEqual(d, { action: 'nothing' });
   assert.equal(goingOutDecision({ ...skipped, goingOutAt: now - 1000 }).action, 'wait', 'short bounded wait first');
   assert.equal(goingOutDecision({ ...skipped, activeRuns: 1 }).action, 'wait', 'a deploy still active on GitHub: keep waiting');
   assert.equal(goingOutDecision({ ...skipped, commitRuns: 0 }).action, 'wait', 'GitHub shows nothing for the commit yet');
