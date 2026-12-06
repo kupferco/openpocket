@@ -109,3 +109,32 @@ test('OP #740: checks state from runs, failure beats running beats passed', () =
   assert.equal(checksStateOf([]).state, 'none');
   assert.equal(checksStateOf(null).state, 'none');
 });
+
+// ---- OP #762: Approve hidden unless approving is possible; the checks line agrees with the box ----
+import { featureApproval, reconcileChecks, goingOutBox as goBox } from './featurepage.js';
+import { checksView } from './featurechecks.js';
+
+test('feature Approve is shown only while Building and not yet approved', () => {
+  assert.equal(featureApproval({ state: 'open', prodState: null, requested: false, box: null }).approvable, true);
+});
+
+test('feature Approve is hidden while checking, waiting, going out and when merged into main', () => {
+  const checking = goBox({ state: 'open', prodState: 'checking', requested: true, ahead: null, startedAt: null, now: 0, failure: null, runUrl: 'u', pendingChecks: [] });
+  const a = featureApproval({ state: 'open', prodState: 'checking', requested: true, box: checking });
+  assert.equal(a.approvable, false);
+  assert.match(a.stateText!, /Checking/);
+  assert.equal(featureApproval({ state: 'open', prodState: null, requested: true, box: null }).approvable, false);
+  assert.equal(featureApproval({ state: 'going_out', prodState: 'deploying', requested: true, box: null }).approvable, false);
+  assert.equal(featureApproval({ state: 'going_out', prodState: 'live', requested: true, box: null }).approvable, false);
+  assert.equal(featureApproval({ state: 'live', prodState: 'live', requested: true, box: null }).approvable, false);
+  assert.equal(featureApproval({ state: 'closed', prodState: null, requested: false, box: null }).approvable, false);
+});
+
+test('the Checks line and the running-checks box cannot disagree', () => {
+  const checking = goBox({ state: 'open', prodState: 'checking', requested: true, ahead: null, startedAt: null, now: 0, failure: null, runUrl: 'https://run', pendingChecks: ['deploy'] });
+  const line = reconcileChecks(checksView('none', null), checking)!;
+  assert.equal(line.state, 'running');
+  assert.equal(line.url, 'https://run');
+  // No box, the line is left as GitHub read it.
+  assert.equal(reconcileChecks(checksView('none', null), null)!.state, 'none');
+});

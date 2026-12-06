@@ -10,6 +10,7 @@ import { ensureOrg } from './repos/orgs.js';
 import { writeAudit } from './repos/audit.js';
 import { pgAccountStore } from './accountstore.js';
 import { syncRepoUntracked } from './untrackedwire.js';
+import { onMainMerged } from './projectmemorywire.js';
 import { copilotQuota, linkCopilotPr } from './copilotwire.js';
 import type { AppHookActions, AppHookStore } from './githubwebhook.js';
 
@@ -79,5 +80,6 @@ export const hookActions: AppHookActions = {
   accountNotice: (userId, title, body) => notify(title, body, config.publicUrl || undefined, userId),
   previewDb: (action, j) => queuePreviewDb(action, j),
   untracked: syncRepoUntracked,
+  mainMerged: onMainMerged,
   poke: pokeJobs,
 };

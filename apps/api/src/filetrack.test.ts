@@ -1,7 +1,8 @@
 import './testrefs.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyReport, cleanPath, cleanPaths, effectiveFiles, holdsFiles, neverMechanical, neverMechanicalIn, overlapsOf, pathsOverlap, relativeTo, workingOn, MAX_FILES_PER_TASK } from './filetrack.js';
+import { applyReport, cleanPath, cleanPaths, effectiveFiles, holdsFiles, neverMechanical, neverMechanicalIn, relativeTo, workingOn, MAX_FILES_PER_TASK } from './filetrack.js';
+import { overlapsOf, pathsOverlap } from './conflictengine.js';
 import { overlapNote } from './overlap.js';
 import { WORKFLOW } from './onboard.js';
 

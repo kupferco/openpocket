@@ -37,7 +37,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /settings/defaults': PUBLIC, 'PUT /settings/defaults': PUBLIC, // the owner's own sizing defaults
   'GET /notification-settings': PUBLIC, 'PUT /notification-settings': PUBLIC, // the owner's own push settings, not project or task data
   'GET /limits': ['limits.mine'], 'POST /limits': ['limits.override', 'limits.overrideOrg', 'limits.isOwner'], 'GET /owner/signups': ['limits.isOwner', 'limits.signups'], 'POST /owner/kill-switch': ['limits.isOwner', 'limits.setKill'],
-  'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
+  'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/ledger': ['usage.ledger'], 'GET /usage/by-tag': ['usage.byTag'], 'GET /usage/combined': ['usage.combined'], 'POST /usage/outside': ['usage.saveOutside'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
   'GET /machines': ['machines.list'], 'POST /machines': ['machines.add'], 'PUT /machines/:id': ['machines.update'], 'POST /machines/:id/pair': ['machines.repair'], 'DELETE /machines/:id': ['machines.remove'], 'POST /machines/:id/preview-slots/:task/stop': ['machines.stopPreview'], 'POST /machines/:id/preview-slots/:task/retry': ['machines.retryPreview'],
   'GET /projects/:id/preview-secrets': ['projects.previewSecretNames'], 'PUT /projects/:id/preview-secrets': ['projects.setPreviewSecrets'], 'DELETE /projects/:id/preview-secrets/:name': ['projects.removePreviewSecret'],
   'GET /projects/:id/placement': ['machines.placement'], 'PUT /projects/:id/placement': ['machines.setPlacement'], 'PUT /tasks/:id/asleep': ['machines.setTaskAsleep'], 'GET /tasks/:id/live-preview': ['machines.livePreview'],
@@ -92,8 +92,8 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /tasks/:id/shot': ['tasks.get'],
   // OP #558: features. Every one goes through scope.features, which checks the role on the project and hides other projects.
   'GET /features': ['features.list'], 'POST /features': ['features.create'], 'GET /features/candidates': ['features.candidates'], 'GET /features/:id': ['features.get'],
-  'POST /features/:id/tasks': ['features.addTask'], 'POST /features/:id/move': ['features.move'], 'PUT /features/:id/runs-with': ['features.setRunsWith'], 'POST /features/:id/revert': ['features.revert'], 'POST /features/:id/comments': ['features.comment'],
-  'DELETE /features/:id': ['features.remove'], 'POST /features/:id/stop-checks': ['features.stopChecks'], 'POST /features/:id/stop-deploy': ['features.stopDeploy'], 'POST /features/:id/retry-deploy': ['features.retryDeploy'], 'POST /features/:id/go-first': ['features.goFirst'],
+  'POST /features/:id/tasks': ['features.addTask'], 'POST /features/:id/move': ['features.move'], 'PUT /features/:id/runs-with': ['features.setRunsWith'], 'PUT /features/:id/preview-choice': ['features.setPreviewChoice'], 'POST /features/:id/revert': ['features.revert'], 'POST /features/:id/comments': ['features.comment'],
+  'DELETE /features/:id': ['features.remove'], 'POST /features/:id/stop-checks': ['features.stopChecks'], 'POST /features/:id/stop-deploy': ['features.stopDeploy'], 'POST /features/:id/retry-deploy': ['features.retryDeploy'], 'POST /features/:id/go-first': ['features.goFirst'], 'POST /features/:id/bring-in-main': ['features.bringInMain'],
   'GET /tasks/:id/feature': ['features.ofTask'], 'POST /tasks/:id/feature/approve': ['features.approve'], 'POST /tasks/:id/feature/reject': ['features.reject'],
   'POST /tasks/:id/feature/take-out': ['features.takeOut'], 'POST /tasks/:id/feature/put-back': ['features.putBack'], 'POST /tasks/:id/feature/leave': ['features.leave'], 'POST /tasks/:id/feature/move': ['features.moveTask'],
   'PUT /projects/:id/feature-rules': ['features.setRules'],
@@ -119,6 +119,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/rename': ['svc.renameTask'], 'POST /features/:id/rename': ['features.rename'], 'mcp:rename_task': ['svc.renameTask'],
   'POST /tasks/:id/checks-mode': ['svc.setChecksChoice'],
   'POST /tasks/:id/host-offline': ['svc.answerHostOffline'],
+  'POST /tasks/:id/preview-place': ['svc.setTaskPreviewPlace'],
   'POST /tasks/:id/start-failure': ['svc.answerStartFailure'],
   'POST /tasks/:id/find-out': ['svc.findOutWhatFailed'],
   'POST /tasks/:id/rerun-failed': ['svc.rerunFailedChecks'],
@@ -130,6 +131,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/manual-done': ['svc.manualDone'],
   'POST /tasks/:id/diagnosis/fix-task': ['svc.turnDiagnosisIntoTask'],
   'POST /tasks/:id/plan/answer': ['svc.answerPlanQuestion'],
+  'POST /tasks/:id/plan/done': ['svc.commitPlanAnswers'],
   'POST /tasks/:id/plan/spawn': ['svc.spawnTasksFromPlan'],
   'POST /tasks/:id/computer-pushed': ['svc.computerPushed'],
   'POST /tasks/:id/start-backlog': ['svc.startBacklogTask'],
@@ -147,6 +149,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/deploy': ['svc.deployToStaging', 'svc.deployToProdWeb', 'svc.putOnStaging'],
   'POST /projects/:id/reset-staging': ['projects.get', 'svc.resetStaging'],
   'GET /projects/:id/preview-link': ['projects.get', 'svc.previewOpen'], 'GET /projects/:id/preview-open': ['projects.get', 'svc.previewOpen'],
+  'GET /projects/:id/memory': ['projects.get'], 'POST /projects/:id/memory/refresh': ['projects.get'],
   'GET /projects/:id/preview-data': ['projects.get', 'svc.previewData', 'svc.previewOpens'],
   'POST /projects/:id/reset-preview-data': ['projects.get', 'svc.resetPreviewData'], 'POST /projects/:id/approve-preview-migration': ['projects.get', 'svc.approvePreviewMigration'],
   'POST /tasks/:id/unqueue': ['svc.removeFromProdBatch'],

@@ -813,15 +813,16 @@ function build(sc: Scope): McpServer {
       const found = await resolveTask(sc, task_id, project, () => true, 'No open task to follow up on');
       if (typeof found === 'string') return text(found);
       try {
-        const { task, queued } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
+        const { task, queued, warning } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
         if (after?.length) {
           return text(`Stored: the follow-up for task ${task.ref}, ${task.title}, is sent by itself when ${after.map((i) => `${idRef(i)}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${after_criterion === 'after_merged' ? 'merged' : 'live'}. It waits in Awaiting; cancel_send_after cancels it.`);
         }
+        const warn = warning ? ` Heads-up: ${warning} Use find-out-what-failed first if you have not.` : '';
         return text(
-          queued
+          (queued
             ? `Queued, not started yet: it is waiting for the current run to finish, then starts by itself. Task ${task.ref}, ${task.title}, now has ` +
                 `${task.followups.length} follow-up${task.followups.length === 1 ? '' : 's'} waiting.`
-            : `Sent the follow-up to task ${task.ref}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`,
+            : `Sent the follow-up to task ${task.ref}, ${task.title}: the run is dispatched and should appear on GitHub within a minute. I'll tell you if it doesn't start, or when it's updated.`) + warn,
         );
       } catch (err) {
         return text(`Couldn't send it: ${(err as Error).message}`);
@@ -932,11 +933,11 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'archive_task',
     {
-      title: 'Archive a task',
+      title: 'Close a task (put it in Stale)',
       description:
-        'File a finished task away so it leaves the Active list. Any task with nothing running can be archived, including failed ones; it is refused while a run, queued follow-ups or a deploy are going. If its changes are merged but not live in production yet, it still archives and the reply warns about that. ' +
-        'Reversible with unarchive_task, so no confirmation is needed. Does not merge, deploy or close anything.',
-      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is being archived, in a few words. Shown on the task and in the archive list.') },
+        'Close a finished task so it leaves the Active list and shows as Closed in Stale. Any task with nothing running can be closed this way, including failed ones; it is refused while a run, queued follow-ups or a deploy are going. If its changes are merged but not live in production yet, it still closes and the reply warns about that. ' +
+        'Reversible with unarchive_task (reopen), so no confirmation is needed. Does not merge or deploy anything.',
+      inputSchema: { task_id: taskIdArg(), reason: z.string().max(500).optional().describe('Why it is being closed, in a few words. Shown on the task.') },
     },
     async ({ task_id, reason }) => {
       try {
@@ -1026,8 +1027,8 @@ function build(sc: Scope): McpServer {
   server.registerTool(
     'unarchive_task',
     {
-      title: 'Unarchive a task',
-      description: 'Bring an archived task back to the Active list, where it stays. Does not change the task itself.',
+      title: 'Reopen a closed task',
+      description: 'Bring a closed task back to the Active list, where it stays. Does not change the task itself.',
       inputSchema: { task_id: taskIdArg() },
     },
     async ({ task_id }) => {
@@ -1153,7 +1154,7 @@ function build(sc: Scope): McpServer {
       ].filter(Boolean);
       const prog = ['working', 'queued', 'open', 'merged'].includes(s.task.state) ? await progressSpeech(sc, s.task) : null;
       if (prog) extra.unshift(`Progress: ${prog}`);
-      if (s.task.archiveOverride === 'archived' && s.task.archiveReason) extra.unshift(`Archived because: ${s.task.archiveReason}`);
+      if (s.task.archiveOverride === 'archived' && s.task.archiveReason) extra.unshift(`Closed because: ${s.task.archiveReason}`);
       if (s.task.failure && ['fixing', 'diagnose', 'redeploy', 'manual'].includes(s.task.status.key)) extra.unshift(failureSpeech(s.task.failure));
       if (s.task.state === 'awaiting') extra.unshift(`${sw!.waitsLine ? `${sw!.waitsLine}. ` : ''}${sw!.waits?.reason ? `Why: ${sw!.waits.reason} ` : ''}Waiting for: ${depsText(s.task.dependsOn)}${s.task.depBlock ? `. ${s.task.depBlock}` : ''}`);
       if (s.task.taskType === 'diagnosis' && s.task.status.key === 'diagnosis') {
@@ -1332,7 +1333,7 @@ function build(sc: Scope): McpServer {
     'Approve a task into its feature',
     'Merges the task branch into the feature branch with a merge commit (never squash). Ask first; the reason is optional. This is the first of two approvals; the feature going out is the second.',
     { task_id: taskIdArg(), reason: reasonField },
-    ({ task_id, reason }) => sc.features.approve(task_id, reason),
+    ({ task_id, reason }) => sc.features.approve(task_id, reason).then((r) => r.text),
   );
   featureTool(
     'reject_from_feature',
@@ -1486,11 +1487,13 @@ function build(sc: Scope): McpServer {
         task_id: taskIdArg().describe('The planning task'),
         question: z.string().optional().describe('Question id, e.g. "Q3"'),
         answer: z.string().optional().describe('The answer; use the assumed default text to accept it'),
+        done: z.boolean().optional().describe('true = "Done answering": commit every held answer in one commit (otherwise they are committed after 10 quiet minutes)'),
       },
     },
-    async ({ task_id, question, answer }) => {
+    async ({ task_id, question, answer, done }) => {
       try {
         if (question && answer) return text((await sc.svc.answerPlanQuestion(task_id, question, answer)).text);
+        if (done) return text((await sc.svc.commitPlanAnswers(task_id)).text);
         const v = await sc.svc.planView(task_id);
         const lines = v.questions.map((q) => `${q.id}: ${q.text} | assumed: ${q.assumed ?? 'none'} | ${q.answer ? `answered: ${q.answer}` : 'open'}`);
         return text(`${v.answered} of ${v.total} questions answered.\n${lines.join('\n')}`);

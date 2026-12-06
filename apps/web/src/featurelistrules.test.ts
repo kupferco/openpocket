@@ -46,9 +46,9 @@ test('feature list rules: lets a hand choice win either way', () => {
 test('feature list rules: scopes: Active, Backlog (tasks all not started), Archive', () => {
   const rows = [f(), f({ state: 'live', updatedAt: ago(9) }), f({ state: 'closed', updatedAt: ago(1) })];
   assert.equal(featuresInScope('active', rows, NOW).length, 1);
-  assert.equal(featuresInScope('archive', rows, NOW).length, 1);
+  assert.equal(featuresInScope('archive', rows, NOW).length, 2, 'a live one after 7 days and a closed one at once');
   assert.equal(featuresInScope('backlog', rows, NOW).length, 0);
-  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 1 });
+  assert.deepEqual(featureScopeCounts(rows, NOW), { active: 1, backlog: 0, archive: 2 });
 });
 test('feature list rules: a feature whose tasks have all not started is Backlog, not Active; chips and counts follow', () => {
   const idle = f({ tasksTotal: 2, notStarted: 2 });
@@ -93,4 +93,10 @@ test('OP #742: Active holds only features with work; empty and not-started ones 
   assert.equal(featureIsIdle(live), false);
   assert.deepEqual(featuresInScope('active', [empty, working, live], NOW), [working, live]);
   assert.deepEqual(featuresInScope('backlog', [empty, working, live], NOW), [empty]);
+});
+
+test('OP #764: a feature closed without going live is in the Archive at once; a live one stays active until 7 days', () => {
+  assert.equal(featureArchived(f({ state: 'closed', updatedAt: ago(0) }), NOW), true);
+  assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(1) }), NOW), false);
+  assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(8) }), NOW), true);
 });

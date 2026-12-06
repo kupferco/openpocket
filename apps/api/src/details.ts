@@ -4,6 +4,8 @@ import { config } from './config.js';
 import { WORKFLOW_FILE } from './onboard.js';
 import { LEGACY_WORKFLOW_FILE } from './legacy.js';
 import { titleIsTask } from './tasktitle.js';
+import { runIsTaskRef } from './runnames.js';
+import { idRef } from './taskref.js';
 import { SPECIFIC_ERROR } from './failure.js';
 
 // Everything behind `task_details`: the PR, the Actions runs with their steps,
@@ -242,7 +244,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
   const seen = new Set<number>();
   const one = opts.runId ? await getJson<RawRun>(`/actions/runs/${opts.runId}`) : null;
   const runs = one ? [one] : [
-    ...(dispatched?.workflow_runs ?? []).filter((r) => titleIsTask(r.display_title, task.id)),
+    ...(dispatched?.workflow_runs ?? []).filter((r) => titleIsTask(r.display_title, task.id) || runIsTaskRef(r.display_title, idRef(task.id))),
     ...(branchRuns?.workflow_runs ?? []),
   ]
     .filter((r) => !seen.has(r.id) && seen.add(r.id))
@@ -277,7 +279,10 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
   let failed: FailedStep | null = null;
   const errorByRun = new Map<number, string>();
   let logBudget = wanted ? 1 : 3;
-  for (const { run, jobs } of runViews) {
+  for (const { run, jobs: runJobs } of runViews) {
+    // OP #759: the job that failed comes before the ones cancelled because of it, whatever order GitHub lists them in.
+    const jobs = [...runJobs].sort((a, b) => Number(b.conclusion === 'failure') - Number(a.conclusion === 'failure'));
+    const hasFailure = runJobs.some((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out');
     for (const job of jobs) {
       const matches = wanted
         ? String(job.id) === wanted || job.name.toLowerCase().includes(wanted) || job.steps.some((s) => s.name.toLowerCase().includes(wanted))
@@ -294,7 +299,7 @@ export async function taskDetailsFull(repo: DetailsRepo, task: DetailsTask, opts
       const t = tailLog(raw);
       if (!errorByRun.has(run.id) && t.errors.length) errorByRun.set(run.id, keyError(t.errors));
       if (!errorLine && t.errors.length) errorLine = keyError(t.errors);
-      if (!failed && !wanted) failed = { step: step?.name ?? job.name, error: keyError(t.errors), runUrl: run.html_url, cancelled: run.conclusion === 'cancelled', commands: ownerCommands(raw), conclusion: [step?.conclusion, job.conclusion, run.conclusion].find((c) => c === 'timed_out') ?? job.conclusion, seconds: job.seconds };
+      if (!failed && !wanted) failed = { step: step?.name ?? job.name, error: keyError(t.errors), runUrl: run.html_url, cancelled: run.conclusion === 'cancelled' && !hasFailure, commands: ownerCommands(raw), conclusion: [step?.conclusion, job.conclusion, run.conclusion].find((c) => c === 'timed_out') ?? job.conclusion, seconds: job.seconds };
       logs.push({ header, text: t.text || '(empty log)' });
     }
   }
