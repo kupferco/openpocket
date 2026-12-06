@@ -12,7 +12,7 @@
 // Everything else (capacity, projects, login, app/browser) is set on the Machines page and arrives in the heartbeat.
 // The agent only connects OUT to OpenPocket (/runner/*); nothing listens except a proxy on 127.0.0.1 for the live preview.
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { createHash, createHmac, randomBytes, timingSafeEqual, generateKeyPairSync, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, createDecipheriv } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, generateKeyPairSync, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, createDecipheriv, verify as cryptoVerify } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync, copyFileSync, realpathSync, appendFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.11.0';
+export const VERSION = '1.12.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -2065,24 +2065,49 @@ export function claudeArgs(prompt, tools, payload, resumeId = null) {
 // ---- self-update (OP #524) ---------------------------------------------------------------------------------------------
 // From this OpenPocket, the same URL the install uses (<url>/agent.tgz), never from npm.
 export const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-export async function selfUpdate(url, file = join(HOME, 'agent.mjs')) {
+// OP #724: an update is installed only when it carries an Ed25519 signature from a key listed here. The private key is kept off the
+// server (docs/agent-signing.md), so a compromised OpenPocket can serve any file but cannot sign one. The signed message names the
+// version and the hash of the agent file; the checksum in /agent/version comes from the same server and proves nothing.
+// Public keys, base64 SPKI DER. Empty = no update is accepted until a key is set up. Rotation: add the new key, release signed by the
+// old key, then drop the old one in a later release.
+export const TRUSTED_KEYS = [];
+export const signedMessage = (version, fileSha256) => `openpocket-agent/v1\n${version}\n${fileSha256}`;
+export const keyIdOf = (spkiB64) => sha(Buffer.from(spkiB64, 'base64')).slice(0, 16);
+/** doc = { version, sha256, keyId, sig } (sig base64). Returns { ok, reason }. */
+export function verifyAgentSignature(fileBytes, doc, keys = TRUSTED_KEYS) {
+  if (!keys.length) return { ok: false, reason: 'this agent has no signing key set up, so it cannot accept updates (see docs/agent-signing.md)' };
+  if (!doc || typeof doc !== 'object' || !doc.sig || !doc.version || !doc.sha256) return { ok: false, reason: 'the update carries no signature' };
+  if (sha(fileBytes) !== doc.sha256) return { ok: false, reason: 'the signature is for a different agent file' };
+  const msg = Buffer.from(signedMessage(doc.version, doc.sha256));
+  for (const k of keys) {
+    if (doc.keyId && doc.keyId !== keyIdOf(k)) continue;
+    try { if (cryptoVerify(null, msg, createPublicKey({ key: Buffer.from(k, 'base64'), format: 'der', type: 'spki' }), Buffer.from(doc.sig, 'base64'))) return { ok: true, reason: '' }; } catch { /* next key */ }
+  }
+  return { ok: false, reason: 'the signature is not from a trusted key' };
+}
+export async function selfUpdate(url, file = join(HOME, 'agent.mjs'), keys = TRUSTED_KEYS) {
   const base = url.replace(/\/$/, '');
   const info = await (await fetch(`${base}/agent/version`)).json();
   if (!info?.version || !newer(info.version, VERSION)) return null;
+  if (!keys.length) throw new Error(verifyAgentSignature(Buffer.alloc(0), null, keys).reason);
   const res = await fetch(`${base}/agent.tgz`);
   if (!res.ok) throw new Error(`agent.tgz: ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
-  if (info.sha256 && sha(buf) !== info.sha256) throw new Error('the downloaded agent does not match its checksum');
   const tmp = mkdtempSync(join(tmpdir(), 'openpocket-agent-'));
   try {
     writeFileSync(join(tmp, 'agent.tgz'), buf);
-    await execFileP('tar', ['-xzf', 'agent.tgz', '-C', tmp, 'package/openpocket-agent.mjs'], { cwd: tmp });
+    await execFileP('tar', ['-xzf', 'agent.tgz', '-C', tmp, 'package/openpocket-agent.mjs', 'package/signature.json']);
     const next = join(tmp, 'package', 'openpocket-agent.mjs');
+    let doc = null;
+    try { doc = JSON.parse(readFileSync(join(tmp, 'package', 'signature.json'), 'utf8')); } catch { /* no signature */ }
+    const check = verifyAgentSignature(readFileSync(next), doc, keys);
+    if (!check.ok) throw new Error(`update refused: ${check.reason}`);
+    if (!newer(doc.version, VERSION)) throw new Error(`update refused: signed version ${doc.version} is not newer than ${VERSION}`);
     await execFileP(process.execPath, ['--check', next]);
     const keep = existsSync(file) ? file + '.prev' : null;
     if (keep) copyFileSync(file, keep);
     copyFileSync(next, file);
-    return info.version;
+    return doc.version;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
