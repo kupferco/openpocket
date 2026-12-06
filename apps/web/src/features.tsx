@@ -399,12 +399,13 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             </div>
             <div className="ft-actions">
               <Btn disabled={!f.canBack} onClick={() => void run(() => api.featureMove(f.id, 'back')).catch((e: Error) => setErr(e.message))}>Back</Btn>
-              {f.next && (f.next.button
+              {f.next && f.next.approvable && (f.next.button
                 ? <Btn primary={f.next.button.look === 'primary'} disabled={f.next.button.disabled} onClick={() => setAsk({ kind: 'next' })}>{f.next.button.label}</Btn>
                 : <Btn primary disabled={!!f.next.held} onClick={() => setAsk({ kind: 'next' })}>{f.next.label}</Btn>)}
               {f.canRevert && <Btn danger onClick={() => setAsk({ kind: 'revert' })}>Revert feature</Btn>}
             </div>
-            {f.next?.held && <p className="ft-note">{f.next.held}</p>}
+            {f.next && !f.next.approvable && f.next.stateText && <p className="ft-note" role="status" data-testid="feature-state">{f.next.stateText}</p>}
+            {f.next?.approvable && f.next.held && <p className="ft-note">{f.next.held}</p>}
             {f.checks && (f.state === 'open' || f.state === 'going_out') && (
               <p className={`ft-note ft-checks ${f.checks.state}`} role="status" aria-live="polite" title={f.checks.detail}>
                 <span className={`ft-dot ${f.checks.state}`} aria-hidden />
