@@ -1,6 +1,7 @@
 // Plain-language status for a task: what is happening and who is up next.
 // Pure, so the web app, the API and the voice tools all say the same thing.
 
+import { machineWaitLabel, RUN_ON_GITHUB_ACTION } from './taskrules.js';
 import { depsText, type Dep } from './deps.js';
 import { failureLine, failureNext, knownCause, type Failure } from './failure.js';
 import { failureSteps, type FailureStep } from './lifecycle.js';
@@ -15,6 +16,8 @@ export interface StatusInput {
   runActive: boolean;
   // An open job (queued or leased) on one of the owner's machines: a run exists whatever the stored flag says (OP #646).
   jobOpen?: boolean;
+  // OP #771: the run is queued (not started) on this machine, and the machine has not been seen for a while. Never shown as Coding.
+  machineOffline?: { name: string; long: boolean } | null;
   lastNote: string | null;
   summary: string | null;
   followups: number;
@@ -238,6 +241,13 @@ function statusOf(t: StatusInput): TaskStatus {
   // "Find out what failed" started an investigate-only run: it reads the failed run and changes no code.
   if (t.runActive && t.failure?.investigating) {
     return make('working', 'nothing, an agent is reading the failed run and will say what broke; it changes no code', 'Agent is investigating…', 'Agent is investigating…');
+  }
+  // The run is queued for a machine that is gone: say so (never "Coding"); after a longer wait the owner can move it to GitHub.
+  if (t.machineOffline && ['queued', 'working', 'pr_open', 'preview_ready', 'failed', 'no_changes', 'prod_skipped'].includes(t.state)) {
+    const why = machineWaitLabel(t.machineOffline.name);
+    return t.machineOffline.long
+      ? make('blocked', `tap ${RUN_ON_GITHUB_ACTION.label}, or wait for ${t.machineOffline.name} to come back`, why, why)
+      : make('awaiting', `nothing, it starts when ${t.machineOffline.name} is back`, why);
   }
   // A run in progress is In progress right away, whatever the earlier round left behind (a failure,
   // a manual step, a conflict): it returns to the owner's list only when the run ends.

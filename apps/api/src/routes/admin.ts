@@ -1,3 +1,4 @@
+import { RUN_ON_GITHUB_ACTION } from '../taskrules.js';
 import { memoryStatus, startMemoryRefresh } from '../projectmemorywire.js';
 import { measureLines } from '../filemeasure.js';
 import { taskExtras } from '../taskextras.js';
@@ -1031,6 +1032,7 @@ admin.post('/tasks/:id/stop', act(async (id, _body, sc) => {
 admin.post('/tasks/:id/archive', act(async (id, body, sc) => ({ text: await sc.svc.archiveTask(id, typeof body.reason === 'string' ? body.reason : null) })));
 admin.post('/tasks/:id/unarchive', act(async (id, _body, sc) => ({ text: await sc.svc.unarchiveTask(id) })));
 
+admin.post(`/tasks/:id/${RUN_ON_GITHUB_ACTION.path}`, act(async (id, _body, sc) => ({ text: await sc.svc.runOnGithubInstead(id) })));
 admin.post('/tasks/:id/rerun-preview', act(async (id, _body, sc) => ({ text: await sc.svc.rerunPreview(id) })));
 // The task's preview switch (OP #534): { preview: true | false | null }, null = back to the guess.
 admin.post('/tasks/:id/rename', act(async (id, body, sc) => ({ text: await sc.svc.renameTask(id, body.title) })));

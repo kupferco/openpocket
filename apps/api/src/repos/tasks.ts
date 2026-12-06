@@ -7,6 +7,7 @@ import { isCoder, type Coder } from '../coder.js';
 import type { Kind, KindSource } from '../kind.js';
 import { withPreviewPath, cacheBust } from '../deeplink.js';
 import { pool } from '../db.js';
+import { ASLEEP_MS, OFFLINE_MS } from '../placement.js';
 import { visibleProjects } from './projects.js';
 import { publish } from '../hub.js';
 import type { Failure } from '../failure.js';
@@ -75,6 +76,13 @@ export interface Followup {
   rid?: number;
   // Started by the system (conflict send-back, scheduled release). Missing means the owner asked for it.
   origin?: 'owner' | 'auto';
+}
+
+// OP #771: a run queued on a machine that has not been seen for ASLEEP_MS is "Waiting: <machine> is offline", and after OFFLINE_MS it offers GitHub.
+export function machineOfflineOf(r: { queued_machine?: string | null; queued_machine_idle_ms?: string | number | null }): { name: string; long: boolean } | null {
+  if (!r.queued_machine || r.queued_machine_idle_ms == null) return null;
+  const idle = Number(r.queued_machine_idle_ms);
+  return idle > ASLEEP_MS ? { name: r.queued_machine, long: idle > OFFLINE_MS } : null;
 }
 
 export interface Task {
@@ -185,6 +193,8 @@ export interface Task {
   manual: Manual | null;
   failure: Failure | null;
   stuck: StuckRecord | null;
+  // OP #771: the run is queued on a machine that is offline ('long' = long enough to offer GitHub).
+  machineOffline: { name: string; long: boolean } | null;
   resumeDeploy: ResumeDeploy | null;
   deployAfter: DeployAfter | null;
   sendAfter: SendAfter | null;
@@ -382,6 +392,8 @@ interface Row {
   auto_wait: string | null;
   round_count: string | number;
   job_open?: boolean;
+  queued_machine?: string | null;
+  queued_machine_idle_ms?: string | number | null;
   train_view: { status: string; closesAt: string | null; waitingChecks?: boolean; mates: { id: number; title: string }[] } | null;
   schema_wait: 'prod' | 'staging' | null;
   queued_after: string | number | null;
@@ -398,6 +410,8 @@ const select = `
            WHERE m.task_id = t.id AND m.state IN ('boarding', 'waiting_checks', 'ready') LIMIT 1) AS train_view,
          (SELECT count(*) FROM task_rounds r WHERE r.task_id = t.id) AS round_count,
          EXISTS (SELECT 1 FROM runner_jobs rj WHERE rj.task_id = t.id AND rj.status IN ('queued', 'leased')) AS job_open,
+         (SELECT rr.name FROM runner_jobs rj JOIN runners rr ON rr.id = rj.runner_id WHERE rj.task_id = t.id AND rj.status = 'queued' AND rr.kind = 'local_agent' ORDER BY rj.id DESC LIMIT 1) AS queued_machine,
+         (SELECT COALESCE(EXTRACT(EPOCH FROM (now() - rr.last_seen_at)) * 1000, 1e12) FROM runner_jobs rj JOIN runners rr ON rr.id = rj.runner_id WHERE rj.task_id = t.id AND rj.status = 'queued' AND rr.kind = 'local_agent' ORDER BY rj.id DESC LIMIT 1) AS queued_machine_idle_ms,
          (SELECT d.id FROM tasks d WHERE t.state = 'prod_queued' AND d.project_id = t.project_id AND d.id <> t.id AND d.state = 'merged' AND d.prod_state IN ('deploying', 'approval', 'schema') ORDER BY d.id LIMIT 1) AS queued_after,
          CASE WHEN t.state = 'merged' AND t.prod_state = 'schema' THEN 'prod'
               WHEN t.state = 'on_staging' AND EXISTS (SELECT 1 FROM schema_waits w WHERE w.project_id = t.project_id AND w.env = 'prod' AND w.sha = t.deploy_sha AND w.resolved_at IS NULL AND w.approved_at IS NULL) THEN 'prod'
@@ -510,6 +524,7 @@ function map(raw: Row): Task {
     manual: r.manual,
     failure: r.failure,
     stuck: r.stuck ?? null,
+    machineOffline: machineOfflineOf(r),
     resumeDeploy: r.resume_deploy,
     deployAfter: r.deploy_after,
     sendAfter: r.send_after,
@@ -544,7 +559,7 @@ function map(raw: Row): Task {
     manualGuide,
     manualPrompt: manualGuide?.prompt ?? null,
     status: taskStatus({
-      state: r.state, runActive: r.run_active, jobOpen: !!r.job_open, lastNote: r.last_note, summary: r.summary, followups: followups.length,
+      state: r.state, runActive: r.run_active, jobOpen: !!r.job_open, machineOffline: machineOfflineOf(r), lastNote: r.last_note, summary: r.summary, followups: followups.length,
       previewUrl: r.preview_url, checks: r.checks, checksDetail: r.checks_detail, conflicts: r.conflicts,
       previewDeploy: r.preview_deploy, codeChanged: r.code_changed, needsPreview: r.needs_preview, headSha: r.head_sha ?? null, previewSha: r.preview_sha ?? null, changeType: r.change_type, stagingFirst: r.project_staging_first, previewKind: r.project_preview_kind, hostNote: r.preview_host_note ?? null, approveWithoutPreview: r.approve_without_preview_round != null && r.approve_without_preview_round === followups.length, noPreviewHost: !r.project_has_preview || knownNoPipeline(r.project_repo), noPipeline: knownNoPipeline(r.project_repo), hasModels: !!r.media && r.media.models.length > 0, hasImages: !!r.media && r.media.images.length > 0,
       manual: r.manual ? r.manual.reason : null,
