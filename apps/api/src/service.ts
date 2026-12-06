@@ -9,6 +9,7 @@ import { featureDeployReported, realDeps as featureDeps } from './releasewire.js
 import { assertSetupMerged } from './setuppr.js';
 import { needsOwnDatabase } from './sharedpreview.js';
 import { queueSharedMigrate } from './sharedpreviewwire.js';
+import { planChecks, checkLabelChange } from './checkplan.js';
 import { LIGHT_LABEL, FULL_CHECK_STARTED, modeForFollowUp, mustFullCheckFirst } from './roundmode.js';
 import { approveChecksDetail, vercelChecks } from './copilotchecks.js';
 import { mergeTrailers } from './repos/approvals.js';
@@ -1521,6 +1522,7 @@ export async function refresh(taskId: number): Promise<Status> {
     const needsPreviewNow = fetchedFiles || task.previewChoice !== null ? needsPreview({ files: fetchedFiles ? fetchedFiles.map((f) => f.path) : null, kind: kindNow, taskType: task.taskType, chosenKind: task.kindSource === 'chosen', choice: task.previewChoice }) ?? (fetchedFiles ? null : task.needsPreview) : task.needsPreview;
     if (guessNow !== task.previewGuess || (pr.headSha && pr.headSha !== task.headSha)) await updateTask(task.id, { previewGuessed: guessNow, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
     await syncPreviewLabel({ ...task, needsPreview: needsPreviewNow }, project, pr.number);
+    if (fetchedFiles) await syncChecksLabel(task, project, pr.number, fetchedFiles);
     const changeType = change ? change.type : fetchedFiles ? null : task.changeType;
     const changeAlso = change ? change.also : fetchedFiles ? [] : task.changeAlso;
     if (
@@ -3681,6 +3683,20 @@ async function syncPreviewLabel(task: Task, project: Project, prNumber: number):
   const added = ch.add ? await github.addPullLabel(repo, prNumber, ch.add).catch(() => false) : true;
   if (ch.remove) await github.removePullLabel(repo, prNumber, ch.remove).catch(() => false);
   if (added) await updateTask(task.id, { previewLabel: ch.add });
+}
+
+// OP #723: the PR carries how much the pipeline checks, decided by size (checkplan.ts). Best effort; no label = the pipeline's own rules (full).
+async function syncChecksLabel(task: Task, project: Project, prNumber: number, files: { path: string; add: number; del: number }[]): Promise<void> {
+  if (config.isPreview) return;
+  const s = (await getSettings(project.id).catch(() => null)) ?? defaultSettings();
+  const plan = planChecks({ files, kind: task.kind, also: task.changeAlso, maxFiles: Number(s.checks_small_files), maxLines: Number(s.checks_small_lines), enabled: s.checks_by_size === true });
+  const repo = repoOf(project);
+  const have = await github.pullLabels(repo, prNumber).catch(() => null);
+  if (!have) return;
+  const ch = checkLabelChange(have, plan.level);
+  if (!ch) return;
+  if (ch.add) await github.addPullLabel(repo, prNumber, ch.add).catch(() => false);
+  for (const l of ch.remove) await github.removePullLabel(repo, prNumber, l).catch(() => false);
 }
 
 // The owner's one-tap preview switch on the task (web, MCP `set_task_preview`). `choice` null goes back to the guess.

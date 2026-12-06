@@ -75,6 +75,10 @@ export const SETTING_DEFS: SettingDef[] = [
   { key: 'use_staging', type: 'boolean', default: false, label: 'Use a staging branch: features go to staging first, then to production', group: 'Features' },
   { key: 'require_qa', type: 'boolean', default: false, label: 'Require QA approval on staging before production (needs staging)', group: 'Features' },
   { key: 'checks_mode', type: 'choice', default: 'full', choices: ['full', 'cheap', 'none'], label: 'Checks between rounds: full, cheap (typecheck, lint, changed tests) or none', group: 'Features' },
+  // OP #723 (plan #710 part 4, checkplan.ts): a small change gets the light checks (typecheck, tests of what changed, build) on its pull request. The full run still happens on main.
+  { key: 'checks_by_size', type: 'boolean', default: true, label: 'Small changes get light checks on the pull request', group: 'Features', tighter: 'lower' },
+  { key: 'checks_small_files', type: 'count', default: 5, label: 'A change is small up to this many files', group: 'Features', min: 1, max: 50, tighter: 'lower' },
+  { key: 'checks_small_lines', type: 'count', default: 150, label: 'A change is small up to this many changed lines', group: 'Features', min: 1, max: 5000, tighter: 'lower' },
   // OP #638 (plan #633 part 3): how often the full test suite runs on main. The nightly workflow reads it. Default nightly.
   { key: 'full_test_frequency', type: 'choice', default: 'nightly', choices: ['every_deploy', 'every_feature_deploy', 'nightly'], label: 'Full test suite on main: every deploy, every feature deploy, or once a day in the evening', group: 'Deploy' },
   // OP #721 (plan #710 part 2, featuresession.ts): a feature's session on an owner's machine is compacted at the soft size and replaced at the hard size (context tokens). Guesses, tuned from run_usage later.
