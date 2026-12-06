@@ -28,9 +28,7 @@ on:
     # release/* (feature) branches: a task merging into a feature starts no run (OP #759). The feature runs its one full check
     # when it goes out, through its pull request into main, after main was merged into it.
     branches-ignore: ['wip/**', 'drafts/**', 'feat/**', 'release/**']
-    # Docs-only pushes deploy nothing. (Not on pull_request: the required
-    # check must always report.)
-    paths-ignore: ['**.md']
+    # OP #759: no path filter. Checks run on every push, documents included; the deploy job decides whether anything deploys.
   # OP #637: the full suite on main on a schedule (the safety net for what the selector skipped). The project's choice of how
   # often is the repo variable OPENPOCKET_FULL_TESTS: nightly (default, this schedule), deploy or feature (a full run on every push to main).
   schedule:
@@ -43,6 +41,11 @@ on:
         description: 'Test a merged group of tasks (main sha it was made from). Nothing is deployed.'
         required: false
         default: ''
+
+# OP #759: the files that are not the app, one extended regex (a merge that changes only these deploys nothing; checks run anyway).
+# The old skip-list implied exactly this: markdown documents.
+env:
+  OPENPOCKET_NON_APP_FILES: '\.md$'
 
 permissions:
   contents: read
@@ -59,8 +62,8 @@ jobs:
   # The unit tests (typecheck, the tests the change needs, build). The `check` job below is the required check on pull
   # requests (branch protection on main) and the gate before every deploy.
   #
-  # OP #628: the docs-only gate (#425) and the preview-task gate (#534, formerly the `changes` and `visual` jobs) are
-  # steps of this job, not jobs of their own: each job bills at least one minute for about two seconds of work.
+  # OP #628: the preview-task gate (#534, formerly the `changes` and `visual` jobs) is
+  # a step of this job, not jobs of their own: each job bills at least one minute for about two seconds of work.
   unit:
     name: unit
     if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.action != 'closed') && (github.event.action != 'unlabeled' || github.event.label.name == 'op-light') && (github.event.action != 'labeled' || github.event.label.name == 'op-preview')
@@ -148,9 +151,8 @@ jobs:
       # merge result on a pull request) is what the checks test, so a re-run, or a merge to main
       # with the same tree, costs nothing. The record is an artifact named checks-ok-<tree>,
       # written only by this repository's own runs after a pass.
-      # R4/R6: a pull request that changes only docs/notes/plans runs no checks (this job still
-      # reports, so the required check passes).
-      - name: Reuse this tree's result, or skip docs-only changes
+      # OP #759: no docs-only skip. A change to documents runs the checks like any other (a document can break a test).
+      - name: Reuse this tree's result
         id: tree
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,15 +178,6 @@ jobs:
           elif { [ "$LIGHT_LABEL" = true ] || [ "$ACTION" = labeled ]; } && has "checks-light-$tree"; then
             skip=true; why="light-reused"
             echo "::notice::Tree $tree already passed the checks for what changed, so they are not run again."
-          elif [ -n "$PR" ] && files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')" && [ -n "$files" ]; then
-            docs=true
-            while IFS= read -r f; do
-              case "$f" in *.md|*.mdx|docs/*.txt|*/docs/*.txt|doc/*.txt|*/doc/*.txt|notes/*.txt|*/notes/*.txt|note/*.txt|*/note/*.txt|plans/*.txt|*/plans/*.txt|plan/*.txt|*/plan/*.txt) ;; *) docs=false ;; esac
-            done <<< "$files"
-            if [ "$docs" = true ]; then
-              skip=true; why="docs"
-              echo "::notice::Only docs changed, so the checks and the preview are skipped."
-            fi
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
           echo "why=$why" >> "$GITHUB_OUTPUT"
@@ -507,7 +500,7 @@ jobs:
           if [ "${{ needs.unit.result }}" = success ] && { [ "${{ needs.browser.result }}" = success ] || [ "${{ needs.browser.result }}" = skipped ]; }; then ok=true; fi
           if [ "${{ needs.unit.outputs.light }}" = true ] || [ "${{ needs.unit.outputs.why }}" = light-reused ]; then
             echo "verified=false" >> "$GITHUB_OUTPUT"
-          elif [ "${{ needs.unit.outputs.why }}" = reused ] || [ "${{ needs.unit.outputs.why }}" = docs ] || [ "$ok" = true ]; then
+          elif [ "${{ needs.unit.outputs.why }}" = reused ] || [ "$ok" = true ]; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
           else
             echo "verified=false" >> "$GITHUB_OUTPUT"
@@ -607,6 +600,8 @@ jobs:
     concurrency:
       group: ${{ github.ref_name == 'main' && 'deploy-production' || github.ref_name == 'staging' && 'deploy-staging' || format('deploy-branch-{0}', github.ref_name) }}
       cancel-in-progress: ${{ github.ref_name != 'main' && github.ref_name != 'staging' }}
+    outputs:
+      outcome: ${{ steps.changes.outputs.outcome }}
     env:
       OPENPOCKET_ENV: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'viber-staging' }}
       # Same variables the pipeline has always used (set by deploy:ci or
@@ -618,8 +613,29 @@ jobs:
       GCP_REGION: ${{ vars.GCP_REGION }}
       SERVICE_PREFIX: ${{ vars.SERVICE_PREFIX }}
     steps:
+      # OP #759: checks always run (no path filter anywhere); this is where "is there an app to deploy" is decided, once, on the
+      # files this merge commit changed against its first parent. The list of files that are NOT the app is the workflow
+      # variable OPENPOCKET_NON_APP_FILES (an extended regex), defined once at the top of this file. Nothing but those: the job
+      # ends successfully with outcome `nothing_to_deploy` (job output `outcome`, and a line in the step summary).
+      # An unreadable file list deploys, as before.
+      - name: Did this merge change the app?
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files="$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --paginate --jq '.files[].filename' 2>/dev/null || true)"
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -Evq "$OPENPOCKET_NON_APP_FILES"; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "outcome=nothing_to_deploy" >> "$GITHUB_OUTPUT"
+            echo "CAN_DEPLOY=false" >> "$GITHUB_ENV"
+            echo "Nothing to deploy: this merge changed no app file (outcome: nothing_to_deploy)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Nothing to deploy: this merge changed no app file."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "outcome=deploy" >> "$GITHUB_OUTPUT"
+          fi
       - name: Say so when Google sign-in is not set up
-        if: env.CAN_DEPLOY != 'true'
+        if: env.CAN_DEPLOY != 'true' && steps.changes.outputs.deploy == 'true'
         run: echo "::warning::Deploy skipped. Repository variables GCP_WIF_PROVIDER, GCP_DEPLOY_SA, GCP_PROJECT and GCP_REGION are not all set; run 'npm run setup' and 'npm run deploy:ci-setup' (README → Deploying OpenPocket)."
 
       # Production builds the latest main when its turn comes, not the commit that
@@ -678,7 +694,7 @@ jobs:
       # this job: prod's Live state is read from this run's conclusion, and prod did deploy.
       - name: Check out main for the staging sync
         id: syncout
-        if: success() && github.ref_name == 'main' && vars.OPENPOCKET_STAGING_SYNC != 'off'
+        if: success() && steps.changes.outputs.deploy == 'true' && github.ref_name == 'main' && vars.OPENPOCKET_STAGING_SYNC != 'off'
         continue-on-error: true
         uses: actions/checkout@v4
         with:
@@ -687,7 +703,7 @@ jobs:
           ref: main
           token: ${{ secrets.OPENPOCKET_PUSH_TOKEN || secrets.VIBER_PUSH_TOKEN }}
       - name: Merge main into staging
-        if: success() && github.ref_name == 'main' && vars.OPENPOCKET_STAGING_SYNC != 'off'
+        if: success() && steps.changes.outputs.deploy == 'true' && github.ref_name == 'main' && vars.OPENPOCKET_STAGING_SYNC != 'off'
         continue-on-error: true
         working-directory: staging-sync
         run: |
@@ -714,7 +730,7 @@ jobs:
       # OP #659: tell OpenPocket how the production deploy ended, so the project's prod lock is released at once
       # (it also reads this run from GitHub; this is the direct signal). Never fails the job.
       - name: Report deploy to OpenPocket
-        if: always() && github.ref_name == 'main' && (success() || failure())
+        if: always() && steps.changes.outputs.deploy == 'true' && github.ref_name == 'main' && (success() || failure())
         env:
           OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
           OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
