@@ -323,6 +323,8 @@ export type MachineStatus = 'online' | 'busy' | 'asleep' | 'offline' | 'disabled
 export interface Machine {
   id: number; name: string; kind: 'github_actions' | 'local_agent'; status: MachineStatus; disabled: boolean; capacity: number; running: number;
   authMode: 'subscription' | 'api_key'; allowApp: boolean; allowSimulator: boolean; allowBrowser: boolean; keepAvailable: boolean; autoRestart: boolean; allowedProjects: number[]; servesPreviews: boolean; previewProjects: number[]; previewMaxSlots: number;
+  // Warm slots (OP #720): the limits it keeps and what it holds per project (owner/name).
+  slots?: { perProject: number; diskGb: number; idleDays: number }; warm?: Record<string, { slots: number; usedAt: number | null; depsOk: boolean; bytes: number }>;
   // Claude model for runs on it (OP #536); null follows the project (Sonnet unless the project picked Opus).
   model?: 'sonnet' | 'opus' | null;
   // What the agent last reported about staying awake: on / off, and why not if it can't.
@@ -487,8 +489,10 @@ export const api = {
   pairMachine: (id: number) => call<Pairing>(`/machines/${id}/pair`, { method: 'POST' }),
   retryPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/retry`, { method: 'POST' }),
   stopPreviewSlot: (machineId: number, taskId: number) => call<{ ok: boolean }>(`/machines/${machineId}/preview-slots/${taskId}/stop`, { method: 'POST' }),
+  projectMemory: (projectId: number) => call<ProjectMemory>(`/projects/${projectId}/memory`),
+  refreshProjectMemory: (projectId: number) => call<{ id: number }>(`/projects/${projectId}/memory/refresh`, { method: 'POST' }),
   resetPreviewData: (projectId: number) => call<{ ok: boolean; note: string }>(`/projects/${projectId}/reset-preview-data`, { method: 'POST', body: JSON.stringify({ confirm: true }) }),
-  updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { slotsPerProject?: number; slotDiskGb?: number; slotIdleDays?: number } & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   removeMachine: (id: number) => call<{ ok: true }>(`/machines/${id}`, { method: 'DELETE' }),
   placement: (projectId: number) => call<Placement>(`/projects/${projectId}/placement`),
   setPlacement: (projectId: number, p: { preset?: Preset; asleep?: AsleepChoice }) => call<Placement>(`/projects/${projectId}/placement`, { method: 'PUT', body: JSON.stringify(p) }),
@@ -662,3 +666,6 @@ export interface TaskFileView {
   workingOn: string;
   overlaps: { taskId: number; shared: string[] }[];
 }
+
+/** Project memory (OP #722): `.openpocket/memory.md` on the default branch. */
+export interface ProjectMemory { exists: boolean; bytes: number; tokens: number; overBudget: boolean; ageDays: number | null; sources: string[]; open: boolean; lastRefreshAt: string | null }

@@ -38,6 +38,8 @@ export interface EngineTask {
   changeType: string | null;
   riskScore: number | null;
   approved: boolean;
+  /** A preview task whose preview is missing or from an older commit while the checks passed (status `nopreview`): it rebuilds itself. */
+  previewStale?: boolean;
 }
 
 // Counted since the owner last acted on the task (a follow-up, steer or start by hand). The engine never resets them.
@@ -87,6 +89,12 @@ export function autopilotDecide(s: AutopilotSettings, t: EngineTask, c: EngineCo
   if ((t.previewDeploy === 'cancelled' || t.previewDeploy === 'failed') && t.checks === 'passed' && !t.conflicts) {
     if (c.previewReruns >= 1 || reruns >= LIMITS.rerunsPerTask) return giveUp(`The preview deploy ${t.previewDeploy} again after a re-run.`);
     return budgeted('rerun_preview', { action: 'rerun_preview', why: `Re-ran the preview deploy, it ${t.previewDeploy}.` });
+  }
+
+  // OP #728: a missing or older-commit preview rebuilds itself, once, with no one tapping "re-run preview". Not while a deploy is running.
+  if (t.previewStale && t.previewDeploy !== 'running' && t.checks === 'passed' && !t.conflicts && !t.taskType.match(/^(planning|diagnosis)$/)) {
+    if (c.previewReruns >= 1 || reruns >= LIMITS.rerunsPerTask) return giveUp('The preview is still missing or out of date after a rebuild.');
+    return budgeted('rerun_preview', { action: 'rerun_preview', why: 'Rebuilt the preview: it was missing or showed an older version.' });
   }
 
   // Approval is the only part that needs autopilot switched on; fixing its own failures does not (max 2 tries, then Do it).

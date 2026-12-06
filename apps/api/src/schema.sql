@@ -1427,6 +1427,10 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_label TEXT;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS serves_previews BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_projects BIGINT[] NOT NULL DEFAULT '{}';
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS preview_max_slots INT NOT NULL DEFAULT 8;
+-- Warm slots (OP #720, plan #710 part 1; slots.ts): per machine limits for the task and preview worktrees it keeps. NULL = the code default.
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slots_per_project INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_disk_gb INT;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS slot_idle_days INT;
 CREATE TABLE IF NOT EXISTS preview_slots (
   id               BIGSERIAL PRIMARY KEY,
   runner_id        BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
@@ -1735,6 +1739,20 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+
+-- OP #721 (plan #710 part 2): one coding session per feature on an owner's machine, resumed for every task in it.
+-- A cache: deleting a row only costs one cold start. The session itself stays in the CLI's own store on that machine.
+CREATE TABLE IF NOT EXISTS feature_sessions (
+  release_id          BIGINT NOT NULL REFERENCES releases(id) ON DELETE CASCADE,
+  runner_id           BIGINT NOT NULL REFERENCES runners(id) ON DELETE CASCADE,
+  session_id          TEXT NOT NULL,
+  last_context_tokens INTEGER NOT NULL DEFAULT 0,
+  rounds              INTEGER NOT NULL DEFAULT 1,
+  state               TEXT NOT NULL DEFAULT 'active',
+  started_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (release_id, runner_id)
+);
 
 -- Actions ledger (OP #716, part 1 of plan #701; actionsledger.ts): one row per JOB of every run of an onboarded repo, with the
 -- minutes it bills (wall time rounded up to a minute), the task and feature it belongs to and why the run happened.

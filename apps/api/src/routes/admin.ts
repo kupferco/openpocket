@@ -1,3 +1,4 @@
+import { memoryStatus, startMemoryRefresh } from '../projectmemorywire.js';
 import { measureLines } from '../filemeasure.js';
 import { taskExtras } from '../taskextras.js';
 import { attachWaits } from '../waits.js';
@@ -446,7 +447,7 @@ const machineBody = z.object({
   allowApp: z.boolean().optional(), allowSimulator: z.boolean().optional(), allowBrowser: z.boolean().optional(), keepAvailable: z.boolean().optional(), autoRestart: z.boolean().optional(),
   model: z.enum(['sonnet', 'opus']).nullable().optional(),
   allowedProjects: z.array(z.number().int()).optional(), confirmSeesCode: z.boolean().optional(),
-  servesPreviews: z.boolean().optional(), previewProjects: z.array(z.number().int()).optional(), previewMaxSlots: z.number().int().optional(),
+  servesPreviews: z.boolean().optional(), previewProjects: z.array(z.number().int()).optional(), previewMaxSlots: z.number().int().optional(), slotsPerProject: z.number().int().optional(), slotDiskGb: z.number().int().optional(), slotIdleDays: z.number().int().optional(),
 });
 // Preview-only secrets for a preview host (OP #551): write-only, names are all that is ever read back.
 admin.get('/projects/:id/preview-secrets', async (req, res) => { try { res.json({ names: await S(res).projects.previewSecretNames(Number(req.params.id)) }); } catch (err) { machineErr(res, err); } });
@@ -693,6 +694,23 @@ const previewTarget = async (req: Request, res: Response) => {
 admin.get('/projects/:id/preview-link', async (req, res) => { try { const r = await previewTarget(req, res); if (r) res.json(r); } catch (err) { fail(res, err); } });
 admin.get('/projects/:id/preview-open', async (req, res) => {
   try { const r = await previewTarget(req, res); if (r) 'url' in r ? res.redirect(302, r.url) : res.status(409).type('text/plain').send(r.error); } catch (err) { fail(res, err); }
+});
+// Project memory (OP #722): size and age of `.openpocket/memory.md` on the default branch, and the button that asks for a refresh task.
+admin.get('/projects/:id/memory', async (req, res) => {
+  try {
+    const project = await S(res).projects.get(Number(req.params.id));
+    if (!project) return void res.status(404).json({ error: 'Not found' });
+    res.json(await memoryStatus(project));
+  } catch (err) { fail(res, err); }
+});
+admin.post('/projects/:id/memory/refresh', async (req, res) => {
+  try {
+    const project = await S(res).projects.get(Number(req.params.id));
+    if (!project) return void res.status(404).json({ error: 'Not found' });
+    const st = await memoryStatus(project);
+    if (st.open) return void res.status(409).json({ error: 'A memory refresh is already open for this project.' });
+    res.json(await startMemoryRefresh(project, 'the owner asked for it'));
+  } catch (err) { fail(res, err); }
 });
 admin.get('/projects/:id/preview-data', async (req, res) => {
   try {
