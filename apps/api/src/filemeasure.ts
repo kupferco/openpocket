@@ -2,7 +2,7 @@
 // Overlaps are recorded when they first appear ("early": both tasks still running and both reported their
 // files; "late": found only on the PR or after a run ended), then compared with the merge conflicts that were
 // recorded anyway and with how well sessions declare files before editing. Measurement only: nothing waits.
-import { pathsOverlap } from './filetrack.js';
+import { pathsOverlap } from './conflictengine.js';
 
 export type OverlapTiming = 'early' | 'late';
 
