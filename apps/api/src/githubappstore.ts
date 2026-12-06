@@ -6,12 +6,23 @@ import { pgAccountStore } from './accountstore.js';
 import { reconnected } from './account.js';
 import { enforceProject } from './userlimitsdb.js';
 import type { AppStore } from './githubsignin.js';
+import { config } from './config.js';
+import { claimOwner } from './conversionstore.js';
 
 const titleCase = (s: string) => s.split(/[-_\s]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(' ');
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
 
 export const pgAppStore: AppStore = {
   async upsertUser(u) {
+    // A converted single instance: the owner's first sign-in takes user 1 and all its data (conversion.ts). Everyone else is a new user.
+    if (config.mode === 'multi' && config.ownerGithubLogin) {
+      const client = await pool.connect();
+      try {
+        await claimOwner(client, { gh: u, ownerLogin: config.ownerGithubLogin, ownerId: config.ownerGithubId });
+      } finally {
+        client.release();
+      }
+    }
     const { rows } = await pool.query<{ id: string; status: string }>(
       `INSERT INTO users (github_id, login, name, avatar_url, email, last_seen_at) VALUES ($1,$2,$3,$4,$5, now())
        ON CONFLICT (github_id) DO UPDATE SET login = EXCLUDED.login, name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url,

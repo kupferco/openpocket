@@ -5,11 +5,14 @@ import { isTaskArchived, type StatusKey } from './status.js';
 import { getPrefs, shouldPush, type OptionalClass } from './notifyprefs.js';
 import { decidePush } from './notifyrules.js';
 import { getLayeredSettings } from './repos/settings.js';
+import { taskOwnerId } from './repos/owners.js';
 import { addActivity, type ActivityKind } from './repos/activity.js';
 
 export interface Announcement {
   projectId: number;
   taskId?: number | null;
+  /** OP #750: who the push goes to when there is no task (a feature's owner). A task's owner is found from `taskId`. */
+  ownerUserId?: number | null;
   kind: ActivityKind;
   title: string;
   // What the push says after the project/task identifier, e.g. "Preview ready". Defaults to `title`.
@@ -67,7 +70,8 @@ export async function announce(e: Announcement, wantPush = false): Promise<void>
     const task = e.taskId ? await getTask(e.taskId) : null;
     if (project && task) title = formatTitle({ project: project.name, taskId: task.number, ref: task.ref, taskTitle: task.title }, statusOf(e, project.name, task.title));
     else if (project && push) title = formatTitle({ project: project.name }, e.status ?? e.title);
-    userId = project?.userId ?? null;
+    // OP #750: the owner of the task (or the feature) is told; the project's user only when there is no owner.
+    userId = (e.ownerUserId ?? (task ? await taskOwnerId(task.id) : null)) ?? project?.userId ?? null;
     // R-D: the lifecycle table decides (quiet states, "tell me when it goes live"); the older class settings only matter in the rest.
     const layered = project ? await getLayeredSettings(project.id, task?.id) : null;
     push = decidePush({
@@ -84,7 +88,7 @@ export async function announce(e: Announcement, wantPush = false): Promise<void>
     if (t) drop = pushDropReason({ archived: isTaskArchived(t), runActive: t.runActive, statusKey: t.status.key, statusLabel: t.status.label }, e.needs);
   }
   try {
-    const { status: _status, summary: _summary, action: _action, needs: _needs, pushClass: _pc, quietByDefault: _q, ...row } = e;
+    const { ownerUserId: _o, status: _status, summary: _summary, action: _action, needs: _needs, pushClass: _pc, quietByDefault: _q, ...row } = e;
     await addActivity({ ...row, title, pushed: push && !drop });
     // Audit line for a dropped push, so a missing notification can be traced.
     if (drop && !drop.quiet) {

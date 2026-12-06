@@ -49,6 +49,7 @@ import { githubHook } from './routes/githubhook.js';
 import { sketchRoutes } from './routes/sketch.js';
 import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
+import { sweepPublicUrl } from './publicurlwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
 import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, commitQuietPlanAnswers, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
@@ -57,7 +58,8 @@ import { syncAllUntracked } from './untrackedwire.js';
 import { SWEEP_EVERY_MS, runSteps, sweepOnce } from './sweep.js';
 import { syncActionsRuns } from './actionsusage.js';
 import { pgJobStore, registerHandler, runDueJobs } from './jobstore.js';
-import { mcpBlocked } from './userlimitsdb.js';
+import { mcpBlocked, signupBlocked } from './userlimitsdb.js';
+import { healthReport, markSweepDone, sendHealthAlert } from './healthwire.js';
 import { currentUserId } from './scope.js';
 
 const app = express();
@@ -68,6 +70,21 @@ app.use(express.json({ limit: '1mb' }));
 
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
+});
+// For an uptime check: 503 with the reasons when the instance is up but not doing its work (OP #727).
+app.get('/healthz/deep', async (_req, res) => {
+  const r = await healthReport();
+  res.status(r.ok ? 200 : 503).json(r);
+});
+// Sign-up and GitHub sign-in: at most signupsPerHour attempts per address per hour (multi mode only).
+app.use(['/signup', '/auth/github', '/account/signin'], async (req, res, next) => {
+  try {
+    const msg = await signupBlocked(req.ip ?? 'unknown');
+    if (!msg) return next();
+    res.status(429).setHeader('Retry-After', '3600').type('text/plain').send(msg);
+  } catch (err) {
+    next(err);
+  }
 });
 
 registerBuiltInProviders();
@@ -207,6 +224,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     })],
     ['stuck runs', stopStuckRuns],
     ['stuck safety net', checkStuck],
+    ['public address', throttled(5 * 60_000, sweepPublicUrl)],
     ['project contracts', throttled(30 * 60_000, sweepContracts)],
     ['usage limits', checkUsageLimits],
     ['machines', checkMachines],
@@ -225,7 +243,9 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['prod train invariant', checkProdInvariant],
     ['sketches', sweepSketches],
     ['untracked pull requests', throttled(2 * 60_000, syncAllUntracked)],
+    ['health alerts', throttled(5 * 60_000, sendHealthAlert)],
   ], (name, err) => console.error(`sweep step ${name} failed`, err));
+  markSweepDone();
 });
 await startPurge();
 if (!config.isPreview) {

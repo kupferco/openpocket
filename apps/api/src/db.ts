@@ -3,6 +3,7 @@ import pg from 'pg';
 import { config } from './config.js';
 import { previewDatabaseName } from './previewdb.js';
 import { databaseModeProblem, type Mode } from './modeguard.js';
+import { convertToMulti } from './conversionstore.js';
 
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
@@ -55,7 +56,19 @@ export async function ensurePreviewDatabase(): Promise<void> {
 // The database remembers whether it is a single or a hosted instance (OP T36). Set once, on the first start;
 // a different OPENPOCKET_MODE afterwards, or several users in a single instance, refuses to boot.
 async function assertDatabaseMode(): Promise<void> {
-  const rec = await pool.query<{ value: unknown }>("SELECT value FROM instance_settings WHERE key = 'mode'");
+  let rec = await pool.query<{ value: unknown }>("SELECT value FROM instance_settings WHERE key = 'mode'");
+  // A single database started with OPENPOCKET_MODE=multi is converted in place, once, in one transaction (OP #725, conversion.ts).
+  // Without OWNER_GITHUB_LOGIN, or with other users in it, this throws and nothing changes.
+  if (rec.rows[0]?.value === 'single' && config.mode === 'multi' && !config.isPreview) {
+    const client = await pool.connect();
+    try {
+      const report = await convertToMulti(client, { ownerLogin: config.ownerGithubLogin });
+      if (report) console.log(`Converted this instance from single to multi mode. Owner ${report.ownerLogin} claims it with the first GitHub sign-in.`);
+    } finally {
+      client.release();
+    }
+    rec = await pool.query<{ value: unknown }>("SELECT value FROM instance_settings WHERE key = 'mode'");
+  }
   const recorded = rec.rows[0]?.value;
   const users = await pool.query<{ id: string }>('SELECT id FROM users');
   // A preview lets reviewers make fresh test users, so the one-user rule does not apply there.

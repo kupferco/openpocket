@@ -3,7 +3,7 @@
 import { pool } from './db.js';
 import { config } from './config.js';
 import {
-  INSTANCE_KEY, LimitError, RateWindow, checkBrief, checkProdDeploy, checkProject, checkRun, checkStart, cleanOverride, mcpRateMessage,
+  INSTANCE_KEY, KILL_KEY, LimitError, killMessage, orgKey, parseKill, signupRateMessage, warmRoom, type KillSwitch, RateWindow, checkBrief, checkProdDeploy, checkProject, checkRun, checkStart, cleanOverride, mcpRateMessage,
   monthOf, monthlyHint, resolveLimits, userKey, type Counts, type UserLimits,
 } from './userlimits.js';
 
@@ -14,8 +14,67 @@ async function row(key: string): Promise<unknown> {
   return r.rows[0]?.value;
 }
 
+async function orgOf(userId: number): Promise<number | null> {
+  const r = await pool.query(
+    `SELECT COALESCE(u.default_org_id, (SELECT m.org_id FROM org_members m WHERE m.user_id = u.id AND m.status = 'active' ORDER BY m.id LIMIT 1)) AS org_id FROM users u WHERE u.id = $1`, [userId]);
+  return r.rows[0]?.org_id ? Number(r.rows[0].org_id) : null;
+}
+
 export async function getLimits(userId: number): Promise<UserLimits> {
-  return resolveLimits(await row(INSTANCE_KEY), await row(userKey(userId)));
+  const org = await orgOf(userId);
+  return resolveLimits(await row(INSTANCE_KEY), await row(userKey(userId)), org ? await row(orgKey(org)) : undefined);
+}
+
+// Admin: merge numbers into one org's override row. Returns the instance numbers with the org's on top.
+export async function setOrgLimits(orgId: number, patch: unknown): Promise<UserLimits> {
+  const key = orgKey(orgId);
+  const next = { ...cleanOverride(await row(key)), ...cleanOverride(patch) };
+  await pool.query(
+    `INSERT INTO instance_settings (key, value) VALUES ($1, $2::jsonb)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [key, JSON.stringify(next)],
+  );
+  return resolveLimits(await row(INSTANCE_KEY), undefined, next);
+}
+
+// The kill switch: the KILL_SWITCH environment value or the stored row. Read at most every 5 seconds per instance.
+let killCache: { at: number; k: KillSwitch } | null = null;
+export async function getKillSwitch(now = Date.now()): Promise<KillSwitch> {
+  if (process.env.KILL_SWITCH === '1') return { on: true, reason: 'set in the environment', since: null };
+  if (killCache && now - killCache.at < 5000) return killCache.k;
+  const k = parseKill(await row(KILL_KEY));
+  killCache = { at: now, k };
+  return k;
+}
+export async function setKillSwitch(on: boolean, reason: string): Promise<KillSwitch> {
+  const k: KillSwitch = { on, reason: on ? reason.slice(0, 300) : '', since: on ? new Date().toISOString() : null };
+  await pool.query(
+    `INSERT INTO instance_settings (key, value) VALUES ($1, $2::jsonb)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [KILL_KEY, JSON.stringify(k)]);
+  killCache = null;
+  return k;
+}
+async function enforceKill(): Promise<void> {
+  const k = await getKillSwitch();
+  if (k.on) throw new LimitError('kill_switch', killMessage(k));
+}
+
+// Sign-up rate limit per address, per hour. In memory like the MCP window; multi mode only.
+const signupWindow = new RateWindow(3_600_000);
+export async function signupBlocked(ip: string): Promise<string | null> {
+  if (!limited()) return null;
+  const limit = (await getInstanceLimits()).signupsPerHour;
+  const wait = signupWindow.take(ip, limit);
+  return wait === null ? null : signupRateMessage(limit, wait);
+}
+
+// Warm preview versions the user's other projects hold (preview_slots), for the per-user cap.
+export async function warmRoomFor(userId: number, projectId: number): Promise<number | null> {
+  if (!limited()) return null;
+  const used = Number((await pool.query(
+    `SELECT count(*) AS n FROM preview_slots s JOIN projects p ON p.id = s.project_id
+      WHERE p.user_id = $1 AND s.project_id <> $2 AND s.state IN ('warm','starting')`, [userId, projectId])).rows[0]?.n ?? 0);
+  return warmRoom(await getLimits(userId), used);
 }
 
 export async function getInstanceLimits(): Promise<UserLimits> {
@@ -49,6 +108,7 @@ export async function countsFor(userId: number, now = new Date()): Promise<Count
 }
 
 export async function enforceProject(userId: number): Promise<void> {
+  await enforceKill();
   if (!limited()) return;
   const msg = checkProject(await countsFor(userId), await getLimits(userId));
   if (msg) throw new LimitError('projects', msg);
@@ -56,6 +116,7 @@ export async function enforceProject(userId: number): Promise<void> {
 
 // Before a task is created. `backlog` tasks count against the backlog, not the daily/monthly start.
 export async function enforceStart(userId: number, brief: string, backlog: boolean, now = new Date()): Promise<void> {
+  await enforceKill();
   if (!limited()) return;
   const l = await getLimits(userId);
   const tooLong = checkBrief(brief, l);
@@ -76,6 +137,8 @@ export async function recordStarted(userId: number, now = new Date()): Promise<v
 
 // The run limit: null means a run may start now.
 export async function runBlocked(userId: number): Promise<string | null> {
+  const k = await getKillSwitch();
+  if (k.on) return killMessage(k);
   if (!limited()) return null;
   return checkRun(await countsFor(userId), await getLimits(userId));
 }
