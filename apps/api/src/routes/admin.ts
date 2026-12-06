@@ -1088,6 +1088,7 @@ admin.post('/tasks/:id/plan/answer', act(async (id, body, sc) => {
   if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Bad answer');
   return await sc.svc.answerPlanQuestion(id, parsed.data.question, parsed.data.answer);
 }));
+admin.post('/tasks/:id/plan/done', act(async (id, _body, sc) => await sc.svc.commitPlanAnswers(id)));
 admin.post('/tasks/:id/plan/spawn', act(async (id, body, sc) => {
   const parsed = z.object({ tasks: z.array(z.object({ title: z.string(), brief: z.string(), after: z.number().int().nullable().optional() })), mode: z.enum(['chain', 'one_task', 'milestones', 'computer']).optional(), groups: z.array(z.object({ title: z.string(), steps: z.array(z.number().int()) })).optional(), replace: z.array(z.number().int()).optional() }).safeParse(body);
   if (!parsed.success) throw new Error('Expected { tasks: [{ title, brief, after }], mode?, groups?, replace? }');

@@ -1765,3 +1765,12 @@ CREATE TABLE IF NOT EXISTS outside_usage (
   recorded_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (source, day)
 );
+
+-- Plan answers held until "Done answering" (OP #718): one row per task and question; committed in one commit, or after 10 quiet minutes.
+CREATE TABLE IF NOT EXISTS plan_pending_answers (
+  task_id     BIGINT NOT NULL,
+  question_id TEXT NOT NULL,
+  answer      TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (task_id, question_id)
+);

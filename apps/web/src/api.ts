@@ -192,6 +192,7 @@ export interface PlanView {
   total: number;
   suggested: { title: string; brief: string; after: number | null }[];
   spawned?: number[];
+  held?: number;
 }
 
 export interface DiagnosisFix { n: number; title: string; size: string | null; risk: string | null; kind: string | null; text: string }
@@ -614,6 +615,8 @@ export const api = {
   diagnosis: (id: number) => call<DiagnosisView>(`/tasks/${id}/diagnosis`),
   turnDiagnosis: (id: number, fixes: number[], start = false) =>
     call<{ text: string; id: number | null }>(`/tasks/${id}/diagnosis/fix-task`, { method: 'POST', body: JSON.stringify({ fixes, start }) }),
+  donePlanAnswers: (id: number) =>
+    call<{ text: string; answered: number; total: number; held: number }>(`/tasks/${id}/plan/done`, { method: 'POST', body: '{}' }),
   answerPlan: (id: number, question: string, answer: string) =>
     call<{ text: string; answered: number; total: number }>(`/tasks/${id}/plan/answer`, { method: 'POST', body: JSON.stringify({ question, answer }) }),
   spawnFromPlan: (id: number, tasks: { title: string; brief: string; after: number | null }[], mode?: SizeMode, groups?: Milestone[]) =>

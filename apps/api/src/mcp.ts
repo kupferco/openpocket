@@ -1487,11 +1487,13 @@ function build(sc: Scope): McpServer {
         task_id: taskIdArg().describe('The planning task'),
         question: z.string().optional().describe('Question id, e.g. "Q3"'),
         answer: z.string().optional().describe('The answer; use the assumed default text to accept it'),
+        done: z.boolean().optional().describe('true = "Done answering": commit every held answer in one commit (otherwise they are committed after 10 quiet minutes)'),
       },
     },
-    async ({ task_id, question, answer }) => {
+    async ({ task_id, question, answer, done }) => {
       try {
         if (question && answer) return text((await sc.svc.answerPlanQuestion(task_id, question, answer)).text);
+        if (done) return text((await sc.svc.commitPlanAnswers(task_id)).text);
         const v = await sc.svc.planView(task_id);
         const lines = v.questions.map((q) => `${q.id}: ${q.text} | assumed: ${q.assumed ?? 'none'} | ${q.answer ? `answered: ${q.answer}` : 'open'}`);
         return text(`${v.answered} of ${v.total} questions answered.\n${lines.join('\n')}`);

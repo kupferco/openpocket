@@ -1538,6 +1538,14 @@ function PlanPanel({ task, onDone }: { task: Task; onDone: (message: string) => 
           } catch (e) { onDone((e as Error).message); }
         }} />
       ))}
+      {!!view.held && !locked && (
+        <p>
+          <button type="button" className="btn primary" onClick={async () => {
+            try { onDone((await api.donePlanAnswers(task.id)).text); setRev((n) => n + 1); } catch (e) { onDone((e as Error).message); }
+          }}>Done answering ({view.held} held)</button>
+          <span className="muted small"> Answers are saved in one commit, or by themselves after 10 quiet minutes.</span>
+        </p>
+      )}
       {view.total > 0 && left === 0 && !locked && (view.spawned?.length ? <p className="muted" role="status">Tasks created: {taskRange(view.spawned)}</p> : <SplitEditor task={task} view={view} onDone={onDone} />)}
     </div>
   );

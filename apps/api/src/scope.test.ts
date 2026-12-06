@@ -130,6 +130,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/manual-done': ['svc.manualDone'],
   'POST /tasks/:id/diagnosis/fix-task': ['svc.turnDiagnosisIntoTask'],
   'POST /tasks/:id/plan/answer': ['svc.answerPlanQuestion'],
+  'POST /tasks/:id/plan/done': ['svc.commitPlanAnswers'],
   'POST /tasks/:id/plan/spawn': ['svc.spawnTasksFromPlan'],
   'POST /tasks/:id/computer-pushed': ['svc.computerPushed'],
   'POST /tasks/:id/start-backlog': ['svc.startBacklogTask'],
