@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { machineStatus, place, presetList, WAKE_WAIT_MS, type Machine, type PlaceInput } from './placement.js';
+import { defaultToPlacement, effectiveMachine, machineStatus, machineWaitText, place, projectDefault, presetList, WAKE_WAIT_MS, type Machine, type PlaceInput } from './placement.js';
 
 const NOW = 1_000_000_000;
 const gh: Machine = { id: 1, name: 'GitHub Actions', kind: 'github_actions', disabled: false, capacity: 99, allowedProjects: [], lastSeenAt: null, running: 0 };
@@ -69,4 +70,40 @@ describe('warm slots', () => {
     assert.deepEqual(presetList('fastest_finish', [gh, a, mac({ id: 3, warm: 'fresh', running: 2 })], 7, NOW), [2, 1, 3]);
   });
   it('cheapest first keeps its list order', () => assert.deepEqual(presetList('cheapest_first', [gh, a, b], 7, NOW), [2, 3, 1]));
+});
+
+describe('project default machine (OP #774)', () => {
+  const def = (o: Partial<Parameters<typeof projectDefault>[0]> = {}) => projectDefault({ preset: 'cheapest_first', list: null, machines: [gh, mac()], projectId: 7, now: NOW, ...o });
+  it('is the first own machine the preset would try, else GitHub', () => {
+    assert.deepEqual(def(), { machineId: 2, key: 'machine:2', fallback: true });
+    assert.deepEqual(def({ preset: 'always_github' }), { machineId: null, key: 'github', fallback: true });
+    assert.equal(def({ machines: [gh, mac({ allowedProjects: [] })] }).key, 'github');
+    assert.deepEqual(def({ list: [2] }), { machineId: 2, key: 'machine:2', fallback: false });
+  });
+  it('maps the choice onto the existing preset and list', () => {
+    assert.deepEqual(defaultToPlacement(null, true, 1), { preset: 'always_github' });
+    assert.deepEqual(defaultToPlacement(2, true, 1), { preset: 'cheapest_first', list: [2, 1] });
+    assert.deepEqual(defaultToPlacement(2, false, 1), { preset: 'cheapest_first', list: [2] });
+    // what it writes reads back as the same default
+    const p = defaultToPlacement(2, false, 1);
+    assert.deepEqual(def({ preset: p.preset!, list: p.list ?? null }), { machineId: 2, key: 'machine:2', fallback: false });
+  });
+  it('a feature with no choice of its own shows the project default; its own choice wins and changes nothing else', () => {
+    const d = def();
+    assert.deepEqual(effectiveMachine(null, d), { key: 'machine:2', inherited: true });
+    assert.deepEqual(effectiveMachine(undefined, d), { key: 'machine:2', inherited: true });
+    assert.deepEqual(effectiveMachine('github', d), { key: 'github', inherited: false });
+    // a new feature (no own choice) follows a changed default
+    assert.equal(effectiveMachine(null, def({ preset: 'always_github' })).key, 'github');
+  });
+  it('new features are created without a machine of their own, so they inherit', () => {
+    const src = readFileSync(new URL('./repos/releases.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(src.slice(src.indexOf('export async function createRelease'), src.indexOf('export async function createRelease') + 900), /runs_machine/);
+  });
+  it('says so when the machine of a run is offline, asleep or disabled', () => {
+    assert.equal(machineWaitText('Demo Mac', 'offline'), 'Waiting: Demo Mac offline');
+    assert.equal(machineWaitText('Demo Mac', 'asleep'), 'Waiting: Demo Mac asleep');
+    assert.equal(machineWaitText('Demo Mac', 'online'), null);
+    assert.equal(machineWaitText('Demo Mac', 'busy'), null);
+  });
 });

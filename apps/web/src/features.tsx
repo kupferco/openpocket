@@ -136,7 +136,7 @@ function RunsWithBox({ f, onChanged, onError }: { f: FeatureDetail; onChanged: (
   return (
     <section className="ft-box" aria-label="Runs with">
       <h3>Runs with</h3>
-      <div className="ft-sec">Machine</div>
+      <div className="ft-sec">Machine{r.inherited && <span className="ft-sub" data-inherited> · Project default: {r.machineLabel}</span>}</div>
       <div className="ft-seg" role="radiogroup" aria-label="Machine">
         {r.machines.map((m) => (
           <button key={m.key} type="button" role="radio" aria-checked={r.machine === m.key} className={`ft-opt${r.machine === m.key ? ' on' : ''}`} disabled={!!r.locked || !m.available} onClick={() => r.machine !== m.key && set({ machine: m.key })}>
