@@ -1,6 +1,6 @@
 // The merged feature page (OP #684, sketch "Feature page: merged"): every word and every switch the page needs beyond the task table.
 // Pure rules. The screen only reads what these return; featureapi.ts feeds them facts from the database and GitHub.
-import { pathsOverlap } from './filetrack.js';
+import { pathsOverlap } from './conflictengine.js';
 import type { ReleaseState } from './releases.js';
 import { pickChecks, type RunFact } from './featurechecks.js';
 

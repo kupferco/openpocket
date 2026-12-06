@@ -1636,6 +1636,22 @@ CREATE TABLE IF NOT EXISTS task_files (
   PRIMARY KEY (task_id, path)
 );
 CREATE INDEX IF NOT EXISTS task_files_live ON task_files (task_id) WHERE released_at IS NULL;
+-- OP #756 (plan #752, part 1): the conflict engine keys every file row by org and project, filled from the task by a trigger
+-- (a test checks it). It reads WHERE org_id AND project_id, so a verdict never mixes projects.
+ALTER TABLE task_files ADD COLUMN IF NOT EXISTS org_id BIGINT;
+ALTER TABLE task_files ADD COLUMN IF NOT EXISTS project_id BIGINT;
+CREATE OR REPLACE FUNCTION fill_task_files_scope() RETURNS trigger AS $fn$
+BEGIN
+  IF NEW.org_id IS NULL OR NEW.project_id IS NULL THEN
+    SELECT t.org_id, t.project_id INTO NEW.org_id, NEW.project_id FROM tasks t WHERE t.id = NEW.task_id;
+  END IF;
+  RETURN NEW;
+END
+$fn$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS task_files_scope_trg ON task_files;
+CREATE TRIGGER task_files_scope_trg BEFORE INSERT ON task_files FOR EACH ROW EXECUTE FUNCTION fill_task_files_scope();
+UPDATE task_files f SET org_id = t.org_id, project_id = t.project_id FROM tasks t WHERE t.id = f.task_id AND (f.org_id IS NULL OR f.project_id IS NULL);
+CREATE INDEX IF NOT EXISTS task_files_by_project ON task_files (org_id, project_id) WHERE released_at IS NULL;
 -- OP #635: when a file was declared (kept when the same file is edited later), so "declared before editing" can be measured.
 ALTER TABLE task_files ADD COLUMN IF NOT EXISTS declared_at TIMESTAMPTZ;
 -- The numbers of the other tasks a task shares files with right now (the board chip), and each overlap once, when it first appeared.
