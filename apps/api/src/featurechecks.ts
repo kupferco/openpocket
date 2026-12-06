@@ -47,7 +47,7 @@ export interface RunFact { id?: number; name: string; path?: string; workflowId?
 
 export interface FeatureChecksView {
   state: ChecksState;
-  /** Short chip text: Not run / Running / Passed / Failed. */
+  /** Short chip text: Runs once when ready / Running / Passed / Failed. */
   text: string;
   /** One plain sentence for the tooltip and the page. */
   detail: string;
@@ -89,7 +89,7 @@ export function checksView(state: ChecksState, url: string | null, failedJob: st
     case 'running': return { state, text: 'Running', detail: 'Checks are running on the latest commit of the feature.', url, failedJob: null };
     case 'passed': return { state, text: 'Passed', detail: 'Checks passed on the latest commit of the feature.', url, failedJob: null };
     case 'failed': return { state, text: 'Failed', detail: failedJob ? `${failedJob} on the latest commit of the feature.` : 'Checks failed on the latest commit of the feature.', url, failedJob };
-    case 'none': return { state, text: 'Not run', detail: 'No checks ran on the latest commit of the feature, so there is nothing to wait for.', url: null, failedJob: null };
+    case 'none': return { state, text: 'Runs once when the feature is ready to go out', detail: 'Main is merged into the feature first, then the full checks run once on the result. Approving tasks into the feature runs nothing.', url: null, failedJob: null };
     default: return { state: 'unknown', text: 'Checking…', detail: 'Reading the checks from GitHub.', url: null, failedJob: null };
   }
 }

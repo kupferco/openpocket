@@ -17,7 +17,7 @@ export interface PreviewPlaceInput {
 
 export interface PreviewPlace {
   where: PreviewChoice;
-  /** Plain sentence for the box: "On Dani Mac Air" / "In the cloud" / the unavailable reason. */
+  /** Plain sentence for the box: "On Office Mac Air" / "In the cloud" / the unavailable reason. */
   text: string;
   /** The machine the preview is on is offline, asleep or disabled. */
   unavailable: boolean;

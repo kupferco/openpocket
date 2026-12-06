@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { branchDeploys, cloudStep, previewPlace } from './previewplace.js';
 
-const mac = { machineKey: 'machine:3', machineLabel: 'Dani Mac Air' };
+const mac = { machineKey: 'machine:3', machineLabel: 'Office Mac Air' };
 
 test('workflow_dispatch on release/* or any other branch deploys nothing', () => {
   for (const branch of ['release/51-optimizing-ai-and-actions-usage', 'feat/x', 'wip/a', 'drafts/b', 'anything']) {
@@ -32,7 +32,7 @@ test('a preview on a local machine creates no cloud deploy', () => {
 
 test('an unavailable machine says so and offers the cloud, still without a cloud deploy', () => {
   const p = previewPlace({ choice: 'machine', ...mac, machineStatus: 'offline' });
-  assert.equal(p.text, 'Your preview is on Dani Mac Air, which is offline');
+  assert.equal(p.text, 'Your preview is on Office Mac Air, which is offline');
   assert.equal(p.offerCloud, true);
   assert.equal(p.cloudDeploy, false);
   assert.match(previewPlace({ choice: null, ...mac, machineStatus: 'asleep' }).text, /asleep/);
