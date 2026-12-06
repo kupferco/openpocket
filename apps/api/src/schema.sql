@@ -1738,7 +1738,10 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS previous_repos TEXT[] NOT NULL DEF
 
 -- Runs with (OP #672): one machine and one agent per feature. Machine: github | cloud | machine:<id>.
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_machine TEXT;
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS preview_choice TEXT;
 ALTER TABLE releases ADD COLUMN IF NOT EXISTS runs_agent TEXT;
+-- OP #763: where a task's preview lives, chosen by the owner: cloud or machine (null follows the machine that serves the project).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS preview_place_choice TEXT CHECK (preview_place_choice IN ('cloud','machine'));
 
 -- OP #721 (plan #710 part 2): one coding session per feature on an owner's machine, resumed for every task in it.
 -- A cache: deleting a row only costs one cold start. The session itself stays in the CLI's own store on that machine.

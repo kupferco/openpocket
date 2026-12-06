@@ -4210,6 +4210,17 @@ export async function requestGithubPreview(taskId: number): Promise<string> {
   return 'The preview is being built on GitHub. I will tell you when it is ready.';
 }
 
+// OP #763: the owner moved the preview back to the machine. The override label comes off; the pipeline reads that label event as
+// "delete this preview's cloud service and database" (the `preview-cleanup` job), and builds nothing while a machine serves the project.
+export async function dropGithubPreview(taskId: number): Promise<string> {
+  const { task, project } = await loadTask(taskId);
+  if (config.isPreview) return 'The preview is not built here: this is a test copy of OpenPocket.';
+  const pr = await github.findPull(repoOf(project), task.branch);
+  if (pr && pr.state === 'open') await github.removePullLabel(repoOf(project), pr.number, GITHUB_PREVIEW_LABEL).catch(() => false);
+  await updateTask(task.id, { previewHostNote: null, lastNote: 'Preview moved back to the machine; the cloud preview is being deleted' });
+  return 'The cloud preview is being deleted. The preview is on the machine again.';
+}
+
 // Re-runs the failed production deploy of a merged task (the failed jobs, or the whole run when it
 // never started). Same run, new attempt; the sweep then shows Deploying and Live or failed again.
 export async function rerunProdDeploy(task: Task): Promise<string> {

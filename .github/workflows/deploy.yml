@@ -3,8 +3,8 @@
 #   main            → production, then main is merged into staging (unless
 #                     the project's staging sync is off in OpenPocket)
 #   staging         → staging (alpha testers)
-#   any other branch→ viber-staging (the owner's own look, from a phone; the
-#                     Cloud Run service is viber-preview)
+#   any other branch→ nowhere (OP #763). Checks may run; nothing is deployed. A
+#                     preview exists only when the owner chose cloud for it.
 #   OpenPocket's pull requests (feat/*) → their own preview, viber-preview-<task
 #                     number>, with its own seeded test database; both are
 #                     deleted when the pull request closes
@@ -55,8 +55,11 @@ permissions:
 # the older run (its jobs end "cancelled" after a second, with no log); pushes to main, staging and every other event keep
 # a group of their own, so nothing there is ever cancelled by this line (the jobs below keep their own groups).
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # OP #763: a label event that starts nothing (any label but op-preview on `labeled`, any but op-light on `unlabeled`: every job
+  # of that run is skipped) gets a group of its own. Before, it joined the pull request's group and cancelled the real checks run,
+  # leaving a run with every job skipped and no checks at all (seen on a pull request into a feature branch).
+  group: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') && format('deploy-pr-{0}', github.event.pull_request.number) || format('deploy-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'op-preview') && !(github.event.action == 'unlabeled' && github.event.label.name != 'op-light') }}
 
 jobs:
   # The unit tests (typecheck, the tests the change needs, build). The `check` job below is the required check on pull
@@ -582,14 +585,15 @@ jobs:
     needs: check
     # Not on pull requests; runs when the check passed or was not needed.
     # OpenPocket's feat/* branches get their own preview from the pull request
-    # (the preview job below), not the shared viber-staging.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event.inputs.merge_group_base == '' && !startsWith(github.ref_name, 'feat/') && needs.check.result == 'success' && needs.check.outputs.verified == 'true' }}
+    # (the preview job below). OP #763: deploys go only to production (main) and staging (staging); any other branch,
+    # a manual workflow_dispatch on release/* included, deploys nothing (apps/api/src/previewplace.ts `branchDeploys`).
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'schedule' && github.event.inputs.merge_group_base == '' && (github.ref_name == 'main' || github.ref_name == 'staging') && needs.check.result == 'success' && needs.check.outputs.verified == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
-    environment: ${{ github.ref_name == 'main' && (vars.OPENPOCKET_PROD_ENVIRONMENT || 'production') || github.ref_name == 'staging' && 'staging' || 'viber-staging' }}
+    environment: ${{ github.ref_name == 'main' && (vars.OPENPOCKET_PROD_ENVIRONMENT || 'production') || 'staging' }}
     # One production deploy per project at a time (cancel-in-progress is false for
     # main): the next one waits and builds the latest main when it starts. A newer queued run replaces an
     # older queued one; staging and production finish what they started.
@@ -598,12 +602,12 @@ jobs:
     # production, the "production" environment's required reviewer is the
     # approval gate.
     concurrency:
-      group: ${{ github.ref_name == 'main' && 'deploy-production' || github.ref_name == 'staging' && 'deploy-staging' || format('deploy-branch-{0}', github.ref_name) }}
-      cancel-in-progress: ${{ github.ref_name != 'main' && github.ref_name != 'staging' }}
+      group: ${{ github.ref_name == 'main' && 'deploy-production' || 'deploy-staging' }}
+      cancel-in-progress: false
     outputs:
       outcome: ${{ steps.changes.outputs.outcome }}
     env:
-      OPENPOCKET_ENV: ${{ github.ref_name == 'main' && 'production' || github.ref_name == 'staging' && 'staging' || 'viber-staging' }}
+      OPENPOCKET_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       # Same variables the pipeline has always used (set by deploy:ci or
       # deploy:ci-setup). If they are missing, deploying is skipped with a
       # message instead of failing.
@@ -871,7 +875,8 @@ jobs:
   # Closed or merged: delete the preview service and its database.
   preview-cleanup:
     # OP #718: only after a preview existed (the op-preview label); a task that never had one bills no minute here.
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'op-preview') }}
+    # OP #763: also when the owner moves the preview back to the machine (the op-github-preview label comes off, preview still labelled).
+    if: ${{ github.event_name == 'pull_request' && (github.event.action == 'closed' || (github.event.action == 'unlabeled' && github.event.label.name == 'op-github-preview')) && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'op-preview') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

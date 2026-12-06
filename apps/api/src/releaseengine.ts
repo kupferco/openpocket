@@ -412,6 +412,10 @@ export async function goOut(releaseId: number, actor: Actor, deps: EngineDeps, r
   if (r.prodState !== 'checking') {
     const brought = await bringIn(r, project, actor, deps, reason);
     if (brought.kind === 'conflict') return fail(brought.line, true);
+    if (brought.kind === 'merged') {
+      await markWaitingForChecks(r, actor.userId, reason, brought.line);
+      return { ok: true, queued: true };
+    }
     const prep = await prepareFullCheck(r, project, actor, deps);
     if (prep) return fail(prep.message, true);
   }
