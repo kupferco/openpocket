@@ -196,7 +196,7 @@ Answer: Yes. Hold the later task while an earlier task of the same feature is ac
 Context: guessing costs an AI call per task and is often wrong; it only helps for the first minute of a task.
 Assumed: Yes. Declared, edited and PR files only; prediction is a later, separate optimisation.
 Type: technical
-Answer: _open_
+Answer: Yes. Declared, edited and PR files only; prediction is a later, separate optimisation.
 
 ### Q3. When a running task reported no files, should it block nothing (unknown means free)?
 Context: a task with no report can still conflict, but holding others for a guess would stall the board.
