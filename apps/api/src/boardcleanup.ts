@@ -168,24 +168,6 @@ export async function deleteEmptyFeatures(): Promise<string[]> {
   return out;
 }
 
-/**
- * OP #775: one truth for feature state. A `closed` feature that still has a task that is not gone (not started, running, waiting,
- * or merged into it) was closed wrongly: it opens again, so the Archive never labels live work Closed.
- */
-export async function reopenWronglyClosedFeatures(): Promise<string[]> {
-  const { rows } = await pool.query(
-    `UPDATE releases r SET state = 'open', updated_at = now()
-      WHERE r.state = 'closed'
-        AND (EXISTS (SELECT 1 FROM release_tasks rt JOIN tasks t ON t.id = rt.task_id
-                      WHERE rt.release_id = r.id
-                        AND NOT ((t.state = 'closed' OR t.archive_override = 'archived') AND t.state <> 'merged' AND rt.state <> 'in_feature'))
-          OR EXISTS (SELECT 1 FROM tasks t WHERE t.release_id = r.id
-                      AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.task_id = t.id)
-                      AND NOT ((t.state = 'closed' OR t.archive_override = 'archived') AND t.state <> 'merged')))
-      RETURNING r.title`);
-  return rows.map((r) => r.title as string);
-}
-
 /** The sweep step: features with only closed tasks close, closed tasks leave, features left with nothing are deleted. */
 export async function sweepStaleAndEmpty(): Promise<string[]> {
   const reopened = await reopenWronglyClosedFeatures();
