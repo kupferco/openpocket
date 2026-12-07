@@ -177,6 +177,13 @@ export function previousStage(r: Rules, current: string): string | null {
 export const taskIsGone = (t: { state: string; archiveOverride?: string | null }, rt?: ReleaseTaskState): boolean =>
   (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && rt !== 'in_feature';
 
+/** One task of a feature, from either link (`release_tasks`, or only `tasks.release_id`: `place` is null then). */
+export interface FeatureTaskFact { state: string; archiveOverride?: string | null; place: ReleaseTaskState | null }
+
+/** OP #778: a feature is finished without shipping only when it has tasks and every one, through both links, is gone (closed or archived, never merged). */
+export const featureIsFinished = (tasks: FeatureTaskFact[]): boolean =>
+  tasks.length > 0 && tasks.every((t) => taskIsGone(t, t.place ?? undefined));
+
 /** Next is held while tasks wait for a decision. Rejected, taken-out and gone (closed, archived) tasks never block it. */
 export function nextHeldBy(tasks: { state: ReleaseTaskState; gone?: boolean }[]): string | null {
   tasks = tasks.filter((t) => !t.gone);
