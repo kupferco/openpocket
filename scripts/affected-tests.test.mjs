@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { affectedTests, buildGraph, testFiles, ROOT, byWorkspace } from './affected-tests.mjs';
-import { ALWAYS_RUN, SCANNING_PATTERNS } from './always-run-tests.mjs';
+import { ALWAYS_RUN, isScanningTest } from './always-run-tests.mjs';
 
 // A small repo: a imports b, c.test.ts only names schema.sql as text, guard.test.ts is always-run.
 function fixture() {
@@ -24,7 +24,7 @@ function fixture() {
   put('apps/api/src/i.test.ts', 'x\n');
   put('apps/api/src/j.test.ts', 'x\n');
   put('apps/api/src/k.test.ts', 'x\n');
-  put('apps/api/src/legacy.test.ts', 'x\n');
+  put('apps/api/src/legacy.test.ts', "readdirSync('.');\n");
   put('apps/web/src/w.test.ts', 'x\n');
   return root;
 }
@@ -77,14 +77,14 @@ test('groups a selection per workspace with package-relative paths', () => {
   assert.deepEqual(byWorkspace(r)['@openpocket/api'].includes('src/d.test.ts'), true);
 });
 
-// OP #637 Q7: the guards are one list, and a new test that scans files must join it.
-test('every test file that scans the repo is in the always-run list', () => {
-  const missing = [];
-  for (const { file } of testFiles(ROOT)) {
-    const src = readFileSync(join(ROOT, file), 'utf8');
-    if (SCANNING_PATTERNS.some((p) => p.test(src)) && !ALWAYS_RUN.includes(file)) missing.push(file);
-  }
-  assert.deepEqual(missing, [], `Add these to scripts/always-run-tests.mjs: ${missing.join(', ')}`);
+// OP #778: a test that scans the repo is always-run by detection, not by a hand-kept list.
+test('every test file that scans the repo is selected for any change', () => {
+  const r = affectedTests(['docs/x.md'], ROOT);
+  const missing = testFiles(ROOT).map((t) => t.file)
+    .filter((f) => isScanningTest(readFileSync(join(ROOT, f), 'utf8')) && !r.tests.includes(f));
+  assert.deepEqual(missing, []);
+  const fx = affectedTests(['docs/x.md'], fixture());
+  assert.ok(fx.tests.includes('apps/api/src/legacy.test.ts'));
 });
 
 test('every always-run file exists', () => {
