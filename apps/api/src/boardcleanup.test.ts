@@ -37,6 +37,14 @@ test('boardGroup: a closed or archived task is never in Needs action', () => {
   assert.equal(boardGroup(ready, { state: 'pr_open', archiveOverride: null }), 'Needs action');
 });
 
+test('OP #775: a not-started task is in the Backlog, not Needs action; its feature is Backlog and never Closed', () => {
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never, { state: 'backlog' }), 'Backlog');
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never), 'Backlog');
+  assert.equal(featureIsBacklog({ tasksTotal: 1, notStarted: 1 }), true);
+  const b = bucketFeatures([{ title: 'F1', state: 'open', tasksTotal: 1, notStarted: 1 }, { title: 'F2', state: 'open', tasksTotal: 2, notStarted: 1 }]);
+  assert.deepEqual(b, { live: [], backlog: ['F1'], active: ['F2'] });
+});
+
 test('parked tasks go back to where they were, never-started ones stay not started', () => {
   const p = planCleanup([], [t(1, { backlogPrevState: 'pr_open' }), t(2), t(3, { releaseId: null }), t(4, { state: 'working' })]);
   assert.deepEqual(p.restoreParked.map((x) => x.id), [1]);

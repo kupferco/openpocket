@@ -1,6 +1,7 @@
 // One framework-level reconcile for the board (OP #734, after OP #733). Idempotent: a second run finds nothing to do.
 //  1. Tasks parked in the old Backlog (`backlog_prev_state` set) go back to the stage they came from: no task is "in the Backlog" any more.
-//  2. A task that never started keeps the state `backlog`, which now means "not started": it shows in Needs action, and its FEATURE is
+//  2. A task that never started keeps the state `backlog`, which now means "not started": it is NOT in Needs action (OP #775: it belongs to the Backlog and comes
+//     back to Needs action only when started), and its FEATURE is
 //     Backlog when every task in it has not started (`featureIsBacklog`). Such a task without a feature gets one (`featureFor`).
 //  3. Open (and, OP #775, closed) features with no task at all (not even a closed one) are deleted. Features with any task, and live or going-out ones, stay.
 import { pool } from './db.js';
