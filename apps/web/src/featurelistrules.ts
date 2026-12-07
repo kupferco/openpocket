@@ -36,6 +36,8 @@ const DEPLOY_PROD = ['checking', 'deploying', 'approval', 'schema'];
  * A closed feature with no recent time is archived too: closed is finished.
  */
 export function featureArchived(f: FeatureListInput, now = Date.now()): boolean {
+  // OP #775: only a finished feature (Live or Closed) is ever in the Archive; an open one is never labelled Closed.
+  if (f.state !== 'live' && f.state !== 'closed') return false;
   if (f.archiveOverride === 'archived') return true;
   if (f.archiveOverride === 'active') return false;
   if (f.state === 'closed') return true; // OP #764: closed without going live goes to the Archive at once, labelled Closed

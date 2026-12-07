@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planCleanup, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
+import { boardGroup } from './status.js';
 import { featureIsBacklog } from './taskrules.js';
 
 const f = (id: number, tasks: number, state = 'open'): CleanupFeature => ({ id, title: `F${id}`, state, tasks });
@@ -12,6 +13,28 @@ const t = (id: number, o: Partial<CleanupTask> = {}): CleanupTask => ({ id, titl
 test('only open features with no task at all are deleted; live, going out and any with tasks stay', () => {
   const p = planCleanup([f(1, 0), f(2, 3), f(3, 0, 'live'), f(4, 0, 'going_out'), f(5, 1), f(6, 0)], []);
   assert.deepEqual(p.deleteFeatures.map((x) => x.id), [1, 6]);
+});
+
+// OP #775
+test('a closed feature with no task by either link is deleted too (the Archive "Closed · No tasks yet" rows)', () => {
+  const p = planCleanup([f(1, 0, 'closed'), f(2, 1, 'closed'), f(3, 0, 'live')], []);
+  assert.deepEqual(p.deleteFeatures.map((x) => x.id), [1]);
+});
+
+test('the sweep reopens wrongly closed features, counts both task links and deletes closed empties', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  assert.match(s, /reopenWronglyClosedFeatures\(\);\n\s*const closed = await closeFinishedFeatures/);
+  assert.match(s, /r\.state IN \('open', 'closed'\) AND NOT \$\{HAS_TASK_LINK\}/);
+  assert.match(s, /HAS_TASK_LINK = .*release_tasks.*tasks t WHERE t\.release_id/);
+});
+
+test('boardGroup: a closed or archived task is never in Needs action', () => {
+  const ready = { key: 'ready', waiting: null } as never;
+  assert.equal(boardGroup(ready), 'Needs action');
+  assert.equal(boardGroup(ready, { state: 'pr_open', archiveOverride: 'archived' }), 'Closed');
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never, { state: 'closed' }), 'Closed');
+  assert.equal(boardGroup(ready, { state: 'pr_open', archiveOverride: null }), 'Needs action');
 });
 
 test('parked tasks go back to where they were, never-started ones stay not started', () => {
@@ -36,7 +59,7 @@ test('the reconcile runs at start, under the backfill lock, and never deletes a 
   assert.match(readFileSync(join(here, 'index.ts'), 'utf8'), /await reconcileBoard\(/);
   const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
   assert.match(s, /withBackfillLock/);
-  assert.match(s, /f\.state === 'open' && f\.tasks === 0/);
+  assert.match(s, /f\.state === 'open' \|\| f\.state === 'closed'\) && f\.tasks === 0/);
 });
 
 import { bucketFeatures } from './boardcleanup.js';

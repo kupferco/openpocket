@@ -537,7 +537,9 @@ export function markLiveBlocker(t: { state: string; prodState: string | null }):
 // The board group a task sits in. One rule for the web tabs and the MCP listing: In progress is only a live run
 // or running checks; Awaiting, Backlog and Queued/Deploying for prod have their own groups; owner action is Needs action.
 export type BoardGroup = 'Needs action' | 'In progress' | 'Going live' | 'Awaiting' | 'Paused' | 'Live' | 'Closed';
-export function boardGroup(s: TaskStatus): BoardGroup {
+export function boardGroup(s: TaskStatus, t?: { state?: string; archiveOverride?: string | null }): BoardGroup {
+  // OP #775: a closed or archived task is out of every active list, whatever its last status said.
+  if (t && (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged') return 'Closed';
   switch (s.key) {
     case 'closed': case 'done': return 'Closed';
     case 'awaiting': return 'Awaiting';
