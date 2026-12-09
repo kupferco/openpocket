@@ -5,14 +5,14 @@
 //
 // The graph: a test is affected when it imports a changed file, directly or through other files, or when its text
 // names a changed file as a path (`new URL('./schema.sql', import.meta.url)`, `join(root, 'docs/x.md')`), which is
-// how most of this repo's file-reading tests depend on what they do not import. The ALWAYS_RUN list (one file) is
-// added every time. Anything unknown fails open to every test: a missing file list, a changed lockfile, a workflow,
+// how most of this repo's file-reading tests depend on what they do not import. The ALWAYS_RUN list plus every test that
+// scans the repo (found by reading it) is added every time. Anything unknown fails open to every test: a missing file list, a changed lockfile, a workflow,
 // a file outside the packages that nothing names, or a selection that is most of the suite anyway.
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { ALWAYS_RUN } from './always-run-tests.mjs';
+import { ALWAYS_RUN, isScanningTest } from './always-run-tests.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(HERE, '..');
@@ -117,6 +117,7 @@ export function affectedTests(changed, root = ROOT, graph = buildGraph(root)) {
   while (queue.length) for (const p of rev.get(queue.pop()) ?? []) if (!seen.has(p)) { seen.add(p); queue.push(p); }
   const chosen = new Set(tests.filter((t) => seen.has(t.file)).map((t) => t.file));
   for (const g of ALWAYS_RUN) if (tests.some((t) => t.file === g)) chosen.add(g);
+  for (const t of tests) if (isScanningTest(readFileSync(join(root, t.file), 'utf8'))) chosen.add(t.file);
   const out = tests.filter((t) => chosen.has(t.file)).map((t) => t.file);
   if (out.length > tests.length * FAN_OUT_LIMIT) return all(`${out.length} of ${tests.length} tests are affected`);
   return { mode: 'selected', reason: `${list.length} changed file${list.length === 1 ? '' : 's'}`, total: tests.length, selected: out.length, tests: out };

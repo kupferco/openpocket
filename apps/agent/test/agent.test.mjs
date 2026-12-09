@@ -451,6 +451,9 @@ test('a locked mirror config is recognised so git is retried', async () => {
   const { isConfigLockError } = await import('../openpocket-agent.mjs');
   assert.ok(isConfigLockError({ stderr: "error: could not lock config file /m.git/config: File exists\nfatal: unable to write upstream branch configuration" }));
   assert.ok(!isConfigLockError(new Error('rejected: non-fast-forward')));
+  const { isRefLockError } = await import('../openpocket-agent.mjs');
+  assert.ok(isRefLockError({ stderr: "error: cannot lock ref 'refs/remotes/origin/release/68-x': is at aaa but expected bbb" }));
+  assert.ok(!isRefLockError(new Error('rejected: non-fast-forward')));
 });
 
 test('the switcher carries the old per-project number so old ?task= links still resolve', () => {
@@ -714,6 +717,14 @@ test('OP #697: a failed push comes back as an error with git\'s reason', async (
   const r = await pushAgent().push(pushJob, { dir: f.dir, startBranchHead: f.start });
   assert.equal(r.pushed, false);
   assert.match(r.error, /403|rejected|denied/i);
+});
+
+test('the agent follows a moved OpenPocket address, but only to another plain https origin (OP #726)', async () => {
+  const { followServerUrl } = await import('../openpocket-agent.mjs');
+  assert.equal(followServerUrl('https://old.run.app', 'https://app.openpocket.cloud'), 'https://app.openpocket.cloud');
+  assert.equal(followServerUrl('https://old.run.app/', 'https://app.openpocket.cloud/'), 'https://app.openpocket.cloud');
+  assert.equal(followServerUrl('https://app.openpocket.cloud', 'https://app.openpocket.cloud'), null);
+  for (const bad of [undefined, '', 'http://evil.test', 'https://u:p@evil.test', 'https://evil.test/path', 'https://evil.test/?a=1', 'not a url']) assert.equal(followServerUrl('https://old.run.app', bad), null, String(bad));
 });
 
 test('feature session: resume goes to the CLI, a fresh session carries the seed, a resumed one the header (OP #721)', () => {

@@ -36,8 +36,19 @@ export function removalRefusal(actor: OrgRole, target: string, activeOwners: num
 export function cleanProjectCode(v: unknown): string {
   const c = typeof v === 'string' ? v.trim().toUpperCase() : '';
   if (!/^[A-Z][A-Z0-9]{1,7}$/.test(c)) throw new Error('A project code is 2 to 8 letters or digits and starts with a letter, like BFA.');
+  if (isReservedCode(c)) throw new Error(reservedCodeMessage(c));
   return c;
 }
+
+// OP #726: a project's preview address is `<code>.<preview domain>` and the app itself lives on `app.` of the same domain, so
+// names that are, or may become, the app's own or another service's address can never be a code. Lowercase; compared case-insensitively.
+export const RESERVED_PROJECT_CODES: readonly string[] = [
+  'app', 'www', 'api', 'mail', 'admin', 'auth', 'login', 'signup', 'static', 'assets', 'cdn', 'docs', 'help', 'status', 'site',
+  'web', 'blog', 'smtp', 'imap', 'ftp', 'dev', 'staging', 'stage', 'test', 'preview', 'hooks', 'mcp', 'oauth', 'cloud', 'root',
+  'ns', 'ns1', 'ns2', 'mx', 'vpn', 'git', 'internal', 'support', 'billing', 'account', 'accounts', 'dashboard', 'console',
+];
+export const isReservedCode = (code: string): boolean => RESERVED_PROJECT_CODES.includes(code.trim().toLowerCase());
+export const reservedCodeMessage = (code: string): string => `The task code ${code.toUpperCase()} is kept for OpenPocket's own addresses. Pick another one.`;
 
 // The one message for a task code another project of the org already has (settings, Create project, first run, add_project).
 export const codeClashMessage = (code: string): string => `The task code ${code} is already used by another project in this organisation. Pick another one.`;

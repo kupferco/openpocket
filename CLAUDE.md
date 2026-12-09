@@ -93,6 +93,19 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   defaults (deadlines in minutes, risk limit, autopilot choices, durable train, `notify_live` per user, default off); a missing or invalid value falls back to the
   default and logs. Risk limit, autopilot and the train switch are read and written through it but still stored in their old project columns. Nothing reads the
   deadlines or `notify_live` yet; settings change how long or how much, never which transition exists.
+- **One instance, converted from single to multi in place** (OP #725, part 1 of plan #690; `conversion.ts` pure rules, `conversionstore.ts`, `convert-cli.ts`, `docs/convert-to-multi.md`).
+  Starting a single database with `OPENPOCKET_MODE=multi` and `OWNER_GITHUB_LOGIN` converts it once at boot (`db.ts` `assertDatabaseMode`), in one transaction: mode row `multi` plus an
+  `instance_settings` `conversion` row (`converting`), checked inside the transaction (user 1 owns an org, every owned row is user 1's and has an org) and rolled back on any problem. Without the login or with other users it refuses and
+  changes nothing. The claim (`pgAppStore.upsertUser`): the first GitHub sign-in whose login is `OWNER_GITHUB_LOGIN` (and numeric id `OWNER_GITHUB_ID` when set) takes user 1 and stores `github_id`; everyone else is a new user.
+  After the claim the web password login is off (`/api/login` answers 403); `convert-cli recover` opens it for 30 minutes. Before the claim `convert-cli revert` goes back to single; after it only the backup. `convert-cli dry-run --copy`
+  runs everything on a database copy and rolls back. Per-user coding key and ntfy topic were already the multi-mode rule; the instance values stay refused there and are not carried over (the owner sets both after signing in).
+- **Owners on features and tasks** (OP #750; `owners.ts` pure rules shared by API and web, `repos/owners.ts`, tests in `owners.test.ts`). The owner is the user who created it
+  (`tasks.created_by_user_id`, `releases.created_by_user_id`; old rows were backfilled to the project's user, user 1 on a converted instance). A task made without a feature gets one made by the same user,
+  so they match; a colleague who adds a task to someone's feature owns that task, the feature stays with its creator. `owner` rides on `taskExtras` and `FeatureView`. Shown (avatar, name) in an Owner column
+  after Project, on cards, the task window and the feature page, only when more than one person owns something, so a one-person instance looks as before. Owner filter in the top bar (All, Mine, one person),
+  remembered per user in this browser; the default is Mine for people who are not org owner/admin. The one permission rule is `mayActOnOwned`: org owner/admin and project admin act on anything, a contributor only on
+  their own (rows with no owner stay open), viewer and QA never; it guards approve, reject and take out of a task, deleting a feature (`featureapi.ts` `needOwn`), and close and archive of a task (`scope.ts` `ownOnly`). Everyone can still comment.
+  Notifications go to the task's owner, or the feature's (`announce` `ownerUserId`), else the project's user. Not here: the MCP tools' own guards beyond these shared functions, archiving a feature.
 - **Organisations own everything** (OP #438, part 1 of plan #434; `orgs.ts`, `permissions.ts`, end of `schema.sql`). The owning unit is the org
   (never "tenant"; a workspace is a grouping inside an org, see the next entry). Every user always has one, made by a trigger on `users` (solo user = org of one, owner); `org_id` sits on projects
   and every owned table, filled by trigger from `user_id` and checked by a test. `user_id` still means "who did it". Projects are unique per
@@ -152,6 +165,7 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   `drain` processes saved deliveries per repo, one at a time in arrival order (a retry pause holds back later ones of that repo); failures retry 3 times (10 s, 30 s, 2 min), then
   `failed`. Startup and a 1-minute timer pick up unprocessed or abandoned (5 min claim) rows; a failed delivery redelivered by hand queues again. `handleGithubDelivery`'s own
   `webhook_deliveries` claim stays. Ping and preview are answered inline as before. Cloud Run CPU is throttled after a reply, so the 1-minute timer and the sweep remain the net.
+- **Sign-up limits, kill switch and health** (OP #727, part 3 of plan #690; `userlimits.ts`, `userlimitsdb.ts`, `health.ts`, `healthwire.ts`, `signupview.ts`, `docs/limits-and-monitoring.md`). Limits resolve defaults, instance, org (`user_limits:org:<id>`), user; first numbers 2 runs, 20 tasks a day, 5 projects, 2 warm preview versions per user (`warmRoomFor` in `previewslots.ts`), 10 sign-ups an hour per address (429 on `/signup`, `/auth/github`, `/account/signin`). No `signups_open` flag: Sign up simply has no link until `APP_URL` is set. Kill switch (`KILL_SWITCH=1` or `POST /api/owner/kill-switch`) refuses new tasks, projects and runs, stops nothing. `/healthz/deep` gives 503 with reasons; the sweep step `health alerts` posts to `ALERT_WEBHOOK_URL`. Owner view `GET /api/owner/signups`; only user 1 may change limits for others. Screens are task 5.
 - **Rules are tables** (plan #366 M2, task #420). `lifecycle.ts`: task type, state, event -> next state(s), owner ask, deadline setting keys,
   read by XState through `move()`; diagram in `docs/plans/366-central-task-rules-audit/lifecycle-diagram.md` (`npm run lifecycle:diagram -w @openpocket/api`).
   `transition.ts` / `repos/tasks.ts` `guardState`: every state write is judged; unlisted moves are bugs (`lifecycle_bugs`), refused only when the
@@ -889,6 +903,14 @@ When the brief says `OpenPocket-Task-Type: diagnosis`, find out what is wrong an
 - `findings.md` has the sections Summary (two plain sentences), Timeline, Root cause (ending with `Confidence: confirmed|likely|guess`), Could not confirm, Suggested fixes (numbered, `(size: small, risk: low, kind: preview)`), Ruled out. Redact secrets and personal data.
 - Merging a diagnosis keeps the document on main; nothing deploys.
 
+### Project memory
+
+`.openpocket/memory.md` is the project's curated map (architecture, glossary, gotchas, file index). Read it first.
+
+- Only a memory refresh task (brief says `OpenPocket-Task-Type: memory`) may change it, and it may write only `.openpocket/memory.md` and `.openpocket/memory/`. Any other changed file fails the run ("Memory task changed app files") and nothing is pushed.
+- Any other task never edits it. If it was wrong or missing something, add one line `OpenPocket-Memory: <what is wrong>` to your final answer.
+- Keep it under about 4,000 tokens; mark each item that points at a file with `source: <repo path>`; never put secrets or an earlier task's conversation in it.
+
 
 ## Telling OpenPocket about previews and deploys
 
@@ -909,8 +931,8 @@ The step skips when the secrets are unset and never fails the job:
   run: |
     [ -n "$OPENPOCKET_URL" ] && [ -n "$OPENPOCKET_HOOK_SECRET" ] || { echo "OpenPocket secrets not set; skipping."; exit 0; }
     jq -n --arg repo "${{ github.repository }}" --arg branch "$BRANCH" --arg url "<preview url>" --arg sha "${{ github.event.pull_request.head.sha || github.sha }}" '{repo:$repo,branch:$branch,url:$url,sha:$sha}' |
-      curl -sS -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
-        -H "Content-Type: application/json" --data-binary @- || true
+      curl -sS --retry 3 --retry-all-errors --connect-timeout 5 -m 20 -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+        -H "Content-Type: application/json" --data-binary @- || echo "::warning::Could not tell OpenPocket the preview is ready. Re-run this job to send it again."
 # after the production deploy, on success and on failure
 - name: Report deploy to OpenPocket
   if: always()

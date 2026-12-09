@@ -1,17 +1,25 @@
 // The shared task table's parameters (OP #684). Whoever renders the table passes its filter chips, its columns and its rows;
 // nothing about them is fixed inside the component. The defaults are the main Tasks list's. Pure, so tests can read them.
+import type { Owner } from '../../api/src/owners';
 import { STAGE_CHIPS } from './tasks';
 import { FEATURE_LIST_CHIPS } from './featurelistrules';
 
 export interface TableChip { key: string; label: string }
-export type ColumnKey = 'select' | 'task' | 'project' | 'feature' | 'stage' | 'status' | 'updated' | 'where' | 'type' | 'links'
+export type ColumnKey = 'select' | 'task' | 'owner' | 'project' | 'feature' | 'stage' | 'status' | 'updated' | 'where' | 'type' | 'links'
   | 'featureTitle' | 'progress' | 'checks';
 
 /** Header text and class of every column the table can show. */
 export const COLUMN_HEAD: Record<ColumnKey, { label: string; cls?: string }> = {
-  select: { label: '' }, task: { label: 'Task' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature', cls: 'c-feat' }, stage: { label: 'Stage' }, status: { label: 'Status' },
+  select: { label: '' }, task: { label: 'Task' }, owner: { label: 'Owner', cls: 'c-own' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature', cls: 'c-feat' }, stage: { label: 'Stage' }, status: { label: 'Status' },
   updated: { label: 'Updated' }, where: { label: 'Where' }, type: { label: 'Type', cls: 'c-type' }, links: { label: 'Links' },
   featureTitle: { label: 'Feature' }, progress: { label: 'Progress' }, checks: { label: 'Checks', cls: 'c-checks' },
+};
+
+/** OP #750: the Owner column sits after Project, and only when several people own things (one person: the table is as it was). */
+export const withOwnerColumn = (columns: ColumnKey[], show: boolean): ColumnKey[] => {
+  if (!show || columns.includes('owner')) return columns;
+  const i = columns.indexOf('project');
+  return i < 0 ? columns : [...columns.slice(0, i + 1), 'owner', ...columns.slice(i + 1)];
 };
 
 /** The main Tasks list: the stage chips (every board column, then Live). */
@@ -69,4 +77,4 @@ export const ROW_TYPES: Record<RowType, { chips: TableChip[]; columns: ColumnKey
 };
 
 /** A feature row as the table reads it. */
-export interface FeatureRowData { id: number; ref: string; title: string; projectName: string; stageLabel: string; progress: string; /** OP #744: the checks of the latest commit, null for Live features. */ checks?: { state: string; text: string; detail: string; url: string | null } | null; updatedAt: string; links?: { label: string; href: string }[] }
+export interface FeatureRowData { id: number; ref: string; owner?: Owner | null; title: string; projectName: string; stageLabel: string; progress: string; /** OP #744: the checks of the latest commit, null for Live features. */ checks?: { state: string; text: string; detail: string; url: string | null } | null; updatedAt: string; links?: { label: string; href: string }[] }
