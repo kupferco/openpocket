@@ -777,6 +777,9 @@ about waiting for them before committing:
   tests, build) before your last commit, and fix what they find.
 - Never deploy, never touch production, and never change a deployed
   database.
+- Never write the owner's name, email or real project names in code, tests, docs or comments; use neutral
+  placeholders ('Alex', 'the owner'). Before committing a change that adds or edits test files, run
+  `cd apps/api && npx tsx --test src/scrub.test.ts`.
 - You can post to the pull request with `gh` (the workflow allows pull-requests
   and issues write): `gh pr comment <number> --body-file notes.md` to add a
   comment, `gh pr edit <number> --body-file body.md` to change its description.
