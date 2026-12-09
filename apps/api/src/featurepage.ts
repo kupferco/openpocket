@@ -24,6 +24,8 @@ export interface GoingOutFacts {
   runUrl: string | null;
   /** Names of checks still running, for "running checks". */
   pendingChecks: string[];
+  /** OP #778: the feature went out and its deploy failed; it is back in Building but still says so, with Retry deploy. */
+  deployFailed?: boolean;
 }
 
 export interface GoingOutBox {
@@ -58,7 +60,7 @@ export function goingOutBox(f: GoingOutFacts): GoingOutBox | null {
   if (f.state === 'open' && f.requested && f.ahead) {
     return { kind: 'waiting', dot: 'none', title: 'Waiting its turn', text: `Feature #${f.ahead.number} ${f.ahead.title} is going out first. This one starts when it is live.`, failure: null, actions: ['open_feature'], blockedBy: f.ahead, runUrl: null };
   }
-  if (f.state === 'going_out' && f.prodState === 'failed') {
+  if ((f.state === 'going_out' || (f.deployFailed && f.state === 'open')) && f.prodState === 'failed') {
     const m = minutes(f.startedAt, f.now);
     const when = [f.startedAt ? `Started ${clock(f.startedAt)}` : null, m !== null ? `failed after ${plural(m, 'min')}` : 'failed'].filter(Boolean).join(' · ');
     return { kind: 'failed', dot: 'red', title: 'GitHub · production deploy failed', text: `${when}.`, failure: `${f.failure ?? 'The deploy failed. Open the logs to see why.'} Production is still running the previous version.`, actions: [...run('open_logs'), 'retry_deploy'], blockedBy: null, runUrl: f.runUrl };

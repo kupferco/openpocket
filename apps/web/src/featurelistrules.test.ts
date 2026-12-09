@@ -39,7 +39,7 @@ test('feature list rules: archives 7 days after Live or Closed, never an open on
   assert.equal(featureListStage(f({ state: 'live', updatedAt: ago(8) }), NOW), null);
 });
 test('feature list rules: lets a hand choice win either way', () => {
-  assert.equal(featureArchived(f({ archiveOverride: 'archived' }), NOW), true);
+  assert.equal(featureArchived(f({ state: 'live', archiveOverride: 'archived' }), NOW), true);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(30), archiveOverride: 'active' }), NOW), false);
   assert.equal(featureListStage(f({ state: 'live', updatedAt: ago(30), archiveOverride: 'active' }), NOW), 'live');
 });
@@ -99,4 +99,14 @@ test('OP #764: a feature closed without going live is in the Archive at once; a 
   assert.equal(featureArchived(f({ state: 'closed', updatedAt: ago(0) }), NOW), true);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(1) }), NOW), false);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(8) }), NOW), true);
+});
+
+// OP #775: one truth for feature state.
+test('feature list rules: an open feature is never in the Archive, even when archived by hand, and shows where not-started work belongs', () => {
+  const open = f({ state: 'open', archiveOverride: 'archived', tasksTotal: 1, notStarted: 1 });
+  assert.equal(featureArchived(open, NOW), false);
+  assert.deepEqual(featuresInScope('archive', [open], NOW), []);
+  assert.deepEqual(featuresInScope('backlog', [open], NOW), [open]);
+  assert.equal(featureArchived(f({ state: 'closed' }), NOW), true);
+  assert.equal(featureArchived(f({ state: 'live', archiveOverride: 'archived' }), NOW), true);
 });

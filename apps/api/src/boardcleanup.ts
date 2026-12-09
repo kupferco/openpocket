@@ -1,13 +1,14 @@
 // One framework-level reconcile for the board (OP #734, after OP #733). Idempotent: a second run finds nothing to do.
 //  1. Tasks parked in the old Backlog (`backlog_prev_state` set) go back to the stage they came from: no task is "in the Backlog" any more.
-//  2. A task that never started keeps the state `backlog`, which now means "not started": it shows in Needs action, and its FEATURE is
+//  2. A task that never started keeps the state `backlog`, which now means "not started": it is NOT in Needs action (OP #775: it belongs to the Backlog and comes
+//     back to Needs action only when started), and its FEATURE is
 //     Backlog when every task in it has not started (`featureIsBacklog`). Such a task without a feature gets one (`featureFor`).
-//  3. Open features with no task at all (not even a closed one) are deleted once older than EMPTY_FEATURE_GRACE_HOURS (OP #768). Features with any task, and live or going-out ones, stay.
+//  3. Open (and, OP #775, closed) features with no task at all (not even a closed one) are deleted once older than EMPTY_FEATURE_GRACE_HOURS (OP #768). Features with any task, and live or going-out ones, stay.
 import { pool } from './db.js';
 import { claimParked } from './repos/tasks.js';
-import { featureTaskIdsSql, deleteRelease, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
+import { featureTaskIdsSql, deleteRelease, featureTaskFacts, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
-import { taskIsGone } from './releases.js';
+import { featureIsFinished, taskIsGone } from './releases.js';
 import { featureHasWork, featureIsBacklog } from './taskrules.js';
 import { countReleaseTasks } from './repos/releases.js';
 import { addRound } from './repos/rounds.js';
@@ -30,7 +31,7 @@ export function planCleanup(features: CleanupFeature[], tasks: CleanupTask[], no
   return {
     restoreParked: backlog.filter((t) => !!t.backlogPrevState),
     needFeature: backlog.filter((t) => !t.backlogPrevState && t.releaseId === null),
-    deleteFeatures: features.filter((f) => f.state === 'open' && f.tasks === 0 && emptyFeatureExpired(f.createdAt, now)),
+    deleteFeatures: features.filter((f) => (f.state === 'open' || f.state === 'closed') && f.tasks === 0 && emptyFeatureExpired(f.createdAt, now)),
   };
 }
 
@@ -78,6 +79,7 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
       try { await featureFor(t.id, null, null, deps); report.featuresMade.push(t.title); } catch (err) { console.error(`board cleanup: feature for task ${t.id} failed`, err); }
     }
     // OP #743: closed or archived tasks that never merged leave their feature first, so a feature they emptied is deleted in the same pass.
+    await reopenWronglyClosedFeatures();
     report.detachedTasks = await detachStaleTasks();
     const { rows } = await pool.query(
       `SELECT r.id, r.title, r.state, r.created_at,
@@ -127,23 +129,43 @@ export async function detachClosedTask(taskId: number): Promise<boolean> {
  * `closed`, which the Features Archive shows as Closed. Runs before the tasks are detached, so the feature still knows its tasks.
  */
 export async function closeFinishedFeatures(): Promise<string[]> {
-  const ids = featureTaskIdsSql('r.id');
-  const { rows } = await pool.query(
-    `UPDATE releases r SET state = 'closed', updated_at = now()
-      WHERE r.state = 'open'
-        AND EXISTS (SELECT 1 FROM ${ids} f)
-        AND NOT EXISTS (SELECT 1 FROM ${ids} f JOIN tasks t ON t.id = f.id
-                         LEFT JOIN release_tasks rt ON rt.task_id = t.id AND rt.release_id = r.id
-                         WHERE NOT ((t.state = 'closed' OR t.archive_override = 'archived') AND t.state <> 'merged'
-                                    AND COALESCE(rt.state, '') <> 'in_feature'))
-      RETURNING r.title`);
-  return rows.map((r) => r.title as string);
+  // OP #778: judged on every task of the feature, through `release_tasks` and `tasks.release_id` alike (`featureTaskFacts`).
+  const open = (await pool.query(`SELECT id FROM releases WHERE state = 'open'`)).rows.map((r) => Number(r.id));
+  const facts = await featureTaskFacts(open);
+  const out: string[] = [];
+  for (const id of open) {
+    if (!featureIsFinished(facts.get(id) ?? [])) continue;
+    // The state is checked again in the write, and a task that joined since is checked once more, so nothing open is ever closed over.
+    const { rows } = await pool.query(`UPDATE releases SET state = 'closed', updated_at = now() WHERE id = $1 AND state = 'open' RETURNING title`, [id]);
+    if (rows[0]) {
+      if (featureIsFinished((await featureTaskFacts([id])).get(id) ?? [])) out.push(rows[0].title as string);
+      else await pool.query(`UPDATE releases SET state = 'open', updated_at = now() WHERE id = $1 AND state = 'closed'`, [id]);
+    }
+  }
+  return out;
 }
 
-/** An open feature with no task row at all is deleted (as at start, now on every sweep). */
+/** OP #778, one-off at start, idempotent: a feature that was closed while it still has a task that is not gone is open again. */
+export async function reopenWronglyClosedFeatures(): Promise<string[]> {
+  const closed = (await pool.query(`SELECT id, title FROM releases WHERE state = 'closed'`)).rows;
+  const facts = await featureTaskFacts(closed.map((r) => Number(r.id)));
+  const out: string[] = [];
+  for (const r of closed) {
+    const tasks = facts.get(Number(r.id)) ?? [];
+    if (!tasks.some((t) => !taskIsGone(t, t.place ?? undefined))) continue;
+    const { rowCount } = await pool.query(`UPDATE releases SET state = 'open', updated_at = now() WHERE id = $1 AND state = 'closed'`, [r.id]);
+    if (rowCount) out.push(r.title as string);
+  }
+  return out;
+}
+
+/**
+ * An open or closed feature with no task by either link is deleted (as at start, now on every sweep). OP #775: closed ones too: the
+ * old rule only looked at `open`, so a feature closed when its tasks left was kept forever, "Closed · No tasks yet" in the Archive.
+ */
 export async function deleteEmptyFeatures(): Promise<string[]> {
   const { rows } = await pool.query(
-    `SELECT r.id, r.title FROM releases r WHERE r.state = 'open'
+    `SELECT r.id, r.title FROM releases r WHERE r.state IN ('open', 'closed')
         AND NOT EXISTS (SELECT 1 FROM ${featureTaskIdsSql('r.id')} f)
         AND r.created_at < now() - make_interval(hours => $1)`, [EMPTY_FEATURE_GRACE_HOURS]);
   const out: string[] = [];
@@ -155,7 +177,8 @@ export async function deleteEmptyFeatures(): Promise<string[]> {
 
 /** The sweep step: features with only closed tasks close, closed tasks leave, features left with nothing are deleted. */
 export async function sweepStaleAndEmpty(): Promise<string[]> {
+  const reopened = await reopenWronglyClosedFeatures();
   const closed = await closeFinishedFeatures();
   const detached = await detachStaleTasks();
-  return [...closed, ...detached, ...(await deleteEmptyFeatures())];
+  return [...reopened, ...closed, ...detached, ...(await deleteEmptyFeatures())];
 }

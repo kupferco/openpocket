@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
-import type { ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
+import type { FeatureTaskFact, ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
 
 export interface Release {
   id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
@@ -93,6 +93,24 @@ export async function countReleaseTasks(releaseIds: number[]): Promise<Map<numbe
       WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
       GROUP BY rt.release_id`, [releaseIds]);
   for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature), notStarted: Number(r.not_started) });
+  return out;
+}
+
+/** OP #778: the one "tasks of a feature": every task linked by `release_tasks` or by `tasks.release_id`, once each (`place` is null when only the second link exists). */
+export async function featureTaskFacts(releaseIds: number[], q: Q = pool): Promise<Map<number, FeatureTaskFact[]>> {
+  const out = new Map<number, FeatureTaskFact[]>();
+  if (!releaseIds.length) return out;
+  const { rows } = await q.query(
+    `SELECT x.release_id, x.place, t.state, t.archive_override FROM (
+        SELECT rt.release_id, rt.task_id, rt.state AS place FROM release_tasks rt
+        UNION ALL
+        SELECT t.release_id, t.id, NULL FROM tasks t WHERE t.release_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM release_tasks o WHERE o.task_id = t.id AND o.release_id = t.release_id)
+      ) x JOIN tasks t ON t.id = x.task_id WHERE x.release_id = ANY($1)`, [releaseIds]);
+  for (const r of rows) {
+    const id = Number(r.release_id);
+    (out.get(id) ?? out.set(id, []).get(id)!).push({ state: r.state as string, archiveOverride: (r.archive_override as string | null) ?? null, place: (r.place as ReleaseTaskState | null) ?? null });
+  }
   return out;
 }
 

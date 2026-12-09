@@ -172,3 +172,10 @@ test('a going-out feature always frees itself (OP #669 step 1)', () => {
   assert.equal(goingOutDecision({ ...base, run: { status: 'completed', conclusion: 'failure' } }).action, 'failed');
   assert.equal(goingOutDecision({ ...base, run: { status: 'waiting', conclusion: null } }).action, 'wait');
 });
+
+// OP #778: a going-live run that GitHub ended cancelled because a job failed is a failure naming that job.
+test('a going-live run that failed names the failing job', () => {
+  const d = goingOutDecision({ deploySha: 'abc', goingOutAt: 0, now: 1000, run: { status: 'completed', conclusion: 'failure', failedJob: 'unit' }, later: null, activeRuns: 0 });
+  assert.equal(d.action, 'failed');
+  assert.match((d as { note: string }).note, /unit/);
+});
