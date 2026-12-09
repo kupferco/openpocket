@@ -177,8 +177,8 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
       // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
       const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
-      const label = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
-      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: label ? `${label}.` : null };
+      const failLabel = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
+      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: failLabel ? `${failLabel}.` : null };
     };
     return factsCache.peek(`${project.id}@${sha}@${r.prodState}`, load).value ?? { runUrl: null, pending: [], failure: null }; // never waits on GitHub
   };
