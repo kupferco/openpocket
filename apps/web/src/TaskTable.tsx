@@ -79,15 +79,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       case 'owner': return <OwnerChip owner={f.owner} />;
       case 'stage': return f.stageLabel;
       case 'progress': return f.progress;
-      case 'checks': {
-        if (!f.checks) return null;
-        const c = f.checks;
-        const dot = <span className={`ft-dot ${c.state}`} aria-hidden />;
-        const label = `Checks: ${c.text}`;
-        return c.url
-          ? <a className="ft-chk" href={c.url} target="_blank" rel="noreferrer" title={c.detail} aria-label={`${label}. ${c.detail}`} onClick={(e) => e.stopPropagation()}>{dot}<span className="ft-chk-t">{c.text}</span></a>
-          : <span className="ft-chk" title={c.detail} aria-label={`${label}. ${c.detail}`}>{dot}<span className="ft-chk-t">{c.text}</span></span>;
-      }
+      case 'status': return f.status ? <span className={`ft-status ${f.status.tone}`}>{f.status.text}</span> : null;
       case 'updated': return updatedLine({ updatedAt: f.updatedAt } as Task);
       case 'links': return f.links?.map((l) => <a key={l.href} className="bd-chip link" href={l.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{l.label}</a>);
       default: return null;

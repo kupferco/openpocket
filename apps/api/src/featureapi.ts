@@ -12,7 +12,7 @@ import { taskExtras } from './taskextras.js';
 import { loadOwners, taskOwnerId } from './repos/owners.js';
 import { mayActOnOwned, OWNER_DENIED, type Owner } from './owners.js';
 import { attachWaits } from './waits.js';
-import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, releaseTaskPlaces, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
 import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
@@ -70,6 +70,8 @@ export interface FeatureView {
   prUrl: string | null;
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
   checks?: FeatureChecksView | null;
+  /** OP #791: what the Status column reads, for open features only (one batched read per project). */
+  statusTasks?: { ref: string; place: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string; activityKey: string | null; waiting: string | null; checks: string | null; conflicts: boolean; previewDeploy: string | null }[];
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
@@ -289,7 +291,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
+        const openIds = rs.filter((r) => r.state === 'open' || r.state === 'going_out').map((r) => r.id);
+        const places = await releaseTaskPlaces(openIds);
+        const taskById = new Map((await getTasksByIds([...new Set([...places.values()].flat().map((x) => x.taskId))])).map((t) => [t.id, t]));
+        const taskFacts = (id: number): FeatureView["statusTasks"] => (places.get(id) ?? []).flatMap((x) => {
+          const t = taskById.get(x.taskId);
+          return t ? [{ ref: t.ref, place: x.state, statusKey: t.status.key, activityKey: t.status.activity?.key ?? null, waiting: t.status.waiting, checks: t.checks ?? null, conflicts: Boolean(t.conflicts), previewDeploy: t.previewDeploy ?? null }] : [];
+        });
+        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p), statusTasks: taskFacts(r.id) })));
         out.push(...rows);
       }
       return out;

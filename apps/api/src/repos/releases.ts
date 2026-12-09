@@ -127,6 +127,15 @@ export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<
   return rows.map(rt);
 }
 
+/** OP #791: the tasks of several features in one query (the Features list's Status column). */
+export async function releaseTaskPlaces(releaseIds: number[], q: Q = pool): Promise<Map<number, { taskId: number; state: ReleaseTask['state'] }[]>> {
+  const out = new Map<number, { taskId: number; state: ReleaseTask['state'] }[]>();
+  if (!releaseIds.length) return out;
+  const { rows } = await q.query('SELECT release_id, task_id, state FROM release_tasks WHERE release_id = ANY($1) ORDER BY position, id', [releaseIds]);
+  for (const r of rows) out.set(Number(r.release_id), [...(out.get(Number(r.release_id)) ?? []), { taskId: Number(r.task_id), state: r.state }]);
+  return out;
+}
+
 export async function getReleaseTask(taskId: number, q: Q = pool): Promise<ReleaseTask | null> {
   const { rows } = await q.query('SELECT * FROM release_tasks WHERE task_id = $1', [taskId]);
   return rows[0] ? rt(rows[0]) : null;
