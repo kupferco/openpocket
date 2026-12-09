@@ -55,7 +55,7 @@ export interface FeatureTaskView {
 const checksReader = createChecksReader({ runsForSha: github.runsForSha, failedJobLabel: github.failedJobLabel });
 /** How long a page waits for GitHub's checks before it says "Checking…" and lets the next poll fill it in. */
 const CHECKS_WAIT_MS = 0; // OP #768: a page never waits on GitHub; the cache answers and a background read refreshes it
-const factsCache = createSwr<{ runUrl: string | null; pending: string[] }>(15_000);
+const factsCache = createSwr<{ runUrl: string | null; pending: string[]; failure: string | null }>(15_000);
 const verdictCache = createSwr<Awaited<ReturnType<typeof projectFeatureVerdicts>>>(60_000);
 
 export interface FeatureView {
@@ -167,16 +167,21 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
-  const githubFacts = async (r: Release, project: Project): Promise<{ runUrl: string | null; pending: string[] }> => {
-    const sha = r.state === 'going_out' ? r.deploySha : r.prodState === 'checking' ? r.headSha : null;
-    if (!sha) return { runUrl: null, pending: [] };
+  const githubFacts = async (r: Release, project: Project): Promise<{ runUrl: string | null; pending: string[]; failure: string | null }> => {
+    const failedOut = r.state === 'open' && r.prodState === 'failed' && !!r.deploySha;
+    const sha = r.state === 'going_out' || failedOut ? r.deploySha : r.prodState === 'checking' ? r.headSha : null;
+    const none = { runUrl: null, pending: [] as string[], failure: null };
+    if (!sha) return none;
     const load = async () => {
       const runs = (await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, sha)) ?? [];
       const active = runs.filter((x) => x.status !== 'completed');
       const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-      return { runUrl: shown?.url ?? null, pending: active.map((x) => x.name) };
+      // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
+      const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
+      const label = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
+      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: label ? `${label}.` : null };
     };
-    return factsCache.peek(`${project.id}@${sha}`, load).value ?? { runUrl: null, pending: [] }; // never waits on GitHub
+    return factsCache.peek(`${project.id}@${sha}@${r.prodState ?? ''}`, load).value ?? none; // never waits on GitHub (OP #768)
   };
   /** The checks of a feature's branch head (OP #740, #744): cached, and a page waits for GitHub at most CHECKS_WAIT_MS. */
   const branchChecks = async (r: Release, project: Project): Promise<FeatureChecksView | null> =>
@@ -224,7 +229,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const ahead = r.state === 'open' && r.goOutRequestedAt && busy ? { id: busy.id, number: busy.number, title: busy.title } : null;
     const live = await githubFacts(r, project);
     const bc = await branchChecks(r, project);
-    const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: null, runUrl: live.runUrl, pendingChecks: live.pending });
+    const box = goingOutBox({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), ahead, startedAt: r.goingOutAt, now: Date.now(), failure: live.failure, runUrl: live.runUrl, pendingChecks: live.pending, deployFailed: r.state === 'open' && !!r.deploySha });
     const checksShown = reconcileChecks(bc, box);
     const approval = featureApproval({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), box });
     const queue = releaseQueue(all.map((x) => ({ id: x.id, number: x.number, title: x.title, state: x.state, prodState: x.prodState, goingOutAt: x.goingOutAt, goOutRequestedAt: x.goOutRequestedAt, deploySha: x.deploySha, createdAt: x.createdAt })), r.id);
