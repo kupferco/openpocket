@@ -21,6 +21,7 @@ import { realDeps } from './releasewire.js';
 import * as github from './github.js';
 import { trackedFiles } from './repos/taskfiles.js';
 import { projectFeatureVerdicts } from './conflictenginewire.js';
+import { createSwr } from './swr.js';
 import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
@@ -53,7 +54,9 @@ export interface FeatureTaskView {
 /** One reader for the process: the checks of a branch head are kept for a few seconds and shared (OP #744). */
 const checksReader = createChecksReader({ runsForSha: github.runsForSha, failedJobLabel: github.failedJobLabel });
 /** How long a page waits for GitHub's checks before it says "Checking…" and lets the next poll fill it in. */
-const CHECKS_WAIT_MS = 1200;
+const CHECKS_WAIT_MS = 0; // OP #768: a page never waits on GitHub; the cache answers and a background read refreshes it
+const factsCache = createSwr<{ runUrl: string | null; pending: string[]; failure: string | null }>(15_000);
+const verdictCache = createSwr<Awaited<ReturnType<typeof projectFeatureVerdicts>>>(60_000);
 
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
@@ -168,15 +171,18 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const failedOut = r.state === 'open' && r.prodState === 'failed' && !!r.deploySha;
     const sha = r.state === 'going_out' || failedOut ? r.deploySha : r.prodState === 'checking' ? r.headSha : null;
     if (!sha) return { runUrl: null, pending: [], failure: null };
-    try {
-      const runs = (await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, sha)) ?? [];
-      const active = runs.filter((x) => x.status !== 'completed');
-      const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-      // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
-      const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
-      const label = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
-      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: label ? `${label}.` : null };
-    } catch { return { runUrl: null, pending: [], failure: null }; }
+    const load = async () => {
+      try {
+        const runs = (await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, sha)) ?? [];
+        const active = runs.filter((x) => x.status !== 'completed');
+        const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+        // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
+        const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
+        const jobLabel = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
+        return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: jobLabel ? `${jobLabel}.` : null };
+      } catch { return { runUrl: null, pending: [], failure: null }; }
+    };
+    return factsCache.peek(`${project.id}@${sha}`, load).value ?? { runUrl: null, pending: [], failure: null }; // never waits on GitHub
   };
   /** The checks of a feature's branch head (OP #740, #744): cached, and a page waits for GitHub at most CHECKS_WAIT_MS. */
   const branchChecks = async (r: Release, project: Project): Promise<FeatureChecksView | null> =>
@@ -257,7 +263,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
   };
 
   const overlapOf = async (r: Release): Promise<FeatureDetail['overlap']> => {
-    const v = (await projectFeatureVerdicts(r.projectId).catch(() => null))?.verdicts.get(r.id);
+    const v = verdictCache.peek(String(r.projectId), () => projectFeatureVerdicts(r.projectId)).value?.verdicts.get(r.id); // stored result, refreshed in the background
     if (!v) return null;
     return { verdict: v.kind, reason: v.reason, files: 'files' in v ? v.files : [], target: v.kind === 'merge_first' ? (v.target === 'main' ? 'main' : v.target.ref) : null, warning: warningLine(v.warnings) };
   };

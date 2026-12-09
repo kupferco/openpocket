@@ -495,3 +495,11 @@ body.modal-open { overflow: hidden; }
 .tm .rn-input { font: inherit; color: inherit; background: var(--card, transparent); border: 1px solid var(--ink, currentColor); border-radius: 6px; padding: 2px 6px; width: 100%; min-width: 0; }
 .tm .rn-err { color: var(--bad, #b00020); font-size: 12px; font-weight: 400; letter-spacing: 0; }
 .tm .rn-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* OP #767: busy state of every action button and toggle */
+.tm .tm-spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }
+.tm .tm-sw .tm-spin { position: absolute; top: 50%; left: 50%; margin: -6px 0 0 -6px; }
+.tm .tm-sw.busy, .tm .tm-btn.busy { opacity: 0.7; cursor: progress; }
+.tm .tm-btn-err { color: var(--bad); font-size: 12.5px; margin-left: 8px; }
+@media (prefers-reduced-motion: reduce) { .tm .tm-spin { animation: pulse 1.2s ease-in-out infinite; } }
+.tm .ft-prevsw { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
