@@ -23,7 +23,7 @@ export async function realDeps(): Promise<EngineDeps> {
       const project = await getProject(e.projectId);
       if (!r || !project) return;
       await announce({
-        projectId: project.id, kind: 'info', status: 'New comment on a feature', title: `${project.name}: feature #${r.number} ${r.title}`,
+        projectId: project.id, ownerUserId: r.createdByUserId, kind: 'info', status: 'New comment on a feature', title: `${project.name}: feature #${r.number} ${r.title}`,
         summary: `Someone commented on feature #${r.number}: ${e.text}`, action: 'Open the feature to read it.', body: e.text,
       }, true);
     },
@@ -33,7 +33,7 @@ export async function realDeps(): Promise<EngineDeps> {
       const project = await getProject(e.projectId);
       if (!r || !project) return;
       const a = stageAnnouncement(e.stage, r, e.reason);
-      await announce({ projectId: project.id, kind: 'info', status: a.status, title: `${project.name}: feature #${r.number} ${r.title}`, summary: a.summary, action: a.action, ...(a.body ? { body: a.body } : {}) }, true);
+      await announce({ projectId: project.id, ownerUserId: r.createdByUserId, kind: 'info', status: a.status, title: `${project.name}: feature #${r.number} ${r.title}`, summary: a.summary, action: a.action, ...(a.body ? { body: a.body } : {}) }, true);
     },
     // The task's own branch goes through the same session as a prod-batch conflict: mechanical, then the AI resolver, then the owner.
     sendBackConflict: async (task, feature, why) => {

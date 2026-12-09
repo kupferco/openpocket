@@ -85,7 +85,7 @@ export const NO_RUN_MS = 20 * 60_000;
 export const NOTHING_TO_DEPLOY_MS = 2 * 60_000;
 export const NOTHING_TO_DEPLOY_LINE = 'Nothing to deploy: the change does not touch the app';
 
-export interface RunFact { status: string; conclusion: string | null }
+export interface RunFact { status: string; conclusion: string | null; failedJob?: string }
 export interface GoingOutFacts {
   deploySha: string | null;
   goingOutAt: number | null;
@@ -131,5 +131,6 @@ function decide(run: RunFact, from: 'own' | 'later'): GoingOutDecision {
   if (v === 'wait') return { action: 'wait' };
   // A later run that is itself cancelled does not decide: wait for the one after it.
   if (from === 'later' && run.conclusion === 'cancelled') return { action: 'wait' };
-  return { action: 'failed', note: from === 'later' ? 'A later production run that carried this commit failed.' : 'The production deploy failed.' };
+  const job = run.failedJob ? ` The job that failed: ${run.failedJob}.` : '';
+  return { action: 'failed', note: (from === 'later' ? 'A later production run that carried this commit failed.' : 'The production deploy failed.') + job };
 }

@@ -3477,7 +3477,7 @@ export async function healProdLocks(): Promise<number> {
       const repo = repoOf(project);
       const wf = project.contract?.prodWorkflow ?? undefined;
       let run: Awaited<ReturnType<typeof pickRun>> = null;
-      let later: { status: string; conclusion: string | null } | null = null;
+      let later: { status: string; conclusion: string | null; failedJob?: string } | null = null;
       if (r.deploySha) {
         const runs = await github.prodRuns(repo, project.defaultBranch, r.deploySha, wf);
         run = pickRun(runs, r.deploySha, new Set(), null, true);
@@ -3486,13 +3486,13 @@ export async function healProdLocks(): Promise<number> {
           const after = runs.filter((x) => x.headSha !== r.deploySha && (!run || Date.parse(latestStart(x)) >= Date.parse(latestStart(run))))
             .sort((a, b) => Date.parse(latestStart(b)) - Date.parse(latestStart(a)));
           for (const x of after.slice(0, 5)) {
-            if (await github.contains(repo, r.deploySha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion }; break; }
+            if (await github.contains(repo, r.deploySha, x.headSha).catch(() => false)) { later = { status: x.status, conclusion: x.conclusion, failedJob: x.failedJob }; break; }
           }
         }
       }
       const active = (await github.unfinishedPushRuns(repo, wf ?? 'deploy.yml', project.defaultBranch)).length;
       const commitRuns = !run && !later && r.deploySha ? (await github.runsForSha(repo, r.deploySha).catch(() => null))?.length ?? null : null;
-      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion } : null, later, activeRuns: active, commitRuns });
+      const d = goingOutDecision({ deploySha: r.deploySha, goingOutAt: r.goingOutAt ? Date.parse(r.goingOutAt) : null, now: Date.now(), run: run ? { status: run.status, conclusion: run.conclusion, failedJob: run.failedJob } : null, later, activeRuns: active, commitRuns });
       if (d.action === 'wait') {
         // OP #669: say what the feature waits for (GitHub approval, a deploy before it, running) from the run, like a task.
         const ps = !run ? (active > 0 ? 'queued' : 'deploying') : run.status === 'waiting' ? 'approval' : run.status === 'queued' ? 'queued' : 'deploying';

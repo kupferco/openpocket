@@ -9,7 +9,7 @@ const L = DEFAULT_LIMITS;
 
 describe('defaults and overrides (config, not constants)', () => {
   it('has the specified defaults', () => {
-    assert.deepEqual([L.projects, L.concurrentRuns, L.tasksPerDay, L.backlog, L.prodDeploysPerHour, L.mcpPerMinute, L.progressPerTask, L.progressKeepDays, L.monthlyTasks], [5, 2, 30, 50, 6, 60, 500, 14, 100]);
+    assert.deepEqual([L.projects, L.concurrentRuns, L.tasksPerDay, L.backlog, L.prodDeploysPerHour, L.mcpPerMinute, L.progressPerTask, L.progressKeepDays, L.monthlyTasks], [5, 2, 20, 50, 6, 60, 500, 14, 100]);
   });
   it('instance then user override, ignoring junk', () => {
     const l = resolveLimits({ projects: 8, bogus: 1, backlog: 0 }, { projects: 12, monthlyTasks: 250 });

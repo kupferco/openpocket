@@ -1,83 +1,110 @@
-# Hosted deployment (OP #503, part 4 of plan #481)
+# One instance on openpocket.cloud (OP #726, part 2 of plan #690; replaces OP #503's separate hosted instance)
 
-How to run OpenPocket for strangers: `OPENPOCKET_MODE=multi`, open signup, everyone brings their own AI key.
-Pages and flow already exist (`/signup`, `/welcome`, guides, legal pages). This page is the configuration, the owner's manual steps and the test.
+There is **one** OpenPocket instance, on Google Cloud Run. It runs in multi mode (`OPENPOCKET_MODE=multi`: GitHub sign-in, users and orgs, everyone brings their own AI key), is
+converted from the owner's single instance in place (`docs/convert-to-multi.md`) and answers on `https://app.openpocket.cloud`.
+Plan #481's separate hosted instance and its free `*.vercel.app` address are gone: no second deployment, no Vercel proxy in front of Cloud Run.
+Switch day, step by step, with the rollback: `docs/switch-day-runbook.md`.
 
 ## Addresses
 
 | What | Where |
 |---|---|
-| Landing page | `getopenpocket` (the existing landing site, `LANDING_URL`). Only the landing page uses that name. |
-| Legal pages | `site/` (Vercel project, Root Directory `site`) and the app's own `/terms` and `/privacy`. |
-| Hosted app | a free `*.vercel.app` name the owner claims (e.g. `open-pocket.vercel.app`). This is `PUBLIC_URL` and the GitHub App's address. |
-| User projects | each gets its own free Vercel domain for the app it builds. |
+| The app (`PUBLIC_URL`, GitHub App, OAuth issuer, connector) | `https://app.openpocket.cloud`, a Cloud Run domain mapping (DNS only). |
+| Landing page and legal pages | `site/` (Vercel project, Root Directory `site`), at its own Vercel address for now. The root `openpocket.cloud` is kept free for it to move there later. The app also serves `/terms` and `/privacy`. |
+| Preview hosts | `<project code>.openpocket.cloud` and `t<n>--<code>.` / `f<n>--<code>.` (`TUNNEL_DOMAIN`, Cloudflare tunnel). Unchanged. |
+| The old Cloud Run address | keeps answering as a second door (it cannot be turned off). Nothing is written with it any more once the switch is done. |
 
-`openpocket.vercel.app` belongs to someone else: do not use, redirect or delete it.
+**Reserved project codes.** A project's preview address is `<code>.openpocket.cloud`, so `app`, `www`, `api`, `mail` and the other service names
+(`RESERVED_PROJECT_CODES`, `orgrules.ts`) can never be a project code. Creating or renaming to one is refused with a plain message; a project that already has one
+(none expected) gets `<code>-<id>` as its preview label, never the bare name.
 
-**Open point.** The server is an Express app (Cloud Run, `scripts/deploy.sh`). A `*.vercel.app` name can only front it as a Vercel project that
-proxies every path to the Cloud Run service (`vercel.json` `rewrites`, `destination` = the Cloud Run URL, nothing cached). The webhook body
-must pass untouched (`/hooks/github` checks the signature on the raw body). Test that once with a GitHub "Redeliver" before registering the App for real.
+**Cookies.** The session cookie (`openpocket_gh_session`) and the others the app sets carry no `Domain`, so they stay on `app.openpocket.cloud` and never reach a preview host.
+The preview cookie (`op_preview`) is set by the preview proxy for the whole domain; the app never reads it, and the agent proxy strips it before a request reaches a preview app.
+`domain.test.ts` fails if a `Domain=` cookie or a mention of `op_preview` appears in the app's code.
+
+## When the address changes
+
+`PUBLIC_URL` is remembered in `instance_settings` (`public_url`). When it differs at a start, the sweep step `public address` (every 5 minutes, `publicurlwire.ts`):
+
+- **re-syncs every project**: the repo secret `OPENPOCKET_URL` (and the old-name alias), the workflow, the marked CLAUDE.md block and the repo webhook now point at the new address.
+  Projects that fail are listed in a notification and retried; the address is recorded as moved only when all are done. The old address keeps receiving meanwhile.
+- **OAuth issuer, `/.well-known` metadata and redirects** read `PUBLIC_URL` live, so they follow at once. Claude connectors are bound to the old address: **add the connector again**
+  at `https://app.openpocket.cloud/mcp` (the `/mcp/<secret>` form is single mode only and stops working after the switch).
+- **Machine agents** follow by themselves: the heartbeat carries `serverUrl` (production only, https only) and agent 1.9.4 stores it. An older agent keeps using the old Cloud Run address until it has self-updated.
+- **Preview hosts** are unaffected: their names come from `TUNNEL_DOMAIN`, not `PUBLIC_URL`.
 
 ## Boot checks
 
-`OPENPOCKET_MODE=multi` in production refuses to start (`modeguard.ts` `hostedProblems`, called from `config.ts`) unless all of these are set,
-and the error names each missing one:
+`OPENPOCKET_MODE=multi` in production refuses to start (`modeguard.ts` `hostedProblems`) unless all of these are set, and the error names each missing one:
 
 - `PUBLIC_URL` starting with `https://`
 - `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`
 - `GITHUB_WEBHOOK_SECRET`
 - `STARTER_TEMPLATE` (`owner/name`, the repo "new project" copies)
 
-Already refused in multi mode: `CLAUDE_OAUTH_TOKEN`, `NTFY_TOPIC`, `NOTIFY_EMAIL`, `ALLOW_SUBSCRIPTION_TOKEN=true`, and a database first used in single mode.
-Previews (`OPENPOCKET_ENV=preview`) are exempt: they have no GitHub.
+Converting the existing single database also needs `OWNER_GITHUB_LOGIN` (see `docs/convert-to-multi.md`). Refused in multi mode: `CLAUDE_OAUTH_TOKEN`, `NTFY_TOPIC`, `NOTIFY_EMAIL`,
+`ALLOW_SUBSCRIPTION_TOKEN=true` (each person sets their own coding key and ntfy topic after signing in). Previews (`OPENPOCKET_ENV=preview`) are exempt.
 
 ## Secrets and settings
 
-Secret Manager (`<prefix>-<name>`), never in code, logs or the database.
+Secret Manager (`<prefix>-<name>`, the prefix is the one already in use), never in code, logs or the database. The production database and `ENCRYPTION_KEY` are the ones already in use:
+**do not change `ENCRYPTION_KEY`** (sessions, the vault and every per-project webhook secret derive from it).
 
 | Variable | Source |
 |---|---|
-| `DATABASE_URL` | a new Neon database, **never** the personal instance's |
-| `ENCRYPTION_KEY` | `openssl rand -base64 32` (signs sessions, seals the vault) |
-| `ADMIN_PASSWORD`, `MCP_SECRET`, `HOOK_SECRET` | random; still required by the config, used only by the owner |
-| `GITHUB_TOKEN` | fine-grained token, the owner's, for OpenPocket's own repo reads |
-| `GITHUB_APP_*` (5), `GITHUB_WEBHOOK_SECRET` | the GitHub App, see `docs/github-app.md` |
-| `RESEND_API_KEY`, `NOTIFY_FROM` | org invite emails (Team UI #498, not built here) |
+| `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_PASSWORD`, `MCP_SECRET`, `HOOK_SECRET`, `GITHUB_TOKEN` | already there (admin password: command-line recovery only after the claim) |
+| `GITHUB_APP_*` (5), `GITHUB_WEBHOOK_SECRET` | the one GitHub App, see below and `docs/github-app.md` (secrets `<prefix>-github-app-id`, `-slug`, `-client-id`, `-client-secret`, `-private-key`, `<prefix>-github-webhook-secret`) |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`, `TUNNEL_DOMAIN` | unchanged |
+| `RESEND_API_KEY`, `NOTIFY_FROM` | org invite emails |
 
-Plain settings: `OPENPOCKET_MODE=multi`, `OPENPOCKET_ENV=production`, `PUBLIC_URL`, `STARTER_TEMPLATE`, `LANDING_URL`.
-Not set: `CLAUDE_OAUTH_TOKEN`, `ALLOW_SUBSCRIPTION_TOKEN`, any allow-list (signup is open).
+Plain settings, as **repo variables** of this repo (the deploy workflow passes them on `main`, so a push never undoes the switch): `OPENPOCKET_MODE=multi`, `PUBLIC_URL=https://app.openpocket.cloud`,
+`STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (and `OWNER_GITHUB_ID`), `CONTACT_EMAIL` (the address shown on `/terms` and `/privacy`) and optionally `LEGAL_UPDATED`. Unset means the previous behaviour: single mode, the Cloud Run address.
+`deploy.sh` refuses a production multi deploy without `PUBLIC_URL`, so the switch can never fall back to the `run.app` address by accident.
+Remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`), `NTFY_TOPIC` (`<prefix>-ntfy-topic`) and the notify email (`<prefix>-notify-email`) after the switch; `deploy.sh` in multi mode does not mount them (nor a plain `NOTIFY_EMAIL` value), so an existing secret does not stop the service booting. `NOTIFY_FROM` is unaffected.
 
-Deploy with the same script, in hosted mode:
+## The domain: Cloud Run domain mapping, DNS only
 
-```bash
-OPENPOCKET_MODE=multi HOSTED_PUBLIC_URL=https://<name>.vercel.app STARTER_TEMPLATE=<owner>/<starter> npm run deploy
-```
+Mapping first; a global load balancer only if the region has no domain mappings or the certificate cannot be issued.
 
-(`deploy.sh` then skips the subscription token and the ntfy topic and sets the public address.)
+1. Verify `openpocket.cloud` for your Google account (Search Console, "Domain" property, a TXT record in Cloudflare).
+2. `APP_DOMAIN=app.openpocket.cloud npm run deploy:domain` creates the mapping to the production service and prints the DNS record (CNAME `app` to `ghs.googlehosted.com.`).
+3. In Cloudflare add that record with proxy status **DNS only** (grey cloud), so Google can issue the certificate. A specific `app` record wins over the `*.` preview wildcard; nothing existing is edited.
+4. Run the same command again until it shows the certificate provisioned, then open `https://app.openpocket.cloud/healthz`.
+5. Check before and after that `op.openpocket.cloud` and a feature address (`f<n>--op.`) still open.
 
-## Register the hosted GitHub App
+## The GitHub App: reuse "Open Pocket Cloud", rename it
 
-Owner steps, once, against the Vercel address (not Cloud Run). Full table: `docs/github-app.md`.
+No new App. Edit the existing one at `https://github.com/settings/apps` (the one already installed on several of the owner's repos):
 
-1. Copy `docs/github-app-manifest.json`, replace `https://openpocket.example.com` with `https://<name>.vercel.app`.
-2. Create the App from it at `https://github.com/settings/apps/new` (name `OpenPocket`, installable by any account).
-3. Save the shown App id, slug, client id, client secret, private key and webhook secret as the secrets above.
-4. Callback `…/auth/github/callback`, Setup URL `…/github/installed`, webhook `…/hooks/github`.
-5. Redeploy; the boot check passes only when everything is set.
+| Setting | Value |
+|---|---|
+| GitHub App name | `OpenPocket` (the product's one App) |
+| Homepage URL | `https://app.openpocket.cloud` |
+| Callback URL | `https://app.openpocket.cloud/auth/github/callback` |
+| Setup URL | `https://app.openpocket.cloud/github/installed`, redirect on update on |
+| Request user authorization during installation, expire user tokens | on |
+| Webhook URL | `https://app.openpocket.cloud/hooks/github` (secret: keep the stored one, or set a new one and update `<prefix>-github-webhook-secret`) |
+| Where installable | any account |
+| Permissions and events | as in `docs/github-app.md` (compare, add what is missing; a new permission asks each installation to accept it) |
 
-## Owner's manual steps (nothing here is automated)
+An App has one callback and setup address: change them **at the switch**, not before, because the old address stops signing people in once they are changed. Renaming changes the slug;
+update `GITHUB_APP_SLUG` (the install link uses it). `docs/github-app-manifest.json` stays as the reference for a new App if one is ever needed (replace its `openpocket.example.com`).
+If a client secret or private key is not at hand, generate new ones on the App page and store them as the secrets above.
 
-1. Claim the hosted `*.vercel.app` name and set up the proxy to Cloud Run (see Open point).
-2. Point `openpocket.cloud` (bought) at the landing page and legal site in `site/` (`site/README.md`), and put the app on a subdomain (`app.openpocket.cloud`). Then change `LANDING_URL`, `PUBLIC_URL` and the GitHub App URLs together.
-3. Create the hosted Neon database and the secrets.
-4. Register the GitHub App and store its secrets.
-5. Read and approve the terms and privacy drafts.
-6. Make `STARTER_TEMPLATE` a public template repo.
-7. Run the end-to-end test below with a fresh GitHub account.
+## Keeping strangers out until ready
+
+No flag and no allow-list. Nothing links to `/signup`: the landing page's Sign up button points nowhere until the repo variable `APP_URL` is set on the **landing** Vercel project, which is the last step
+of the switch and happens only after the instance has been live and calm for a week. `/signup` stays reachable by address only. Early sign-ups by guessers do not matter (limits per user apply:
+2 concurrent runs, 20 tasks a day, 5 projects, 2 warm preview slots, sign-ups 10 per hour per address, overridable per org; part 3 of plan #690).
+Rollback after the first outside sign-up means restoring the Neon backup and losing what happened since.
+
+## Owner's manual steps
+
+Numbered, in order, with the commands: `docs/switch-day-runbook.md`. Short list: backup, domain mapping and DNS, edit the App, store its secrets, set the repo variables,
+dry run on a copy, switch, claim with GitHub, re-sync (automatic), add the connector again, check machines, read the legal pages, fresh-account test, `APP_URL` last.
 
 ## End-to-end test
 
-Script: `node scripts/e2e-signup.mjs https://<hosted-app>` checks everything reachable without a login: landing redirect, `/healthz`,
-`/signup`, `/terms`, `/privacy`, `/api/firstrun` (signed out), the OAuth metadata, the sign-in start, the webhook refusing an unsigned
-body, and the guides. It exits 1 on any failure and prints the manual list for the rest.
-Checklist (a fresh GitHub account, against staging first): `docs/e2e-signup-checklist.md`.
+Script: `node scripts/e2e-signup.mjs https://app.openpocket.cloud` checks everything reachable without a login: landing redirect, `/healthz`, `/signup`, `/terms`, `/privacy`, `/api/firstrun` (signed out),
+the OAuth metadata, the sign-in start, the webhook refusing an unsigned body, and the guides. It exits 1 on any failure and prints the manual list for the rest.
+Checklist (a fresh GitHub account): `docs/e2e-signup-checklist.md`.

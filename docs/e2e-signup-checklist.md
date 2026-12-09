@@ -1,9 +1,9 @@
 # End-to-end signup checklist
 
 Fresh GitHub account (no OpenPocket, no earlier installs), a browser with no OpenPocket cookies, a private test Anthropic key with a small spend limit.
-Run `node scripts/e2e-signup.mjs <hosted-app-url>` first; it must pass. Write the time next to each step and stop at the first failure.
+Run `node scripts/e2e-signup.mjs https://app.openpocket.cloud` first (the one instance, `docs/hosted-deployment.md`); it must pass. Write the time next to each step and stop at the first failure.
 
-1. [ ] Landing page: opens, **Sign up** goes to `<app>/signup`; terms and privacy link work.
+1. [ ] Landing page: opens, **Sign up** goes to `https://app.openpocket.cloud/signup` (only once `APP_URL` is set, the last switch step); terms and privacy link work.
 2. [ ] `/signup`: facts shown (GitHub used to find repos and open PRs; bring your own key). **Continue with GitHub**.
 3. [ ] GitHub asks to authorise OpenPocket; back on `/welcome`, step 1 Done, org and default workspace named after the login.
 4. [ ] Install the App on **selected repositories**; return to `/welcome`, step 2 Done.
@@ -16,4 +16,4 @@ Run `node scripts/e2e-signup.mjs <hosted-app-url>` first; it must pass. Write th
 11. [ ] A second fresh account sees none of the first account's data.
 12. [ ] Disconnect: delete the account (`delete_my_account`), then confirm the repo secret and the App install are removed.
 
-Record: date, app URL, account, result per step, what broke.
+Record: date, app URL (`https://app.openpocket.cloud`), account, result per step, what broke.

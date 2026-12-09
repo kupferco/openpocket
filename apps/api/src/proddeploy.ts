@@ -16,6 +16,8 @@ export interface DeployRun {
   // A re-run keeps id and createdAt; these show the latest attempt.
   startedAt?: string;
   attempt?: number;
+  /** OP #778: the job that failed in a run GitHub calls cancelled or failed (read from its jobs), e.g. `unit`. */
+  failedJob?: string;
 }
 
 export const sameSha = (a: string, b: string): boolean => {

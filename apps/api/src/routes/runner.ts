@@ -12,6 +12,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { advertisedUrl } from '../publicurl.js';
 import { authAgent, finishJob, heartbeat, leaseJob, ownJob, redeemPairing, renewLease, type AgentIdentity } from '../machines.js';
 import { hooks } from './hooks.js';
 import { appendLog, isPhase, runLogUrl, setOutcome, setPhase } from '../machinerun.js';
@@ -81,7 +82,8 @@ runner.post('/heartbeat', async (req, res) => {
   if (tunnel && hb.previews?.routes) void syncRoutes(a.machineId, hb.previews.routes.projects).catch((err: Error) => console.error(`preview routes for machine ${a.machineId}`, err.message));
   // OP #553: versions that are warm now get the host's link and Ready; not awaited, never fails the heartbeat.
   if (hb.previews) void syncHostPreviews(a.machineId, previewReady).catch((err: Error) => console.error(`host previews of machine ${a.machineId}`, err.message));
-  res.json({ disabled: a.disabled, ...hb, tunnel });
+  // OP #726: the address OpenPocket answers on now; agents paired against an older one follow it.
+  res.json({ disabled: a.disabled, ...hb, tunnel, serverUrl: advertisedUrl(config.publicUrl, config.environment, config.isPreview) });
 });
 
 const routesDone = new Map<number, string>();

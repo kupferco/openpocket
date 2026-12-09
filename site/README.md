@@ -5,7 +5,7 @@ Static site (plan #481 part 3, OP #502). One Vite site (OP #670): `index.html` i
 **Domain (owner decision, OP #663 Q2, 30 Nov 2026):** the domain is `openpocket.cloud` (bought). The landing page and legal pages are the root of it; the app moves to a subdomain (`app.openpocket.cloud`). DNS and the URL changes (`LANDING_URL`, `PUBLIC_URL`, the GitHub App URLs) are a separate later step and are not done yet.
 
 ```bash
-APP_URL=https://<hosted-app>.vercel.app CONTACT_EMAIL=you@example.com (cd site && npm ci && node build.mjs)   # writes site/dist
+APP_URL=https://app.openpocket.cloud CONTACT_EMAIL=you@example.com (cd site && npm ci && node build.mjs)   # writes site/dist
 ```
 
 ## Deploy (Vercel)

@@ -1,6 +1,7 @@
 // The first-run journey (OP #500, design from #519): the pure rules behind /welcome and /api/firstrun.
 // Four steps read from real state on every load (never a stored "done" flag): signed in with GitHub,
 // the GitHub App installed, an AI chosen, a project started. Then the board and its tooltip tour.
+import { isReservedCode, reservedCodeMessage } from './orgrules.js';
 
 export type AppType = 'website' | 'mobile';
 export const APP_TYPES: AppType[] = ['website', 'mobile'];
@@ -41,7 +42,9 @@ export function suggestCode(name: string): string {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return '';
   // Several words: the initials of up to four of them. One word: its first three letters.
-  return words.length > 1 ? words.slice(0, 4).map((w) => w[0]).join('') : words[0]!.slice(0, 3);
+  const code = words.length > 1 ? words.slice(0, 4).map((w) => w[0]).join('') : words[0]!.slice(0, 3);
+  // OP #726: never suggest a code that is kept for OpenPocket's own addresses (APP for "Application").
+  return isReservedCode(code) ? `${code}1` : code;
 }
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -69,5 +72,6 @@ export function checkProjectInput(b: Record<string, unknown>): NewProjectInput |
   if (!SLUG_RE.test(slug)) return { error: 'The slug uses lowercase letters, numbers and dashes.' };
   const code = typeof b.code === 'string' ? b.code.trim().toUpperCase() : '';
   if (!CODE_RE.test(code)) return { error: 'The task code is 2 to 8 letters or numbers, starting with a letter.' };
+  if (isReservedCode(code)) return { error: reservedCodeMessage(code) };
   return { mode: 'new', name, type: types[0]!, types, slug, code };
 }
