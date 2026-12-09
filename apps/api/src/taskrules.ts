@@ -348,6 +348,11 @@ export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref
 export const PREVIEW_PLACE_CLOUD_TEXT = 'In the cloud';
 export const PREVIEW_PLACE_OFFER = 'Show it in the cloud instead';
 export const previewPlaceOnMachine = (label: string): string => `On ${label}`;
-export const previewPlaceUnavailable = (label: string, why: string): string => `Your preview is on ${label}, which is ${why}`;
+export const previewPlaceUnavailable = (label: string, why: string): string => `${label} is ${why}. Switch Preview to cloud in Runs with to see it now.`;
+/** The Preview switch in "Runs with" (OP #767): the one place to choose where a preview lives. On = cloud. */
+export const PREVIEW_TOGGLE_LABEL = 'Preview';
+export const PREVIEW_TOGGLE_MACHINE = 'on this machine';
+export const PREVIEW_TOGGLE_CLOUD = 'in the cloud';
+export const previewToggleSub = (where: 'machine' | 'cloud'): string => (where === 'cloud' ? PREVIEW_TOGGLE_CLOUD : PREVIEW_TOGGLE_MACHINE);
 export const previewPlaceBack = (label: string): string => `Move it back to ${label}`;
 export const PREVIEW_PLACE_NOT_READY = 'Not ready yet. It updates each time a change is built.';

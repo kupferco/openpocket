@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { guardAction } from './action';
 // People are looked up through a resolver the host registers (the mock registers its fake people).
 export type Who = { name: string; color: string };
 let resolvePerson: (id: string) => Who = (id) => ({ name: id, color: '#6d6b66' });
@@ -84,12 +85,27 @@ export function Toast({ children, tone = 'info', onClose, action }: { children: 
   );
 }
 
-export function Btn({ children, primary, danger, small, icon, onClick, disabled, tour, title }: { children: ReactNode; primary?: boolean; danger?: boolean; small?: boolean; icon?: string; onClick?: () => void; disabled?: boolean; tour?: string; title?: string }) {
+export function Btn({ children, primary, danger, small, icon, onClick, disabled, tour, title }: { children: ReactNode; primary?: boolean; danger?: boolean; small?: boolean; icon?: string; onClick?: () => unknown; disabled?: boolean; tour?: string; title?: string }) {
+  const { busy, error, click } = useAction(onClick);
   return (
-    <button type="button" className={`tm-btn${primary ? ' p' : ''}${danger ? ' bad' : ''}${small ? ' sm' : ''}`} disabled={disabled} onClick={onClick} data-tour={tour} title={title}>
-      {icon && <Icon n={icon} />}{children}
-    </button>
+    <>
+      <button type="button" className={`tm-btn${primary ? ' p' : ''}${danger ? ' bad' : ''}${small ? ' sm' : ''}${busy ? ' busy' : ''}`} disabled={disabled || busy} aria-busy={busy || undefined} onClick={click} data-tour={tour} title={title}>
+        {busy ? <span className="tm-spin" aria-hidden="true" /> : icon && <Icon n={icon} />}{children}
+      </button>
+      {error && <span className="tm-btn-err" role="alert">{error}</span>}
+    </>
   );
+}
+
+/** The shared click behaviour: busy while a returned promise runs, ignores clicks meanwhile, keeps a plain error. */
+export function useAction(fn: (() => unknown) | undefined) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef(fn);
+  ref.current = fn;
+  const guard = useRef<(() => void) | null>(null);
+  if (!guard.current) guard.current = guardAction(() => ref.current?.(), { busy: setBusy, error: setError });
+  return { busy, error, click: guard.current };
 }
 
 // A small read-only label chip (OP #528): an optional icon, the text, a tooltip. `live` adds the pulsing "running" dot.
@@ -106,8 +122,9 @@ export function Avatar({ id, size = 'm', tip }: { id: string; size?: 's' | 'm' |
   return <span className={`tm-av ${size}`} style={{ background: p.color }} data-tip={tip ?? p.name} aria-label={tip ?? p.name}>{id === 'AG' ? '✦' : id}</span>;
 }
 
-export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`tm-sw${on ? ' on' : ''}`} onClick={() => onChange(!on)}><i /></button>;
+export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => unknown; label: string; disabled?: boolean }) {
+  const { busy, error, click } = useAction(() => onChange(!on));
+  return <><button type="button" role="switch" aria-checked={on} aria-busy={busy || undefined} aria-label={label} disabled={disabled || busy} className={`tm-sw${on ? ' on' : ''}${busy ? ' busy' : ''}`} onClick={click}><i />{busy && <span className="tm-spin" aria-hidden="true" />}</button>{error && <span className="tm-btn-err" role="alert">{error}</span>}</>;
 }
 
 export function Check({ checked, onChange, label, partial }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; partial?: boolean }) {

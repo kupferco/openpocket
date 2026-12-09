@@ -114,6 +114,14 @@ export async function featureTaskFacts(releaseIds: number[], q: Q = pool): Promi
   return out;
 }
 
+/**
+ * OP #768: the one definition of "the tasks of a feature". A task belongs to a feature by a `release_tasks` row (approved in or waiting)
+ * or only by `tasks.release_id` (not approved in yet). SQL fragment giving the task ids; `releaseRef` is the release id expression.
+ */
+export function featureTaskIdsSql(releaseRef: string): string {
+  return `(SELECT rt.task_id AS id FROM release_tasks rt WHERE rt.release_id = ${releaseRef} UNION SELECT t.id FROM tasks t WHERE t.release_id = ${releaseRef})`;
+}
+
 export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {
   const { rows } = await q.query('SELECT * FROM release_tasks WHERE release_id = $1 ORDER BY position, id', [releaseId]);
   return rows.map(rt);

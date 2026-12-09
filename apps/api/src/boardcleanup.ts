@@ -3,27 +3,35 @@
 //  2. A task that never started keeps the state `backlog`, which now means "not started": it is NOT in Needs action (OP #775: it belongs to the Backlog and comes
 //     back to Needs action only when started), and its FEATURE is
 //     Backlog when every task in it has not started (`featureIsBacklog`). Such a task without a feature gets one (`featureFor`).
-//  3. Open (and, OP #775, closed) features with no task at all (not even a closed one) are deleted. Features with any task, and live or going-out ones, stay.
+//  3. Open (and, OP #775, closed) features with no task at all (not even a closed one) are deleted once older than EMPTY_FEATURE_GRACE_HOURS (OP #768). Features with any task, and live or going-out ones, stay.
 import { pool } from './db.js';
 import { claimParked } from './repos/tasks.js';
-import { deleteRelease, featureTaskFacts, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
+import { featureTaskIdsSql, deleteRelease, featureTaskFacts, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
 import { featureIsFinished, taskIsGone } from './releases.js';
 import { featureHasWork, featureIsBacklog } from './taskrules.js';
 import { countReleaseTasks } from './repos/releases.js';
 import { addRound } from './repos/rounds.js';
 
-export interface CleanupFeature { id: number; title: string; state: string; tasks: number }
+export interface CleanupFeature { id: number; title: string; state: string; tasks: number; createdAt?: string | Date }
+
+/** OP #768: the one rule for an empty feature. An owner who just made one (create_feature with no tasks) keeps it for a day. */
+export const EMPTY_FEATURE_GRACE_HOURS = 24;
+export function emptyFeatureExpired(createdAt: string | Date | undefined, now: number = Date.now()): boolean {
+  if (createdAt === undefined) return true;
+  const t = new Date(createdAt).getTime();
+  return !Number.isFinite(t) || now - t >= EMPTY_FEATURE_GRACE_HOURS * 3_600_000;
+}
 export interface CleanupTask { id: number; title: string; state: string; backlogPrevState: string | null; releaseId: number | null }
 export interface CleanupPlan { deleteFeatures: CleanupFeature[]; restoreParked: CleanupTask[]; needFeature: CleanupTask[] }
 
 /** Pure: what the reconcile would do. `tasks` on a feature counts every task row, closed or archived included. */
-export function planCleanup(features: CleanupFeature[], tasks: CleanupTask[]): CleanupPlan {
+export function planCleanup(features: CleanupFeature[], tasks: CleanupTask[], now: number = Date.now()): CleanupPlan {
   const backlog = tasks.filter((t) => t.state === 'backlog');
   return {
     restoreParked: backlog.filter((t) => !!t.backlogPrevState),
     needFeature: backlog.filter((t) => !t.backlogPrevState && t.releaseId === null),
-    deleteFeatures: features.filter((f) => (f.state === 'open' || f.state === 'closed') && f.tasks === 0),
+    deleteFeatures: features.filter((f) => (f.state === 'open' || f.state === 'closed') && f.tasks === 0 && emptyFeatureExpired(f.createdAt, now)),
   };
 }
 
@@ -74,10 +82,10 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
     await reopenWronglyClosedFeatures();
     report.detachedTasks = await detachStaleTasks();
     const { rows } = await pool.query(
-      `SELECT r.id, r.title, r.state,
+      `SELECT r.id, r.title, r.state, r.created_at,
               (SELECT count(*) FROM release_tasks rt WHERE rt.release_id = r.id) + (SELECT count(*) FROM tasks t WHERE t.release_id = r.id) AS tasks
          FROM releases r`);
-    const plan = planCleanup(rows.map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, tasks: Number(r.tasks) })), []);
+    const plan = planCleanup(rows.map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, tasks: Number(r.tasks), createdAt: r.created_at as Date })), []);
     for (const f of plan.deleteFeatures) {
       try { if (await deleteRelease(f.id)) report.deletedFeatures.push(f.title); } catch (err) { console.error(`board cleanup: deleting feature ${f.id} failed`, err); }
     }
@@ -151,16 +159,15 @@ export async function reopenWronglyClosedFeatures(): Promise<string[]> {
   return out;
 }
 
-/** SQL: a feature has a task by either link (release_tasks row or tasks.release_id). The one "tasks of a feature" test (OP #730, OP #775). */
-const HAS_TASK_LINK = `(EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.release_id = r.id) OR EXISTS (SELECT 1 FROM tasks t WHERE t.release_id = r.id))`;
-
 /**
  * An open or closed feature with no task by either link is deleted (as at start, now on every sweep). OP #775: closed ones too: the
  * old rule only looked at `open`, so a feature closed when its tasks left was kept forever, "Closed · No tasks yet" in the Archive.
  */
 export async function deleteEmptyFeatures(): Promise<string[]> {
   const { rows } = await pool.query(
-    `SELECT r.id, r.title FROM releases r WHERE r.state IN ('open', 'closed') AND NOT ${HAS_TASK_LINK}`);
+    `SELECT r.id, r.title FROM releases r WHERE r.state IN ('open', 'closed')
+        AND NOT EXISTS (SELECT 1 FROM ${featureTaskIdsSql('r.id')} f)
+        AND r.created_at < now() - make_interval(hours => $1)`, [EMPTY_FEATURE_GRACE_HOURS]);
   const out: string[] = [];
   for (const r of rows) {
     try { if (await deleteRelease(Number(r.id))) out.push(r.title as string); } catch (err) { console.error(`board cleanup: deleting feature ${r.id} failed`, err); }
