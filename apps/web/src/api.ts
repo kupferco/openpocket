@@ -68,6 +68,8 @@ export interface Task {
   number: number;
   projectId: number;
   projectName: string;
+  /** OP #750: who created it. */
+  owner?: import('../../api/src/owners').Owner | null;
   /** The machine its open run is on or waits for (OP #528); null = GitHub Actions, or nothing running. */
   runsOn?: string | null;
   title: string;
@@ -501,7 +503,7 @@ export const api = {
   setPlacement: (projectId: number, p: { preset?: Preset; asleep?: AsleepChoice }) => call<Placement>(`/projects/${projectId}/placement`, { method: 'PUT', body: JSON.stringify(p) }),
   taskUsage: () => call<Record<number, UsageLine>>('/usage/tasks'),
   projectUsage: () => call<Record<number, UsageLine>>('/usage/projects'),
-  me: () => call<{ signedIn: boolean; mode?: 'single' | 'multi'; user?: { login: string; name: string | null } | null; needsSetup?: boolean }>('/me'),
+  me: () => call<{ signedIn: boolean; mode?: 'single' | 'multi'; user?: { login: string; name: string | null } | null; needsSetup?: boolean; userId?: number | null; projectOwner?: boolean }>('/me'),
   // The first-run journey (/welcome, FirstRun.tsx).
   firstRun: () => call<FirstRunState>('/firstrun'),
   guide: (id: string) => call<{ id: string; title: string; summary: string; body: string; provider: string | null; more: string | null }>(`/guides/${id}`),

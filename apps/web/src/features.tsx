@@ -2,12 +2,13 @@
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ownerMatches, showOwners, ownersIn, type Owner, type OwnerFilter } from '../../api/src/owners';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
-import { TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
+import { OwnerChip, ShowOwners, TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
 import { featureOutcome } from '../../api/src/taskrules';
 import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
-import { FEATURE_COLUMNS, ROW_TYPES, chipCounts, rowsFor, type TableChip } from './tasktablerules';
+import { FEATURE_COLUMNS, ROW_TYPES, withOwnerColumn, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey, approveOutcome, type ApproveResult } from './tasks';
 import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
@@ -379,12 +380,13 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   };
   const rules = (patch: { useStaging?: boolean; requireQa?: boolean }) => void api.setFeatureRules(f.projectId, patch).then(() => load(), (e: Error) => setErr(e.message));
   const open = f.state === 'open';
+  const showOwner = useContext(ShowOwners);
 
   return (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · <span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -459,7 +461,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
  *  the Tasks page's Active / Backlog / Archive switch, search, refresh, and the project filter from the top bar. */
 const FEATURE_LIST_VIEW = { scope: FEATURE_LIST_SCOPES.map((x) => x.key as string), chip: ['', 'building', 'deploying', 'live'], q: 'text' } as const;
 
-export function FeaturesList({ project, projects, onOpen, newFeature, onMessage }: { project: number; projects: Project[]; onOpen: (id: number) => void; newFeature: number; onMessage: (m: string) => void }) {
+export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOwners, onOpen, newFeature, onMessage }: { project: number; projects: Project[]; owner: OwnerFilter; meId: number | null; onOwners: (o: Owner[]) => void; onOpen: (id: number) => void; newFeature: number; onMessage: (m: string) => void }) {
   const [items, setItems] = useState<FeatureView[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -485,7 +487,10 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   useEffect(() => { if (!reading) return; const t = setTimeout(() => void load(), 3000); return () => clearTimeout(t); }, [reading, items, load]);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
   const now = Date.now();
-  const all = items ?? [];
+  const all = (items ?? []).filter((f) => ownerMatches(ownerFilter, f.owner?.id, meId));
+  const featureOwners = items ? ownersIn(items) : null;
+  useEffect(() => { if (featureOwners) onOwners(featureOwners); }, [featureOwners?.map((o) => o.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showOwner = showOwners((items ?? []).map((f) => f.owner?.id));
   const counts = featureChipCounts(all, now);
   const scopes = featureScopeCounts(all, now);
   const chipKey = chip ?? defaultFeatureChip(all, now);
@@ -494,10 +499,10 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
+    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0,
   }));
-  const empty = items && all.length === 0;
+  const empty = items && items.length === 0;
   return (
     <div className="ft">
       <h1 className="tm-large">Features</h1>
@@ -523,7 +528,7 @@ export function FeaturesList({ project, projects, onOpen, newFeature, onMessage 
           {scope === 'archive' && <p className="muted archive-note">{FEATURE_ARCHIVE_NOTE}</p>}
           {rows.length === 0
             ? <p className="ft-sub">{scope === 'backlog' ? 'No feature is waiting to start.' : 'No features here.'}</p>
-            : <TaskTable columns={ROW_TYPES.feature.columns} rows={rows} onOpen={() => undefined} onOpenFeatureRow={onOpen} />}
+            : <TaskTable columns={withOwnerColumn(ROW_TYPES.feature.columns, showOwner)} rows={rows} onOpen={() => undefined} onOpenFeatureRow={onOpen} />}
         </>
       )}
       {sheet && <NewFeatureSheet projects={projects} projectId={project} onClose={() => setSheet(false)} onDone={(m, id) => { onMessage(m); void load(); onOpen(id); }} />}

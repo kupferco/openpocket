@@ -7,6 +7,7 @@
     "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lifecycle:diagram": "tsx src/lifecycle-diagram-cli.ts > ../../docs/plans/366-central-task-rules-audit/lifecycle-diagram.md",
+    "convert": "tsx --env-file=../../.env src/convert-cli.ts",
     "seed": "tsx --env-file=../../.env src/seed-cli.ts",
     "setup": "tsx src/setup-cli.ts",
     "doctor": "tsx --env-file=../../.env src/doctor-cli.ts",

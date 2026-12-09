@@ -5,7 +5,7 @@ import type { ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releas
 export interface Release {
   id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
   prNumber: number | null; headSha: string | null; stagingState: string | null; prodState: string | null;
-  targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: string | null; createdAt: string; runsMachine: string | null; runsAgent: string | null; previewChoice: string | null;
+  targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; createdByUserId: number | null; qaAt: string | null; createdAt: string; runsMachine: string | null; runsAgent: string | null; previewChoice: string | null;
 }
 export interface ReleaseTask { id: number; releaseId: number; taskId: number; state: ReleaseTaskState; mergeSha: string | null; mergedAt: string | null; position: number }
 export interface ReleaseEvent { id: number; releaseId: number; kind: ReleaseEventKind; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }
@@ -19,7 +19,7 @@ function rel(r: Row): Release {
   return {
     id: Number(r.id), projectId: Number(r.project_id), number: r.number, title: r.title, state: r.state, stage: r.stage, branch: r.branch,
     prNumber: r.pr_number, headSha: r.head_sha, stagingState: r.staging_state, prodState: r.prod_state, targetBranch: r.target_branch,
-    mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!, runsMachine: r.runs_machine ?? null, runsAgent: r.runs_agent ?? null, previewChoice: r.preview_choice ?? null,
+    mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), createdByUserId: num(r.created_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!, runsMachine: r.runs_machine ?? null, runsAgent: r.runs_agent ?? null, previewChoice: r.preview_choice ?? null,
   };
 }
 const rt = (r: Row): ReleaseTask => ({ id: Number(r.id), releaseId: Number(r.release_id), taskId: Number(r.task_id), state: r.state, mergeSha: r.merge_sha, mergedAt: iso(r.merged_at), position: r.position });
@@ -94,6 +94,14 @@ export async function countReleaseTasks(releaseIds: number[]): Promise<Map<numbe
       GROUP BY rt.release_id`, [releaseIds]);
   for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature), notStarted: Number(r.not_started) });
   return out;
+}
+
+/**
+ * OP #768: the one definition of "the tasks of a feature". A task belongs to a feature by a `release_tasks` row (approved in or waiting)
+ * or only by `tasks.release_id` (not approved in yet). SQL fragment giving the task ids; `releaseRef` is the release id expression.
+ */
+export function featureTaskIdsSql(releaseRef: string): string {
+  return `(SELECT rt.task_id AS id FROM release_tasks rt WHERE rt.release_id = ${releaseRef} UNION SELECT t.id FROM tasks t WHERE t.release_id = ${releaseRef})`;
 }
 
 export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {

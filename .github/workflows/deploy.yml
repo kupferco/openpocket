@@ -688,6 +688,14 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
           TUNNEL_DOMAIN: ${{ vars.TUNNEL_DOMAIN }}
+          # OP #726: one instance on its own address. Repo variables (unset = as before: single mode, the Cloud Run address), so a
+          # push to main keeps the switch instead of undoing it. Production only; the test copies ignore them.
+          OPENPOCKET_MODE: ${{ github.ref_name == 'main' && vars.OPENPOCKET_MODE || '' }}
+          PUBLIC_URL: ${{ github.ref_name == 'main' && vars.PUBLIC_URL || '' }}
+          STARTER_TEMPLATE: ${{ github.ref_name == 'main' && vars.STARTER_TEMPLATE || '' }}
+          LANDING_URL: ${{ github.ref_name == 'main' && vars.LANDING_URL || '' }}
+          OWNER_GITHUB_LOGIN: ${{ github.ref_name == 'main' && vars.OWNER_GITHUB_LOGIN || '' }}
+          OWNER_GITHUB_ID: ${{ github.ref_name == 'main' && vars.OWNER_GITHUB_ID || '' }}
           IMAGE: ${{ steps.image.outcome == 'success' && format('{0}-docker.pkg.dev/{1}/cloud-run-source-deploy/{2}-build:{3}', vars.GCP_REGION, vars.GCP_PROJECT, github.event.repository.name, github.sha) || '' }}
         run: bash scripts/deploy.sh
 

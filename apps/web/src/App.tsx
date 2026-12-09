@@ -15,13 +15,14 @@ import { modelLabel } from '../../api/src/models';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
-import { ChipEl, TableChips, TaskTable } from './TaskTable';
+import { ChipEl, OwnerChip, ShowOwners, TableChips, TaskTable } from './TaskTable';
 import { RenameTitle, renameApi } from './RenameTitle';
-import { LIST_CHIPS, columnsForChip, listColumns } from './tasktablerules';
+import { LIST_CHIPS, columnsForChip, listColumns, withOwnerColumn } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { approveOutcome, type ApproveResult, featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
+import { defaultOwnerFilter, ownerFilterKey, ownerMatches, ownerName, readOwnerFilter, showOwners, ownersIn, type Owner, type OwnerFilter } from '../../api/src/owners';
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
@@ -1984,9 +1985,10 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
     document.body.classList.add('modal-open');
     return () => document.body.classList.remove('modal-open');
   }, []);
+  const showOwner = useContext(ShowOwners);
   return (
     <div className="tm tm-layer">
-      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
+      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} {showOwner && <OwnerChip owner={task.owner} plain />} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
     </div>
   );
 }
@@ -2301,14 +2303,14 @@ function UsageBanner() {
   );
 }
 
-type TaskFilters = { project: number; kind: Kind | 'untracked' | ''; projects: Project[] };
+type TaskFilters = { project: number; kind: Kind | 'untracked' | ''; projects: Project[]; owner: OwnerFilter; meId: number | null; onOwners: (o: Owner[]) => void };
 
 function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, resetFilters, newTask, user, overlay, onOverlayClose }: {
   overlay: number | null; onOverlayClose: () => void;
   tourModal?: boolean; user: string | null; focus: number | null; openHistory: (id: number) => void; openAdminHistory: () => void;
   filters: TaskFilters; resetFilters: () => void; newTask: number;
 }) {
-  const { project, kind, projects } = filters;
+  const { project, kind, projects, owner: ownerFilter, meId, onOwners } = filters;
   // OP #672: the Feature filter above the table. Nothing ticked = every feature, and tasks in none.
   const [featureIds, setFeatureIds] = useState<number[]>([]);
   const featureNavCtx = useContext(FeatureNav);
@@ -2473,10 +2475,13 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     if (v === 'live' && !archived(t, Date.now())) setStageFilter('live');
   }, [focus, tasks === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const taskOwners = tasks ? ownersIn(tasks) : null;
+  useEffect(() => { if (taskOwners) onOwners(taskOwners); }, [taskOwners?.map((o) => o.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!tasks) return <p className="muted">Loading…</p>;
   const t0 = Date.now();
+  const showOwner = showOwners(tasks.map((t) => t.owner?.id));
   const onlyUntracked = kind === 'untracked';
-  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && matchesKind(t, kinds) && matchesSearch(t, search) && (featureIds.length === 0 || (!!t.feature && featureIds.includes(t.feature.id))));
+  const inScope = onlyUntracked ? [] : tasks.filter((t) => (!project || t.projectId === project) && ownerMatches(ownerFilter, t.owner?.id, meId) && matchesKind(t, kinds) && matchesSearch(t, search) && (featureIds.length === 0 || (!!t.feature && featureIds.includes(t.feature.id))));
   // Untracked pull requests (OP #582) sit in Needs action of the Active scope, with the same Project, Type and search filters.
   const untrackedShown = scope === 'active' && (kind === '' || onlyUntracked) ? un.rows.filter((r) => (!project || r.projectId === project) && matchesUntrackedSearch(r, search)) : [];
   const untrackedHere = untrackedShown.length > 0 && (stageFilter === 'all' || stageFilter === 'waiting');
@@ -2564,6 +2569,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           <span className="ref tnum">{t.ref}</span>
           <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>
         </div>
+        {showOwners(tasks.map((x) => x.owner?.id)) && <OwnerChip owner={t.owner} plain />}
         {statusBlock(t)}
         <div className="bd-chips">{chipsOf(t, t0).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />)}</div>
       </article>
@@ -2699,7 +2705,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
                 action={<Btn tour="create-empty" onClick={() => setSheet({ editing: null })}>Create task</Btn>} />
             )}
             {(rows.length > 0 || untrackedHere) && !mobileList && (
-              <TaskTable columns={columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={(t) => toggle(t.id)}
+              <TaskTable columns={withOwnerColumn(columnsForChip(listColumns({ selecting, showStage }), undefined, stageFilter), showOwner)} onOpenFeature={featureNavCtx.openFeature} now={t0} onOpen={(t) => toggle(t.id)}
                 before={untrackedHere && <UntrackedTableRows rows={untrackedShown} selecting={selecting} showStage={showStage} onChanged={untrackedDone} onError={untrackedFail} />}
                 rows={page.map((t) => ({
                   task: t, first: t.id === page[0]?.id, flash: flash.includes(t.id), select: tickbox(t),
@@ -2768,6 +2774,15 @@ function AppInner() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [me, setMe] = useState<{ login: string; name: string | null } | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  // OP #750: the Owner filter. Mine is the default for people who are not the project owner, when several people own things.
+  const [meId, setMeId] = useState<number | null>(null);
+  const [projectOwner, setProjectOwner] = useState(true);
+  const [owners, setOwners] = useState<Owner[]>([]);
+  const [ownerChoice, setOwnerChoice] = useState<OwnerFilter | null>(null);
+  const multiOwner = owners.length > 1;
+  const ownerFilter: OwnerFilter = !multiOwner ? 'all' : typeof ownerChoice === 'number' && !owners.some((o) => o.id === ownerChoice) ? defaultOwnerFilter(true, projectOwner) : ownerChoice ?? defaultOwnerFilter(true, projectOwner);
+  const pickOwner = (v: OwnerFilter) => { setOwnerChoice(v); try { localStorage.setItem(ownerFilterKey(String(meId ?? 'me')), String(v)); } catch { /* private mode */ } };
+  const reportOwners = useCallback((list: Owner[]) => setOwners((cur) => (cur.map((o) => o.id).join() === list.map((o) => o.id).join() ? cur : list)), []);
   // The first-run tooltip tour on the real board (?tour=1 after Start project, or Setup guide in the account menu).
   const [tour, setTour] = useState(() => new URLSearchParams(location.search).get('tour') === '1' ? 1 : 0);
   const [tourMenu, setTourMenu] = useState(false);
@@ -2836,7 +2851,7 @@ function AppInner() {
   const openAdminHistory = (id: number | null = null) => { setAdminOpen(true); setFocus(null); setHistoryTask(id); setAdminSection('history'); setAdminKey((k) => k + 1); setTab('admin'); };
   const openHistory = (id: number) => openAdminHistory(id);
   const [profileVersion, setProfileVersion] = useState(0);
-  useEffect(() => void api.me().then((m) => { setSignedIn(m.signedIn); setMe(m.user ?? null); setNeedsSetup(!!m.needsSetup); }), []);
+  useEffect(() => void api.me().then((m) => { setSignedIn(m.signedIn); setMe(m.user ?? null); setNeedsSetup(!!m.needsSetup); setMeId(m.userId ?? null); setProjectOwner(m.projectOwner !== false); try { setOwnerChoice(readOwnerFilter(localStorage.getItem(ownerFilterKey(String(m.userId ?? 'me'))), [])); } catch { /* private mode */ } }), []);
   // The project filter is remembered per user in this browser, restored once the project list is known.
   const projectRestored = useRef(false);
   useEffect(() => {
@@ -2885,6 +2900,13 @@ function AppInner() {
               <option value={0}>Project</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
+            {multiOwner && (
+              <select className="tm-sel" aria-label="Owner" value={String(ownerFilter)} onChange={(e) => pickOwner(e.target.value === 'all' || e.target.value === 'mine' ? e.target.value : Number(e.target.value))}>
+                <option value="all">Owner: All</option>
+                <option value="mine">Mine</option>
+                {owners.filter((o) => o.id !== meId).map((o) => <option key={o.id} value={o.id}>{ownerName(o)}</option>)}
+              </select>
+            )}
             <select className="tm-sel" aria-label="Type" value={kind} disabled={onFeatures} title={onFeatures ? 'Type does not apply to features' : undefined} onChange={(e) => setKind(e.target.value as Kind | 'untracked' | '')}>
               <option value="">Type</option>
               {KIND_LIST.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
@@ -2896,18 +2918,20 @@ function AppInner() {
         usage={<UsageMeter onOpenPage={() => { setAdminOpen(true); setAdminSection('usage'); setAdminKey((k) => k + 1); go('admin'); }} />}
         avatar={<ProfileMenu version={profileVersion} tourOpen={tourMenu} onSetupGuide={me ? () => setTour((n) => n + 1) : undefined} onProfile={() => go('profile')} onAdmin={() => { setAdminOpen(false); setAdminSection('overview'); setAdminKey((k) => k + 1); go('admin'); }} onSignOut={async () => { await api.logout(); setSignedIn(false); setMe(null); }} />}
       />
+      <ShowOwners.Provider value={multiOwner}>
       <FeatureNav.Provider value={featureNav}>
       <main className={`tm-wrap tm-main${tab === 'admin' ? ' wide' : ''}${tab === 'tasks' ? ' bwide' : ''}`}>
         {tab === 'tasks' && <div className="ft-tabs"><Tabs tabs={['Tasks', 'Features']} tab={boardTab} onTab={(t) => { setBoardTab(t as 'Tasks' | 'Features'); setFeatureId(null); setFeatureNote(null); }} /></div>}
         {onFeatures && featureNote && <p className="ft-note" role="status">{featureNote}</p>}
         {onFeatures && (featureId
           ? <FeatureScreen id={featureId} onBack={() => setFeatureId(null)} onMessage={setFeatureNote} />
-          : <FeaturesList project={project} projects={projects} onOpen={setFeatureId} newFeature={newFeature} onMessage={setFeatureNote} />)}
-        {tab === 'tasks' && <div hidden={boardTab !== 'Tasks' && overlay === null} className={boardTab !== 'Tasks' ? 'ft-under' : undefined}><Tasks overlay={overlay} onOverlayClose={() => setOverlay(null)} key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
+          : <FeaturesList project={project} projects={projects} owner={ownerFilter} meId={meId} onOwners={reportOwners} onOpen={setFeatureId} newFeature={newFeature} onMessage={setFeatureNote} />)}
+        {tab === 'tasks' && <div hidden={boardTab !== 'Tasks' && overlay === null} className={boardTab !== 'Tasks' ? 'ft-under' : undefined}><Tasks overlay={overlay} onOverlayClose={() => setOverlay(null)} key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects, owner: ownerFilter, meId, onOwners: reportOwners }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}
       </main>
       </FeatureNav.Provider>
+      </ShowOwners.Provider>
       {tour > 0 && <BoardTour key={tour} onView={tourView} onDone={endTour} />}
     </div>
   );
