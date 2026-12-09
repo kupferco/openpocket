@@ -280,12 +280,14 @@ if [[ "$OPENPOCKET_ENV" == production ]]; then
   done
 fi
 # Only production sends notifications; the test copies stay quiet.
+# Multi mode must not mount CLAUDE_OAUTH_TOKEN, NTFY_TOPIC or NOTIFY_EMAIL: apps/api/src/modeguard.ts SINGLE_ONLY refuses to boot with
+# any of them. Keep the three multi-mode checks in this file in step with that list (NOTIFY_FROM is allowed).
 if [[ "$OPENPOCKET_ENV" == production ]]; then
   if [[ "${OPENPOCKET_MODE:-single}" != multi ]] && secret $P-ntfy-topic; then SECRETS+=",NTFY_TOPIC=$P-ntfy-topic:latest"; fi
   if secret $P-resend-api-key; then SECRETS+=",RESEND_API_KEY=$P-resend-api-key:latest"; fi
   # No personal addresses live in the code: they come from these secrets.
   # Without them (and without NOTIFY_EMAIL / NOTIFY_FROM in the environment) email is skipped.
-  if secret $P-notify-email; then SECRETS+=",NOTIFY_EMAIL=$P-notify-email:latest"; fi
+  if [[ "${OPENPOCKET_MODE:-single}" != multi ]] && secret $P-notify-email; then SECRETS+=",NOTIFY_EMAIL=$P-notify-email:latest"; fi
   if secret $P-notify-from; then SECRETS+=",NOTIFY_FROM=$P-notify-from:latest"; fi
 fi
 
@@ -316,8 +318,11 @@ if [[ -n "$REPO" ]]; then ENVS+=",OPENPOCKET_REPO=$REPO"; fi
 # Plain env values, only when no secret supplies them (see above).
 if [[ "$OPENPOCKET_ENV" == production ]]; then
   ENVS+=",SKETCH_BUCKET=${P}-sketches-$PROJECT" # created by deploy:ci-setup
-  if [[ -n "${NOTIFY_EMAIL:-}" ]] && ! secret $P-notify-email; then ENVS+=",NOTIFY_EMAIL=$NOTIFY_EMAIL"; fi
+  if [[ "${OPENPOCKET_MODE:-single}" != multi ]] && [[ -n "${NOTIFY_EMAIL:-}" ]] && ! secret $P-notify-email; then ENVS+=",NOTIFY_EMAIL=$NOTIFY_EMAIL"; fi
   if [[ -n "${NOTIFY_FROM:-}" ]] && ! secret $P-notify-from; then ENVS+=",NOTIFY_FROM=$NOTIFY_FROM"; fi
+  # Legal pages (/terms, /privacy), both modes. --set-env-vars replaces everything, so they must be passed on every deploy.
+  if [[ -n "${CONTACT_EMAIL:-}" ]]; then ENVS+=",CONTACT_EMAIL=$CONTACT_EMAIL"; fi
+  if [[ -n "${LEGAL_UPDATED:-}" ]]; then ENVS+=",LEGAL_UPDATED=$LEGAL_UPDATED"; fi
 fi
 # Cloudflare values are plain (not secret). All three or none: a partial set would show links that do not open.
 # --set-env-vars replaces every setting each deploy, so they must be listed here to survive.
