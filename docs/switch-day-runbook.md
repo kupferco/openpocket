@@ -10,8 +10,8 @@ Nothing is switched live before step 8. Write the time next to each step; stop a
        Check `op.openpocket.cloud` and a feature address still open.
 3. [ ] **GitHub App.** Do not edit its addresses yet. Make sure the client secret, private key and webhook secret are at hand (or generate new ones, store them in step 4).
 4. [ ] **Secrets.** In Secret Manager: `<prefix>-github-app-id`, `-slug` (the new slug after renaming), `-client-id`, `-client-secret`, `-private-key`, `<prefix>-github-webhook-secret`.
-5. [ ] **Repo variables** (Settings, Secrets and variables, Actions, Variables): `OPENPOCKET_MODE=multi`, `PUBLIC_URL=https://app.openpocket.cloud`, `STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (your GitHub login). Do not trigger a deploy yet.
-6. [ ] **Starter template** repo is public. **Legal pages:** read `/terms` and `/privacy` yourself and set `CONTACT_EMAIL` (your read is enough for the first invited people; a lawyer before any paid plan).
+5. [ ] **Repo variables** (Settings, Secrets and variables, Actions, Variables): `OPENPOCKET_MODE=multi`, `PUBLIC_URL=https://app.openpocket.cloud`, `STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (your GitHub login), `CONTACT_EMAIL` (shown on the legal pages) and optionally `LEGAL_UPDATED`. Do not trigger a deploy yet.
+6. [ ] **Starter template** repo is public. **Legal pages:** read `/terms` and `/privacy` yourself and make sure the repo variable `CONTACT_EMAIL` is set (the deploy passes it to the service; your read is enough for the first invited people; a lawyer before any paid plan).
 7. [ ] **Dry run** on a copy: `DATABASE_URL=<copy of production> OWNER_GITHUB_LOGIN=<your login> npm run convert -w @openpocket/api -- dry-run --copy` (`docs/convert-to-multi.md`). Read the output; it rolls back. Say go.
 
 ## Switch

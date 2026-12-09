@@ -696,6 +696,8 @@ jobs:
           LANDING_URL: ${{ github.ref_name == 'main' && vars.LANDING_URL || '' }}
           OWNER_GITHUB_LOGIN: ${{ github.ref_name == 'main' && vars.OWNER_GITHUB_LOGIN || '' }}
           OWNER_GITHUB_ID: ${{ github.ref_name == 'main' && vars.OWNER_GITHUB_ID || '' }}
+          CONTACT_EMAIL: ${{ github.ref_name == 'main' && vars.CONTACT_EMAIL || '' }}
+          LEGAL_UPDATED: ${{ github.ref_name == 'main' && vars.LEGAL_UPDATED || '' }}
           IMAGE: ${{ steps.image.outcome == 'success' && format('{0}-docker.pkg.dev/{1}/cloud-run-source-deploy/{2}-build:{3}', vars.GCP_REGION, vars.GCP_PROJECT, github.event.repository.name, github.sha) || '' }}
         run: bash scripts/deploy.sh
 
