@@ -93,3 +93,18 @@ test('OP #768: the SQL delete honours the grace period too', () => {
   const fn = src.slice(src.indexOf('export async function deleteEmptyFeatures'), src.indexOf('export async function sweepStaleAndEmpty'));
   assert.match(fn, /created_at < now\(\) - make_interval/);
 });
+
+// OP #778: a feature is never closed over an open task, whichever link holds it.
+import { featureIsFinished } from './releases.js';
+test('a feature with one closed release_tasks row and one open task linked only by tasks.release_id stays open', () => {
+  assert.equal(featureIsFinished([{ state: 'closed', place: 'waiting' }, { state: 'working', place: null }]), false);
+  assert.equal(featureIsFinished([{ state: 'closed', place: 'waiting' }, { state: 'closed', place: null }]), true);
+  assert.equal(featureIsFinished([]), false);
+  assert.equal(featureIsFinished([{ state: 'closed', place: 'in_feature' }]), false);
+});
+test('the close step reads both links through the shared helper, and the start reopens wrongly closed features', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const b = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  assert.match(b.slice(b.indexOf('export async function closeFinishedFeatures')), /featureTaskFacts/);
+  assert.match(readFileSync(join(here, 'index.ts'), 'utf8'), /reopenWronglyClosedFeatures\(\)/);
+});

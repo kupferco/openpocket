@@ -899,9 +899,9 @@ export async function unfinishedPushRuns(repo: Repo, workflow: string, branch: s
 
 // --- Production deploy runs --------------------------------------------------
 
-type RawRun = { id: number; html_url: string; status: string; conclusion: string | null; head_sha: string; event: string; head_branch?: string | null; created_at: string; run_started_at?: string | null; run_attempt?: number; path?: string };
+type RawRun = { id: number; html_url: string; status: string; conclusion: string | null; head_sha: string; event: string; head_branch?: string | null; created_at: string; run_started_at?: string | null; run_attempt?: number; path?: string; failedJob?: string };
 const toDeployRun = (r: RawRun): DeployRun => ({
-  id: r.id, url: r.html_url, status: r.status, conclusion: r.conclusion, headSha: r.head_sha, event: r.event, headBranch: r.head_branch ?? null, createdAt: r.created_at, startedAt: r.run_started_at ?? r.created_at, attempt: r.run_attempt ?? 1,
+  id: r.id, url: r.html_url, status: r.status, conclusion: r.conclusion, headSha: r.head_sha, event: r.event, headBranch: r.head_branch ?? null, createdAt: r.created_at, startedAt: r.run_started_at ?? r.created_at, attempt: r.run_attempt ?? 1, ...(r.failedJob ? { failedJob: r.failedJob } : {}),
 });
 
 export const isDeployWorkflowPath = (path: string | undefined): boolean => !path || !/(^|[\/_.-])(test|tests|ci|check|checks|lint|preview|pr|codeql|label|stale)([._-]|\.ya?ml$)/i.test(path.split('/').pop() ?? '');
@@ -917,7 +917,9 @@ export async function prodRuns(repo: Repo, branch: string, sha: string, workflow
     gh<{ workflow_runs: RawRun[] }>(`${base}?branch=${encodeURIComponent(branch)}&per_page=30`),
   ]);
   const all = new Map<number, DeployRun>();
-  for (const r of [...(exact.body?.workflow_runs ?? []), ...(recent.body?.workflow_runs ?? [])]) {
+  // OP #778: a run GitHub calls cancelled because one of its jobs failed (fail-fast) is a failed deploy, naming that job.
+  const settled = await settleCancelledRuns(repo, [...(exact.body?.workflow_runs ?? []), ...(recent.body?.workflow_runs ?? [])]);
+  for (const r of settled) {
     if (r.event === 'push' || r.event === 'workflow_dispatch') all.set(r.id, toDeployRun(r));
   }
   const mine = onProdBranch([...all.values()], branch);

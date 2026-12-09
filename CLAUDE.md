@@ -903,6 +903,14 @@ When the brief says `OpenPocket-Task-Type: diagnosis`, find out what is wrong an
 - `findings.md` has the sections Summary (two plain sentences), Timeline, Root cause (ending with `Confidence: confirmed|likely|guess`), Could not confirm, Suggested fixes (numbered, `(size: small, risk: low, kind: preview)`), Ruled out. Redact secrets and personal data.
 - Merging a diagnosis keeps the document on main; nothing deploys.
 
+### Project memory
+
+`.openpocket/memory.md` is the project's curated map (architecture, glossary, gotchas, file index). Read it first.
+
+- Only a memory refresh task (brief says `OpenPocket-Task-Type: memory`) may change it, and it may write only `.openpocket/memory.md` and `.openpocket/memory/`. Any other changed file fails the run ("Memory task changed app files") and nothing is pushed.
+- Any other task never edits it. If it was wrong or missing something, add one line `OpenPocket-Memory: <what is wrong>` to your final answer.
+- Keep it under about 4,000 tokens; mark each item that points at a file with `source: <repo path>`; never put secrets or an earlier task's conversation in it.
+
 
 ## Telling OpenPocket about previews and deploys
 
@@ -923,8 +931,8 @@ The step skips when the secrets are unset and never fails the job:
   run: |
     [ -n "$OPENPOCKET_URL" ] && [ -n "$OPENPOCKET_HOOK_SECRET" ] || { echo "OpenPocket secrets not set; skipping."; exit 0; }
     jq -n --arg repo "${{ github.repository }}" --arg branch "$BRANCH" --arg url "<preview url>" --arg sha "${{ github.event.pull_request.head.sha || github.sha }}" '{repo:$repo,branch:$branch,url:$url,sha:$sha}' |
-      curl -sS -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
-        -H "Content-Type: application/json" --data-binary @- || true
+      curl -sS --retry 3 --retry-all-errors --connect-timeout 5 -m 20 -X POST "$OPENPOCKET_URL/hooks/preview" -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" \
+        -H "Content-Type: application/json" --data-binary @- || echo "::warning::Could not tell OpenPocket the preview is ready. Re-run this job to send it again."
 # after the production deploy, on success and on failure
 - name: Report deploy to OpenPocket
   if: always()

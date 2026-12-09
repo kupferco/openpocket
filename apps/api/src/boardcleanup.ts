@@ -5,9 +5,9 @@
 //  3. Open features with no task at all (not even a closed one) are deleted once older than EMPTY_FEATURE_GRACE_HOURS (OP #768). Features with any task, and live or going-out ones, stay.
 import { pool } from './db.js';
 import { claimParked } from './repos/tasks.js';
-import { featureTaskIdsSql, deleteRelease, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
+import { featureTaskIdsSql, featureTaskFacts, deleteRelease, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
-import { taskIsGone } from './releases.js';
+import { featureIsFinished, taskIsGone } from './releases.js';
 import { featureHasWork, featureIsBacklog } from './taskrules.js';
 import { countReleaseTasks } from './repos/releases.js';
 import { addRound } from './repos/rounds.js';
@@ -127,17 +127,34 @@ export async function detachClosedTask(taskId: number): Promise<boolean> {
  * `closed`, which the Features Archive shows as Closed. Runs before the tasks are detached, so the feature still knows its tasks.
  */
 export async function closeFinishedFeatures(): Promise<string[]> {
-  const ids = featureTaskIdsSql('r.id');
-  const { rows } = await pool.query(
-    `UPDATE releases r SET state = 'closed', updated_at = now()
-      WHERE r.state = 'open'
-        AND EXISTS (SELECT 1 FROM ${ids} f)
-        AND NOT EXISTS (SELECT 1 FROM ${ids} f JOIN tasks t ON t.id = f.id
-                         LEFT JOIN release_tasks rt ON rt.task_id = t.id AND rt.release_id = r.id
-                         WHERE NOT ((t.state = 'closed' OR t.archive_override = 'archived') AND t.state <> 'merged'
-                                    AND COALESCE(rt.state, '') <> 'in_feature'))
-      RETURNING r.title`);
-  return rows.map((r) => r.title as string);
+  // OP #778: judged on every task of the feature, through `release_tasks` and `tasks.release_id` alike (`featureTaskFacts`).
+  const open = (await pool.query(`SELECT id FROM releases WHERE state = 'open'`)).rows.map((r) => Number(r.id));
+  const facts = await featureTaskFacts(open);
+  const out: string[] = [];
+  for (const id of open) {
+    if (!featureIsFinished(facts.get(id) ?? [])) continue;
+    // The state is checked again in the write, and a task that joined since is checked once more, so nothing open is ever closed over.
+    const { rows } = await pool.query(`UPDATE releases SET state = 'closed', updated_at = now() WHERE id = $1 AND state = 'open' RETURNING title`, [id]);
+    if (rows[0]) {
+      if (featureIsFinished((await featureTaskFacts([id])).get(id) ?? [])) out.push(rows[0].title as string);
+      else await pool.query(`UPDATE releases SET state = 'open', updated_at = now() WHERE id = $1 AND state = 'closed'`, [id]);
+    }
+  }
+  return out;
+}
+
+/** OP #778, one-off at start, idempotent: a feature that was closed while it still has a task that is not gone is open again. */
+export async function reopenWronglyClosedFeatures(): Promise<string[]> {
+  const closed = (await pool.query(`SELECT id, title FROM releases WHERE state = 'closed'`)).rows;
+  const facts = await featureTaskFacts(closed.map((r) => Number(r.id)));
+  const out: string[] = [];
+  for (const r of closed) {
+    const tasks = facts.get(Number(r.id)) ?? [];
+    if (!tasks.some((t) => !taskIsGone(t, t.place ?? undefined))) continue;
+    const { rowCount } = await pool.query(`UPDATE releases SET state = 'open', updated_at = now() WHERE id = $1 AND state = 'closed'`, [r.id]);
+    if (rowCount) out.push(r.title as string);
+  }
+  return out;
 }
 
 /** An open feature with no task row at all is deleted (as at start, now on every sweep). */

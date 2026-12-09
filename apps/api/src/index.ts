@@ -16,7 +16,7 @@ import { checkHostOffline } from './fastmodewire.js';
 import './sharedpreviewwire.js';
 import { backfillRequests } from './repos/requests.js';
 import { backfillFeatures } from './releaseengine.js';
-import { reconcileBoard, sweepStaleAndEmpty } from './boardcleanup.js';
+import { reconcileBoard, reopenWronglyClosedFeatures, sweepStaleAndEmpty } from './boardcleanup.js';
 import { realDeps as featureRealDeps } from './releasewire.js';
 import { purgeOldEvents } from './repos/events.js';
 import { purgeTaskFiles } from './repos/taskfiles.js';
@@ -183,6 +183,7 @@ await backfillAgentManual().catch((err) => console.error('manual backfill failed
 await backfillRequests().catch((err) => console.error('request backfill failed', err));
 await switchOwnProjectCode().then((d) => d.length && console.log('Task code switched to OP')).catch((err) => console.error('task code switch failed', err));
 await backfillFeatures(config.isPreview || process.env.OPENPOCKET_ENV !== 'production' ? null : await featureRealDeps()).catch((err: unknown) => console.error('feature backfill failed', err));
+await reopenWronglyClosedFeatures().then((t) => { if (t.length) console.log('Reopened features closed with open tasks', JSON.stringify(t)); }).catch((err: unknown) => console.error('reopen features failed', err));
 await reconcileBoard(config.isPreview || process.env.OPENPOCKET_ENV !== 'production' ? null : await featureRealDeps()).then((r) => { if (r.deletedFeatures.length || r.movedTasks.length) console.log('Board cleanup', JSON.stringify(r)); }).catch((err: unknown) => console.error('board cleanup failed', err));
 if (config.isPreview) {
   const seeded = await seedPreview(pool, process.env.SEED_REV ?? 'dev');
