@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.12.0';
+export const VERSION = '1.12.1';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 export const PROXY_PORT = 47821;
@@ -1448,7 +1448,10 @@ class Agent {
     // OP #679: databases of versions that are gone are dropped; those of versions still here stay (a restart keeps the data).
     this.localDb.dropOrphans().then((gone) => { if (gone.length) log(`Dropped ${gone.length} preview database(s) of versions that no longer exist.`); }).catch((err) => log('preview databases:', err.message));
     setInterval(() => { this.localDb.idleStop(this.slots.localDbInUse()).then((stopped) => { if (stopped) log('The preview Postgres server was idle for 2 hours and is stopped.'); }).catch(() => undefined); }, 5 * 60 * 1000).unref();
-    await beat();
+    // A fresh update is confirmed by the first heartbeat that gets through; the watcher started by the old version rolls back otherwise.
+    const mark = readUpdateMark();
+    if (mark && mark.to === VERSION) writeUpdateMark({ ...mark, pid: process.pid });
+    try { await this.heartbeat(); confirmUpdate(); } catch (err) { log('heartbeat:', err.message); }
     setInterval(beat, 15000);
     // Wake detection: a 5 s timer that fires 30 s or more late means the machine slept. The connections are dead, so drop
     // the waiting call, beat at once and renew every lease before the server gives the run away.
@@ -1461,8 +1464,8 @@ class Agent {
     setInterval(() => { this.cleanOld().catch((err) => log('cleanup:', err.message)); }, 6 * 3600 * 1000).unref();
     setTimeout(() => { this.cleanOld().catch((err) => log('cleanup:', err.message)); }, 60_000).unref();
     const update = async () => {
-      if (this.jobs.size > 0 || !process.env.OPENPOCKET_SERVICE) return;
-      try { const v = await selfUpdate(this.cfg.url); if (v) { log(`Updated to ${v} from ${this.cfg.url}; restarting.`); process.exit(0); } } catch (err) { log('update check:', err.message); }
+      if (this.jobs.size > 0) return;
+      try { const v = await selfUpdate(this.cfg.url); if (v) { log(`Updated to ${v} from ${this.cfg.url}; handing over.`); handOver(v); } } catch (err) { log('update check:', err.message); }
     };
     setTimeout(update, 30000).unref();
     setInterval(update, 30 * 60 * 1000).unref();
@@ -2112,6 +2115,63 @@ export async function selfUpdate(url, file = join(HOME, 'agent.mjs'), keys = TRU
     copyFileSync(next, file);
     return doc.version;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// ---- hand over after an update ----------------------------------------------------------------------------------------
+// The old version never just exits. It writes update.json, starts a small watcher that does not depend on any agent file,
+// and then leaves in the way that gets a new version running: a service exits non-zero (launchd KeepAlive with
+// SuccessfulExit=false does not restart on 0), a hand-started agent spawns the new file itself.
+// The new version removes update.json after its first heartbeat; if that has not happened in time the watcher puts the previous
+// file back, stops the new process and starts the previous version.
+export const UPDATE_MARK = join(HOME, 'update.json');
+export const HANDOVER_EXIT_CODE = 75;
+export const HEARTBEAT_WAIT_MS = 90_000;
+export const ROLLBACK_SCRIPT = `
+const fs = require('fs'), cp = require('child_process');
+const [mark, file, prev, waitMs, mode, logFile] = process.argv.slice(1);
+const log = (m) => { try { fs.appendFileSync(logFile, new Date().toISOString() + ' ' + m + '\\n'); } catch {} };
+const start = Date.now();
+const timer = setInterval(() => {
+  if (!fs.existsSync(mark)) { log('Update check: the new version sent a heartbeat; update confirmed.'); process.exit(0); }
+  if (Date.now() - start < Number(waitMs)) return;
+  clearInterval(timer);
+  let pid = 0; try { pid = JSON.parse(fs.readFileSync(mark, 'utf8')).pid || 0; } catch {}
+  log('Update check: no heartbeat from the new version in ' + Math.round(Number(waitMs) / 1000) + ' s; rolling back to the previous version.');
+  try { fs.copyFileSync(prev, file); fs.rmSync(mark, { force: true }); log('Update check: previous version restored.'); } catch (e) { log('Update check: rollback failed: ' + e.message); process.exit(1); }
+  if (pid) { try { process.kill(pid); } catch {} }
+  if (mode === 'hand') {
+    const out = fs.openSync(logFile, 'a');
+    cp.spawn(process.execPath, [file, 'run'], { detached: true, stdio: ['ignore', out, out] }).unref();
+    log('Update check: previous version started.');
+  } else log('Update check: the service restarts the previous version.');
+  process.exit(0);
+}, 1000);
+`;
+export const readUpdateMark = (file = UPDATE_MARK) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+export const writeUpdateMark = (m, file = UPDATE_MARK) => { try { writeFileSync(file, JSON.stringify(m)); } catch { /* read-only home */ } };
+export function confirmUpdate(file = UPDATE_MARK, version = VERSION) {
+  const m = readUpdateMark(file);
+  if (!m || m.to !== version) return false;
+  rmSync(file, { force: true });
+  log(`Update to ${version} confirmed: the heartbeat got through.`);
+  return true;
+}
+/** Starts the watcher, then either exits for the service to restart us or starts the new version by hand. */
+export function handOver(version, o = {}) {
+  const { file = join(HOME, 'agent.mjs'), mark = UPDATE_MARK, service = process.env.OPENPOCKET_SERVICE || '', exit = (c) => process.exit(c), spawnFn = spawn, waitMs = HEARTBEAT_WAIT_MS, logFile = join(HOME, 'agent.log') } = o;
+  const mode = service ? 'service' : 'hand';
+  writeUpdateMark({ from: VERSION, to: version, at: new Date().toISOString(), mode, pid: null }, mark);
+  spawnFn(process.execPath, ['-e', ROLLBACK_SCRIPT, mark, file, file + '.prev', String(waitMs), mode, logFile], { detached: true, stdio: 'ignore' }).unref();
+  log('Update: watcher started; it rolls back if the new version sends no heartbeat.');
+  if (mode === 'hand') {
+    let out = 'ignore'; try { out = openSync(logFile, 'a'); } catch { /* no log file */ }
+    spawnFn(process.execPath, [file, 'run'], { detached: true, stdio: ['ignore', out, out] }).unref();
+    log('Update: started the new version by hand; this one stops.');
+    exit(0);
+  } else {
+    log(`Update: exiting with code ${HANDOVER_EXIT_CODE} so the service starts the new version.`);
+    exit(HANDOVER_EXIT_CODE);
+  }
 }
 
 // --name value, and bare flags (--follow, -f, --daemon) as true; a plain first word is `_`.

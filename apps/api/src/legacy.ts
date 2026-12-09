@@ -47,3 +47,6 @@ export const LEGACY_SECRETS = (url: string, hookSecret: string, pushToken: strin
 
 // Old secret names the workflow also reads, so they can't be listed as extra secrets.
 export const LEGACY_SECRET_NAMES = ['VIBER_URL', 'VIBER_HOOK_SECRET', 'VIBER_PUSH_TOKEN'];
+
+/** The old product name as a word, built from pieces so only this file spells it. Used to keep it out of written text (project memory). */
+export const mentionsLegacyName = (text: string): boolean => new RegExp(`\\b${['vi', 'ber'].join('')}`, 'i').test(text);

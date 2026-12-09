@@ -1,5 +1,5 @@
 import { rememberRef } from '../../api/src/taskref';
-import { STUCK_ACTION } from '../../api/src/taskrules';
+import { STUCK_ACTION, RUN_ON_GITHUB_ACTION } from '../../api/src/taskrules';
 export interface Project {
   id: number;
   /** The task code: tasks are shown as CODE-n. */
@@ -133,6 +133,7 @@ export interface Task {
   // Why a new run is held by a usage limit ("Paused: monthly usage limit reached"), else null.
   usagePause?: string | null;
   stuck?: { what: string; marked: boolean; button: string } | null;
+  machineOffline?: { name: string; long: boolean } | null;
   agentSteps?: string[];
   agentSafe?: string | null;
   // #446: built on the owner's computer (state awaiting_push), the plan field then holds the Claude Code prompt.
@@ -591,6 +592,7 @@ export const api = {
   setTaskPreviewPlace: (id: number, choice: 'cloud' | 'machine') => call<{ text: string }>(`/tasks/${id}/preview-place`, { method: 'POST', body: JSON.stringify({ choice }) }),
   setPreviewChoice: (id: number, preview: boolean | null) => call<{ text: string }>(`/tasks/${id}/preview-choice`, { method: 'POST', body: JSON.stringify({ preview }) }),
   rerunPreview: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-preview`, { method: 'POST' }),
+  runOnGithub: (id: number) => call<{ text: string }>(`/tasks/${id}/${RUN_ON_GITHUB_ACTION.path}`, { method: 'POST' }),
   retryStuck: (id: number) => call<{ text: string }>(`/tasks/${id}/${STUCK_ACTION.path}`, { method: 'POST' }),
   manualDone: (id: number) => call<{ text: string }>(`/tasks/${id}/manual-done`, { method: 'POST' }),
   schemaApproval: (id: number) => call<SchemaApproval>(`/tasks/${id}/schema`),
