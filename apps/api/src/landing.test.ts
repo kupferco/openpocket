@@ -37,3 +37,14 @@ test('/signup uses the shared stylesheet and a primary button', () => {
   assert.match(out, /href="\/legal\/style\.css"/);
   assert.match(out, /class="btn primary block"[^>]*href="\/x">Continue with GitHub/);
 });
+
+test('the legal stylesheet carries the same colour tokens as the app (light and dark)', () => {
+  const norm = (v: string) => v.replace(/\s+/g, '').replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, '#$1$1$2$2$3$3').replace(/0\.(\d)/g, '.$1');
+  const tokens = (css: string) => Object.fromEntries([...css.matchAll(/--(bg|card|ink|muted|line|ctl|accent|on-accent|hover):\s*([^;}]+?)\s*[;}]/g)].map((m) => [m[1], norm(m[2] ?? '')]));
+  const web = readFileSync(join(root, 'apps/web/src/styles.css'), 'utf8');
+  const site = readFileSync(join(root, 'site/src/style.css'), 'utf8');
+  const light = (css: string) => tokens(css.split(":root[data-theme='dark']")[0]!.split('@media')[0]!);
+  const dark = (css: string) => tokens(css.includes("[data-theme='dark']") ? css.split(":root[data-theme='dark']")[1]!.split('}')[0]! : css.split('prefers-color-scheme:dark')[1]!);
+  assert.deepEqual(light(site), light(web));
+  assert.deepEqual(dark(site), dark(web));
+});
