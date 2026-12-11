@@ -26,7 +26,7 @@ function world(tasks: T[]) {
     }
     return n;
   };
-  const actions = { releaseDependents: release, task: async () => null, awaitingProd: async () => [], refresh: async () => undefined, reconcileProd: async () => undefined } as unknown as EventActions;
+  const actions = { chainTaskLive: async (id: number) => `released ${await release(id)}`, task: async () => null, awaitingProd: async () => [], refresh: async () => undefined, reconcileProd: async () => undefined } as unknown as EventActions;
   const rows: boolean[] = [];
   const store: EventStore = { insert: async () => { rows.push(false); return { id: rows.length - 1, dup: false }; }, markHandled: async () => undefined };
   const deps: IntakeDeps<EventActions> = { store, handlers, actions, resolveTask: async () => null };

@@ -35,7 +35,7 @@ function world(tasks: Record<number, TaskLite & { branch: string }>) {
     refresh: async (id) => { log.push(`refresh:${id}`); },
     reconcileProd: async (id) => { log.push(`reconcileProd:${id}`); },
     previewReady: async (id) => { log.push(`preview:${id}`); },
-    releaseDependents: async (id) => { log.push(`release:${id}`); return 0; },
+    chainTaskLive: async (id) => { log.push(`release:${id}`); return 'chain'; },
     deployReported: async () => { log.push('deployReported'); },
   };
   const deps: IntakeDeps<EventActions> = {
