@@ -1814,3 +1814,27 @@ CREATE TABLE IF NOT EXISTS plan_pending_answers (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (task_id, question_id)
 );
+
+-- Chain manager (OP-768, plan OP-751): one row per step of each event, so a step never runs twice and never stops silently.
+-- Unique per (event dedupe key, step): a repeated event adds nothing. State: waiting | running | done | stopped.
+CREATE TABLE IF NOT EXISTS chain_steps (
+  id           BIGSERIAL PRIMARY KEY,
+  chain_id     TEXT NOT NULL,
+  event_kind   TEXT NOT NULL,
+  dedupe_key   TEXT NOT NULL,
+  subject_type TEXT NOT NULL,
+  subject_id   BIGINT,
+  project_id   BIGINT,
+  step         TEXT NOT NULL,
+  position     INT NOT NULL,
+  state        TEXT NOT NULL DEFAULT 'waiting',
+  attempts     INT NOT NULL DEFAULT 0,
+  result       TEXT,
+  reason       TEXT,
+  caused_by    BIGINT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at   TIMESTAMPTZ,
+  finished_at  TIMESTAMPTZ,
+  UNIQUE (dedupe_key, step)
+);
+CREATE INDEX IF NOT EXISTS chain_steps_open_idx ON chain_steps (state) WHERE state IN ('waiting', 'running');

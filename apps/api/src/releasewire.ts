@@ -49,7 +49,7 @@ export async function realDeps(): Promise<EngineDeps> {
       }
       await svc.continueTask(task.id, `Feature #${feature.number} (${feature.title}): ${why}. Merge the latest feature branch (${feature.branch}) into this branch, resolve the conflicts keeping both sides, run the checks and commit.`, [], 'auto');
     },
-    taskApproved: async (taskId) => { await svc.releaseDependentsOf(taskId); },
+    chainInFeature: async (taskId, projectId) => { await svc.raiseChain('task.in_feature', taskId, projectId, `task.in_feature:task:${taskId}:${new Date().toISOString().slice(0, 19)}`); },
     // OP #757: main when it changed files this feature also changes; a feature that is already going out. Branches only, never a guess.
     mergeFirst: async (r) => {
       const project = await getProject(r.projectId);

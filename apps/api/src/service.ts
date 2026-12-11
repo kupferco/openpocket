@@ -58,7 +58,8 @@ import { designRules, designFollowUp } from './design.js';
 import { listComments, type TaskComment } from './repos/comments.js';
 import { autoWait, briefSaysExclusive, mergeDeps, tooManyFiles, type Peer } from './serial.js';
 import { cannotSchedule, chainDeps, chainText, scheduledFollowup, isDefaultFollowup, canSkipScheduledRun } from './schedule.js';
-import { readyNow, blockMessage, checkDep, depsText, liveWaitIds, normalizeDeps, shouldHaveStarted, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
+import { waiterKind, type ChainEventKind, type WaiterKind } from './chains.js';
+import { readyNow, blockMessage, checkDep, depsText, normalizeDeps, waitsOn, wouldCycle, type Criterion, type Dep } from './deps.js';
 import { announce, quietAutoRound, settleOutcome } from './activity.js';
 import { cannotGoLiveWith, checkGoesLive, goesLiveDroppedNote, goesLiveLine } from './goeslive.js';
 import { missingFromLive, missingNote } from './livecheck.js';
@@ -827,21 +828,40 @@ export async function chainTasks(ids: number[], instruction?: string | null, cri
   return `Chained ${chain.map((c) => `${idRef(c.taskId)}`).join(' → ')}: each runs after the one before is live.`;
 }
 
-// THE reaction to a task becoming Live (event `task.live`, handler in eventhandlers.ts). Looks at every Awaiting
-// task that waits on it (dependency, deploy after, send after) and lets checkAwaitingTask decide: it starts only when
-// all of that task's waits are met, and every start is a single-statement claim, so running this twice does nothing twice.
-export async function releaseDependentsOf(liveId: number): Promise<number> {
+// The one thing every release step does (chains.ts steps release_dependents / release_deploy_after / release_send_after): look at the
+// Awaiting tasks of one kind of wait (dependency, deploy after, send after) that wait on `subjectId` (all of them when null: the sweep) and
+// let checkAwaitingTask decide: a task starts only when all its waits are met, one that can no longer run is flagged and its owner told once,
+// and every start is a single-statement claim, so asking twice does nothing twice. A failure on one task does not stop the others;
+// the first one is thrown at the end so the chain step records it (a hiccup is retried once, a real failure stops and tells the owner).
+export async function releaseWaiters(subjectId: number | null, kind: WaiterKind): Promise<number> {
   let released = 0;
+  let failed: unknown = null;
   for (const t of await awaitingTasks()) {
-    if (t.archiveOverride === 'archived' || !waitsOn(t, liveId)) continue;
-    const r = await checkAwaitingTask(t.id).catch((err) => { console.error(`release of task ${t.id} after #${liveId} went live failed`, err); return 'gone' as const; });
-    if (r === 'started') released++;
+    if (t.archiveOverride === 'archived' || waiterKind(t) !== kind) continue;
+    if (subjectId != null && !waitsOn(t, subjectId)) continue;
+    try {
+      if ((await checkAwaitingTask(t.id)) === 'started') released++;
+    } catch (err) {
+      console.error(`release check of task ${t.id} failed`, err);
+      failed ??= err;
+    }
   }
+  if (failed) throw failed;
   return released;
 }
 
 // Tells the intake a task is Live. Called from every place that sets Live. A failure must not undo the Live state:
 // the sweep's check below is the net.
+// Raises a chain event (chains.ts). Never throws: the chain's own rows and the sweep are the net underneath.
+export async function raiseChain(kind: ChainEventKind, taskId: number, projectId: number, dedupe?: string): Promise<void> {
+  try {
+    const { emitChain } = await import('./chainswire.js');
+    await emitChain(kind, taskId, projectId, dedupe);
+  } catch (err) {
+    console.error(`${kind} chain for #${taskId} failed`, err);
+  }
+}
+
 async function announceLive(project: Project, taskId: number): Promise<void> {
   try {
     const { record } = await import('./eventwire.js');
@@ -851,31 +871,9 @@ async function announceLive(project: Project, taskId: number): Promise<void> {
   }
 }
 
-// Sweep net: an Awaiting task whose "live" waits are all Live is a bug (the event should have released it). Release it and say so.
-export async function releaseMissedDependents(): Promise<number> {
-  let caught = 0;
-  const awaiting = (await awaitingTasks()).filter((t) => t.archiveOverride !== 'archived');
-  const cache = new Map<number, Task | null>();
-  const get = async (id: number) => { if (!cache.has(id)) cache.set(id, await getTask(id)); return cache.get(id)!; };
-  for (const t of awaiting) {
-    const ids = liveWaitIds(t);
-    await Promise.all(ids.map(get));
-    if (!shouldHaveStarted(t, (id) => cache.get(id))) continue;
-    const r = await checkAwaitingTask(t.id).catch((err) => { console.error(`missed-release check of task ${t.id} failed`, err); return 'gone' as const; });
-    if (r === 'started') {
-      caught++;
-      console.error(`BUG: task #${t.id} was still Awaiting although ${idsText(ids)} ${ids.length === 1 ? 'is' : 'are'} Live; the sweep released it (the task.live event did not)`);
-    }
-  }
-  return caught;
-}
-
-// The sweep calls this: starts what is ready, flags what can never be.
-export async function checkAwaiting(): Promise<void> {
-  for (const t of await awaitingTasks()) {
-    if (t.archiveOverride === 'archived') continue;
-    await checkAwaitingTask(t.id).catch((err) => console.error(`dependency check of task ${t.id} failed`, err));
-  }
+// The sweep's other waits (the awaiting loop is the chain manager's sweep now, see chainswire.ts): a task waiting for the owner's computer,
+// and a merged task whose failed prod deploy waits for its fixing task.
+export async function checkPushAndGoesLive(): Promise<void> {
   await checkAwaitingPush().catch((err) => console.error('computer push check failed', err));
   for (const t of await goesLiveTasks()) {
     await checkGoesLiveTask(t.id).catch((err) => console.error(`goes-live check of task ${t.id} failed`, err));
@@ -1721,7 +1719,7 @@ export async function refresh(taskId: number): Promise<Status> {
 
   await settleNotice(fresh, project);
   // OP #746: it just became Ready: whatever waits for "ready" starts now, not at the next sweep.
-  if (readyNow(task.status.key, fresh.status.key)) await releaseDependentsOf(fresh.id).catch((err) => console.error(`release after #${fresh.id} became ready failed`, err));
+  if (readyNow(task.status.key, fresh.status.key)) await raiseChain('task.ready', fresh.id, fresh.projectId, fresh.headSha ?? String(Date.now()));
   return { task: fresh, summary, commits: progress.aheadBy, checks: ci };
 }
 
@@ -3669,17 +3667,20 @@ export async function closeTask(taskId: number, confirmOpen = false): Promise<st
     await updateTask(task.id, { state: 'closed', lastNote: 'Removed from the backlog, never started' });
     await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Removed from the backlog without starting', outcome: 'stopped' });
+  await raiseChain('task.closed', task.id, project.id, `task.closed:task:${task.id}:${new Date().toISOString().slice(0, 19)}`);
     return `Removed "${task.title}" from the backlog. Nothing was run or deployed.`;
   }
   if (task.state === 'awaiting' && !task.schedulePrevState) {
     await updateTask(task.id, { state: 'closed', lastNote: 'Closed while awaiting, never started', depBlock: null });
     await detachClosedTask(task.id);
     await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without starting', outcome: 'stopped', detail: `Was waiting for ${depsText(task.dependsOn)}` });
+  await raiseChain('task.closed', task.id, project.id, `task.closed:task:${task.id}:${new Date().toISOString().slice(0, 19)}`);
     return `Closed "${task.title}" without starting it. Nothing was run or deployed.`;
   }
   await updateTask(task.id, { state: 'closed', lastNote: 'Pull request closed without merging; branch kept', runActive: false, schedulePrevState: null, scheduleInstruction: null });
   await detachClosedTask(task.id);
   await addRound({ taskId: task.id, kind: 'close', brief: 'Closed without merging', outcome: 'stopped', detail: `Branch ${task.branch} kept` });
+  await raiseChain('task.closed', task.id, project.id, `task.closed:task:${task.id}:${new Date().toISOString().slice(0, 19)}`);
   return (
     `Closed "${task.title}"${pr ? ` (pull request #${pr.number})` : ''} without merging` +
     `${stopped ? ', after stopping the running session' : ''}. Nothing was deployed and the branch ${task.branch} is kept.` +

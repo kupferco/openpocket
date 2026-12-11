@@ -69,7 +69,8 @@ export interface EngineDeps {
   /** Tasks of a feature that went live: the same one deploy marks each member task live. */
   taskLive?(task: Task, feature: Release, sha: string): Promise<void>;
   /** OP #746: a task was approved into the feature; what waits for it to be ready or merged can start now. */
-  taskApproved?(taskId: number): Promise<void>;
+  /** The task is In feature: the chain manager (chains.ts, event task.in_feature) releases what waits on it. */
+  chainInFeature?(taskId: number, projectId: number): Promise<void>;
   /**
    * OP #757: what must be merged into this feature's branch before it goes out: main when it changed files the feature also changes,
    * and a feature that is already going out. Empty or missing: nothing to bring in.
@@ -321,7 +322,7 @@ export async function approveIntoFeature(taskId: number, actor: Actor, deps: Eng
   await setReleaseTaskState(taskId, 'in_feature', merged.sha ?? null);
   await updateRelease(r.id, { prNumber: r.prNumber, headSha: merged.sha ?? r.headSha });
   await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'task_approved', taskId, actorUserId: actor.userId, reason });
-  await deps.taskApproved?.(taskId).catch((err) => console.error(`release of what waits for #${taskId} failed`, err));
+  await deps.chainInFeature?.(taskId, r.projectId).catch((err) => console.error(`release of what waits for #${taskId} failed`, err));
   return { ok: true, sha: merged.sha ?? null };
 }
 
