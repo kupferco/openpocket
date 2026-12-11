@@ -21,3 +21,16 @@ test('no MCP tool keeps a raw numeric task id', () => {
   assert.deepEqual(bad.map((m) => m[0]), []);
   assert.match(src, /taskIdArg\(\)/);
 });
+
+// OP #782: every tool has an entry in the one table, so its annotations (read-only or not) are never missing.
+test('every MCP tool has an entry in TOOL_KINDS, and the table has no stale names', async () => {
+  const { TOOL_KINDS, toolAnnotations } = await import('./mcptoolkinds.js');
+  const src = readFileSync(new URL('./mcp.ts', import.meta.url), 'utf8');
+  const names = [...src.matchAll(/(?:registerTool|featureTool)\(\s*'([a-z0-9_]+)'/g)].map((m) => m[1]!);
+  assert.deepEqual(names.filter((n) => !(n in TOOL_KINDS)), []);
+  assert.deepEqual(Object.keys(TOOL_KINDS).filter((n) => !names.includes(n)), []);
+  assert.deepEqual(toolAnnotations('task_status'), { readOnlyHint: true });
+  assert.deepEqual(toolAnnotations('close_task'), { readOnlyHint: false, destructiveHint: true });
+  assert.deepEqual(toolAnnotations('rename_task'), { readOnlyHint: false, destructiveHint: false });
+  assert.throws(() => toolAnnotations('not_a_tool'));
+});

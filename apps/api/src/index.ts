@@ -59,6 +59,8 @@ import { SWEEP_EVERY_MS, runSteps, sweepOnce } from './sweep.js';
 import { syncActionsRuns } from './actionsusage.js';
 import { pgJobStore, registerHandler, runDueJobs } from './jobstore.js';
 import { mcpBlocked, signupBlocked } from './userlimitsdb.js';
+import { previewRouteRoutes } from './routes/previewroute.js';
+import { checkWorkerUsage } from './previewroutewire.js';
 import { healthReport, markSweepDone, sendHealthAlert } from './healthwire.js';
 import { currentUserId } from './scope.js';
 
@@ -111,6 +113,7 @@ if (config.mode === 'multi' || freshLoginEnabled(config.environment, config.mode
   if (fr) app.use('/api', firstRunRoutes(fr, originOf));
 }
 if (freshLoginEnabled(config.environment, config.mode)) app.use('/api', previewFreshRoutes());
+app.use(previewRouteRoutes);
 app.use(landingRoutes());
 app.use(guideRoutes());
 app.use('/api', admin);
@@ -245,6 +248,7 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['sketches', sweepSketches],
     ['untracked pull requests', throttled(2 * 60_000, syncAllUntracked)],
     ['health alerts', throttled(5 * 60_000, sendHealthAlert)],
+    ['preview worker usage', throttled(30 * 60_000, () => checkWorkerUsage())],
   ], (name, err) => console.error(`sweep step ${name} failed`, err));
   markSweepDone();
 });

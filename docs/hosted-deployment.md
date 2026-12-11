@@ -9,7 +9,7 @@ Switch day, step by step, with the rollback: `docs/switch-day-runbook.md`.
 
 | What | Where |
 |---|---|
-| The app (`PUBLIC_URL`, GitHub App, OAuth issuer, connector) | `https://app.openpocket.cloud`, a Cloud Run domain mapping (DNS only). |
+| The app (`PUBLIC_URL`, GitHub App, OAuth issuer, connector) | `https://app.openpocket.cloud`, reached through a Cloudflare Worker that forwards to the Cloud Run address (the region has no Cloud Run domain mappings). |
 | Landing page and legal pages | `site/` (Vercel project, Root Directory `site`), at its own Vercel address for now. The root `openpocket.cloud` is kept free for it to move there later. The app also serves `/terms` and `/privacy`. |
 | Preview hosts | `<project code>.openpocket.cloud` and `t<n>--<code>.` / `f<n>--<code>.` (`TUNNEL_DOMAIN`, Cloudflare tunnel). Unchanged. |
 | The old Cloud Run address | keeps answering as a second door (it cannot be turned off). Nothing is written with it any more once the switch is done. |
@@ -58,19 +58,34 @@ Secret Manager (`<prefix>-<name>`, the prefix is the one already in use), never 
 | `RESEND_API_KEY`, `NOTIFY_FROM` | org invite emails |
 
 Plain settings, as **repo variables** of this repo (the deploy workflow passes them on `main`, so a push never undoes the switch): `OPENPOCKET_MODE=multi`, `PUBLIC_URL=https://app.openpocket.cloud`,
-`STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (and `OWNER_GITHUB_ID`). Unset means the previous behaviour: single mode, the Cloud Run address.
+`STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (and `OWNER_GITHUB_ID`), `CONTACT_EMAIL` (the address shown on `/terms` and `/privacy`) and optionally `LEGAL_UPDATED`. Unset means the previous behaviour: single mode, the Cloud Run address.
 `deploy.sh` refuses a production multi deploy without `PUBLIC_URL`, so the switch can never fall back to the `run.app` address by accident.
-Remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`) and `NTFY_TOPIC` (`<prefix>-ntfy-topic`) after the switch; `deploy.sh` in multi mode no longer mounts them.
+Remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`), `NTFY_TOPIC` (`<prefix>-ntfy-topic`) and the notify email (`<prefix>-notify-email`) after the switch; `deploy.sh` in multi mode does not mount them (nor a plain `NOTIFY_EMAIL` value), so an existing secret does not stop the service booting. `NOTIFY_FROM` is unaffected.
 
-## The domain: Cloud Run domain mapping, DNS only
+## The domain: a Cloudflare Worker in front of Cloud Run
 
-Mapping first; a global load balancer only if the region has no domain mappings or the certificate cannot be issued.
+Cloud Run domain mappings are not available in europe-west2, so the app is not mapped. `app.openpocket.cloud` is a proxied Cloudflare name with a Worker route
+(`app.openpocket.cloud/*`) whose Worker forwards every request to the production Cloud Run address (`run.app`) and sends the app's own host as `X-Forwarded-Host`.
+`PUBLIC_URL` is the `app.` address, never the `run.app` one.
 
-1. Verify `openpocket.cloud` for your Google account (Search Console, "Domain" property, a TXT record in Cloudflare).
-2. `APP_DOMAIN=app.openpocket.cloud npm run deploy:domain` creates the mapping to the production service and prints the DNS record (CNAME `app` to `ghs.googlehosted.com.`).
-3. In Cloudflare add that record with proxy status **DNS only** (grey cloud), so Google can issue the certificate. A specific `app` record wins over the `*.` preview wildcard; nothing existing is edited.
-4. Run the same command again until it shows the certificate provisioned, then open `https://app.openpocket.cloud/healthz`.
+1. Have `openpocket.cloud` active on your Cloudflare account (DNS by Cloudflare).
+2. Add a proxied record for `app` (any placeholder content, the Worker answers first) and the Worker route `app.openpocket.cloud/*` to the app's Worker.
+3. Open `https://app.openpocket.cloud/healthz`.
+4. Preview addresses are a second Worker on `*.openpocket.cloud/*` (below). The `app.` route is more specific, so Cloudflare picks it first and the preview Worker never sees the app.
 5. Check before and after that `op.openpocket.cloud` and a feature address (`f<n>--op.`) still open.
+
+### The preview Worker (OP #798, plan #781)
+
+One Worker on the preview wildcard serves every preview of every project at `t<n>--<code>.<domain>` and `f<n>--<code>.<domain>`, and the version switcher at `<code>.<domain>`.
+It is deployed once and never redeployed to change where a preview goes: it asks `GET /preview-route?host=` on the app (signed with a key derived from `ENCRYPTION_KEY`, answer cached 30 s)
+and routes to the machine or the https origin the `preview_routes` table names. Moving a preview between machine and cloud is a database write.
+
+- Deploy (once, by hand): `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_ZONE_ID=... TUNNEL_DOMAIN=openpocket.cloud ENCRYPTION_KEY=... APP_URL=https://app.openpocket.cloud npm run deploy:preview-worker`.
+  It creates the proxied wildcard record `*.<domain>` if missing, uploads the Worker on `*.<domain>/*` and sets its two derived secrets (`SIGNING_KEY`, `ROUTE_SECRET`); it never needs the master key inside Cloudflare.
+- Check: open a version once in the browser, then `PREVIEW_COOKIE='op_preview=...' node scripts/preview-worker-spike.mjs https://t<n>--<code>.<domain>` (target reached, headers, Set-Cookie, WebSocket).
+- Plan: it starts on the Workers free plan (100,000 requests a day, shared with the app's Worker). The sweep step `preview worker usage` posts to `ALERT_WEBHOOK_URL` once a day when requests pass 60 percent of the cap.
+  It only alerts: moving to the paid plan (about 5 dollars a month) is the owner's decision.
+- Not here: previews private by default and a way to make one public (OP-758).
 
 ## The GitHub App: reuse "Open Pocket Cloud", rename it
 
@@ -100,7 +115,7 @@ Rollback after the first outside sign-up means restoring the Neon backup and los
 
 ## Owner's manual steps
 
-Numbered, in order, with the commands: `docs/switch-day-runbook.md`. Short list: backup, domain mapping and DNS, edit the App, store its secrets, set the repo variables,
+Numbered, in order, with the commands: `docs/switch-day-runbook.md`. Short list: backup, the app's Worker route and DNS, edit the App, store its secrets, set the repo variables,
 dry run on a copy, switch, claim with GitHub, re-sync (automatic), add the connector again, check machines, read the legal pages, fresh-account test, `APP_URL` last.
 
 ## End-to-end test
@@ -108,3 +123,12 @@ dry run on a copy, switch, claim with GitHub, re-sync (automatic), add the conne
 Script: `node scripts/e2e-signup.mjs https://app.openpocket.cloud` checks everything reachable without a login: landing redirect, `/healthz`, `/signup`, `/terms`, `/privacy`, `/api/firstrun` (signed out),
 the OAuth metadata, the sign-in start, the webhook refusing an unsigned body, and the guides. It exits 1 on any failure and prints the manual list for the rest.
 Checklist (a fresh GitHub account): `docs/e2e-signup-checklist.md`.
+
+## Where a user sets their own coding key and ntfy topic (OP #787)
+
+Both are on the **Profile** screen (avatar menu, Profile), under "Notifications and coding". Hosted instance only; a personal (single mode) instance keeps `NTFY_TOPIC` and its own key and shows neither field.
+
+- **ntfy topic**: every user gets a random private topic on first use. Profile shows it, lets them type their own (12 to 64 letters, digits, dashes or underscores) or draw a new random one, and says to subscribe to it in the ntfy app (tap +, enter the topic). Stored in `notify_channels.ntfy_topic` (`notifychannels.ts`).
+- **Claude API key**: pasted once, checked with Anthropic, written to the user's repositories as the Actions secret `ANTHROPIC_API_KEY` (`apikey.ts`, `routes/profilekey.ts`). Only its last four characters are kept (`user_settings.api_key_last4`); it is never logged, never in a URL and never returned. The user can replace or remove it. A Claude subscription token is refused. Coding runs of that user read the repo secret. Subscription use works another way: the user's own paired machine, logged in to Claude on that computer.
+- **Monthly free-task limit**: a user with their own key is not stopped by it (`checkStart` `ownKey`); every other limit (daily, concurrent, open tasks, backlog) still applies.
+

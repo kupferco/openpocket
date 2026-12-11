@@ -114,9 +114,26 @@ export async function featureTaskFacts(releaseIds: number[], q: Q = pool): Promi
   return out;
 }
 
+/**
+ * OP #768: the one definition of "the tasks of a feature". A task belongs to a feature by a `release_tasks` row (approved in or waiting)
+ * or only by `tasks.release_id` (not approved in yet). SQL fragment giving the task ids; `releaseRef` is the release id expression.
+ */
+export function featureTaskIdsSql(releaseRef: string): string {
+  return `(SELECT rt.task_id AS id FROM release_tasks rt WHERE rt.release_id = ${releaseRef} UNION SELECT t.id FROM tasks t WHERE t.release_id = ${releaseRef})`;
+}
+
 export async function listReleaseTasks(releaseId: number, q: Q = pool): Promise<ReleaseTask[]> {
   const { rows } = await q.query('SELECT * FROM release_tasks WHERE release_id = $1 ORDER BY position, id', [releaseId]);
   return rows.map(rt);
+}
+
+/** OP #791: the tasks of several features in one query (the Features list's Status column). */
+export async function releaseTaskPlaces(releaseIds: number[], q: Q = pool): Promise<Map<number, { taskId: number; state: ReleaseTask['state'] }[]>> {
+  const out = new Map<number, { taskId: number; state: ReleaseTask['state'] }[]>();
+  if (!releaseIds.length) return out;
+  const { rows } = await q.query('SELECT release_id, task_id, state FROM release_tasks WHERE release_id = ANY($1) ORDER BY position, id', [releaseIds]);
+  for (const r of rows) out.set(Number(r.release_id), [...(out.get(Number(r.release_id)) ?? []), { taskId: Number(r.task_id), state: r.state }]);
+  return out;
 }
 
 export async function getReleaseTask(taskId: number, q: Q = pool): Promise<ReleaseTask | null> {

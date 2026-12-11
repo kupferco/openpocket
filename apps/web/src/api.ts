@@ -1,5 +1,5 @@
 import { rememberRef } from '../../api/src/taskref';
-import { STUCK_ACTION } from '../../api/src/taskrules';
+import { STUCK_ACTION, RUN_ON_GITHUB_ACTION } from '../../api/src/taskrules';
 export interface Project {
   id: number;
   /** The task code: tasks are shown as CODE-n. */
@@ -72,6 +72,8 @@ export interface Task {
   owner?: import('../../api/src/owners').Owner | null;
   /** The machine its open run is on or waits for (OP #528); null = GitHub Actions, or nothing running. */
   runsOn?: string | null;
+  /** OP #774: "Waiting: <machine> offline" when the machine of the open run cannot work now. */
+  runsOnWaiting?: string | null;
   title: string;
   plan?: string;
   branch: string;
@@ -135,6 +137,7 @@ export interface Task {
   // Why a new run is held by a usage limit ("Paused: monthly usage limit reached"), else null.
   usagePause?: string | null;
   stuck?: { what: string; marked: boolean; button: string } | null;
+  machineOffline?: { name: string; long: boolean } | null;
   agentSteps?: string[];
   agentSafe?: string | null;
   // #446: built on the owner's computer (state awaiting_push), the plan field then holds the Claude Code prompt.
@@ -305,6 +308,7 @@ export interface Round {
   endedAt: string | null;
 }
 
+export interface CodingKey { available: boolean; set: boolean; last4: string | null }
 export interface NotifyChannels { topic: string | null; email: string | null; whatsapp: string | null; enhancedSecurity?: boolean; emailReady?: boolean; rotatable: boolean }
 
 export interface Setup {
@@ -340,6 +344,7 @@ export interface Machine {
   tunnel: { state: 'off' | 'starting' | 'up' | 'down'; hostname: string | null; mode: 'named' | 'quick' | null; reason: string | null } | null;
   // What runs on it now (OP #528).
   currentRuns: CurrentRun[];
+  defaultFor?: { id: number; name: string }[];
   // Preview host (OP #553): the versions kept running here and the fixed address of each served project.
   previewSlots?: PreviewSlot[];
   previewAddresses?: { projectId: number; url: string }[];
@@ -349,7 +354,7 @@ export interface LivePreview { available: boolean; state: 'up' | 'down'; reason:
 export interface Pairing { machine: Machine; code: string; expiresAt: string; command: string }
 export type Preset = 'always_github' | 'cheapest_first' | 'fastest_finish';
 export type AsleepChoice = 'wait' | 'fall_through' | 'wait_then_fall';
-export interface Placement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: { id: Preset; label: string; text: string }[]; asleepChoices: { id: AsleepChoice; label: string }[] }
+export interface Placement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: { id: Preset; label: string; text: string }[]; asleepChoices: { id: AsleepChoice; label: string }[]; default: { machineId: number | null; key: string; fallback: boolean; label: string } }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -481,6 +486,10 @@ export const api = {
   createWorkspace: (name: string) => call<{ id: number; name: string }>('/orgs/current/workspaces', { method: 'POST', body: JSON.stringify({ name }) }),
   renameWorkspace: (id: number, name: string) => call<{ id: number; name: string }>(`/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   profile: () => call<Profile>('/profile'),
+  codingKey: () => call<CodingKey>('/profile/coding-key'),
+  saveCodingKey: (key: string) => call<CodingKey & { projects: { name: string; prUrl: string | null }[] }>('/profile/coding-key', { method: 'PUT', body: JSON.stringify({ key }) }),
+  removeCodingKey: () => call<CodingKey>('/profile/coding-key', { method: 'DELETE' }),
+  setNotifyTopic: (topic: string) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify({ topic }) }),
   setProfileName: (name: string) => call<{ name: string }>('/profile', { method: 'PUT', body: JSON.stringify({ name }) }),
   usageLimits: () => call<UsageLimits>('/usage/limits'),
   raiseUsageLimit: (monthlyUsd: number) => call<{ state: UsageLimits; resumed: number }>('/usage/limit', { method: 'POST', body: JSON.stringify({ monthlyUsd }) }),
@@ -500,6 +509,7 @@ export const api = {
   updateMachine: (id: number, patch: Partial<Pick<Machine, 'name' | 'disabled' | 'capacity' | 'authMode' | 'allowApp' | 'allowSimulator' | 'allowBrowser' | 'keepAvailable' | 'autoRestart' | 'allowedProjects' | 'model' | 'servesPreviews' | 'previewProjects' | 'previewMaxSlots'>> & { slotsPerProject?: number; slotDiskGb?: number; slotIdleDays?: number } & { confirmSeesCode?: boolean }) => call<Machine>(`/machines/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
   removeMachine: (id: number) => call<{ ok: true }>(`/machines/${id}`, { method: 'DELETE' }),
   placement: (projectId: number) => call<Placement>(`/projects/${projectId}/placement`),
+  setDefaultMachine: (projectId: number, machineId: number | null, fallback: boolean) => call<Placement>(`/projects/${projectId}/default-machine`, { method: 'PUT', body: JSON.stringify({ machineId, fallback }) }),
   setPlacement: (projectId: number, p: { preset?: Preset; asleep?: AsleepChoice }) => call<Placement>(`/projects/${projectId}/placement`, { method: 'PUT', body: JSON.stringify(p) }),
   taskUsage: () => call<Record<number, UsageLine>>('/usage/tasks'),
   projectUsage: () => call<Record<number, UsageLine>>('/usage/projects'),
@@ -593,6 +603,7 @@ export const api = {
   setTaskPreviewPlace: (id: number, choice: 'cloud' | 'machine') => call<{ text: string }>(`/tasks/${id}/preview-place`, { method: 'POST', body: JSON.stringify({ choice }) }),
   setPreviewChoice: (id: number, preview: boolean | null) => call<{ text: string }>(`/tasks/${id}/preview-choice`, { method: 'POST', body: JSON.stringify({ preview }) }),
   rerunPreview: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-preview`, { method: 'POST' }),
+  runOnGithub: (id: number) => call<{ text: string }>(`/tasks/${id}/${RUN_ON_GITHUB_ACTION.path}`, { method: 'POST' }),
   retryStuck: (id: number) => call<{ text: string }>(`/tasks/${id}/${STUCK_ACTION.path}`, { method: 'POST' }),
   manualDone: (id: number) => call<{ text: string }>(`/tasks/${id}/manual-done`, { method: 'POST' }),
   schemaApproval: (id: number) => call<SchemaApproval>(`/tasks/${id}/schema`),

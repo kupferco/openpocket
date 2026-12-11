@@ -1,4 +1,6 @@
+import { RUN_ON_GITHUB_ACTION } from '../taskrules.js';
 import { principalFor } from '../orgs.js';
+import { profileKeyRoutes } from './profilekey.js';
 import { memoryStatus, startMemoryRefresh } from '../projectmemorywire.js';
 import { measureLines } from '../filemeasure.js';
 import { taskExtras } from '../taskextras.js';
@@ -375,7 +377,8 @@ admin.post('/notify-channels/rotate', async (_req, res) => {
 });
 admin.put('/notify-channels', async (req, res) => {
   try {
-    const { email, whatsapp, enhancedSecurity } = (req.body ?? {}) as { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean };
+    const { email, whatsapp, enhancedSecurity, topic } = (req.body ?? {}) as { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean; topic?: string };
+    if (typeof topic === 'string') await S(res).notifications.setTopic(topic);
     if (email !== undefined || whatsapp !== undefined) await S(res).notifications.setContacts({ email, whatsapp });
     if (typeof enhancedSecurity === 'boolean') await S(res).notifications.setEnhancedSecurity(enhancedSecurity);
     res.json(await S(res).notifications.get());
@@ -383,6 +386,9 @@ admin.put('/notify-channels', async (req, res) => {
     res.status(400).json({ error: (err as Error).message });
   }
 });
+
+// OP #787: the signed-in user's own Claude API key (hosted mode). Write-only: the key is never returned, only whether one is set and its last four characters.
+profileKeyRoutes(admin, sessionUserId);
 
 // GitHub Actions spend: real billing when readable, recorded minutes per project and kind, hosting costs.
 admin.get('/usage/actions', async (_req, res) => {
@@ -516,6 +522,11 @@ admin.put('/projects/:id/placement', async (req, res) => {
   const b = placementBody.safeParse(req.body ?? {});
   if (!b.success) return void res.status(400).json({ error: 'Bad placement' });
   try { res.json(await S(res).machines.setPlacement(Number(req.params.id), b.data)); } catch (err) { machineErr(res, err); }
+});
+admin.put('/projects/:id/default-machine', async (req, res) => {
+  const b = z.object({ machineId: z.number().int().nullable(), fallback: z.boolean() }).safeParse(req.body ?? {});
+  if (!b.success) return void res.status(400).json({ error: 'Bad default machine' });
+  try { res.json(await S(res).machines.setDefaultMachine(Number(req.params.id), b.data.machineId, b.data.fallback)); } catch (err) { machineErr(res, err); }
 });
 admin.put('/tasks/:id/asleep', async (req, res) => {
   const v = (req.body as { choice?: unknown })?.choice;
@@ -1073,6 +1084,7 @@ admin.post('/tasks/:id/stop', act(async (id, _body, sc) => {
 admin.post('/tasks/:id/archive', act(async (id, body, sc) => ({ text: await sc.svc.archiveTask(id, typeof body.reason === 'string' ? body.reason : null) })));
 admin.post('/tasks/:id/unarchive', act(async (id, _body, sc) => ({ text: await sc.svc.unarchiveTask(id) })));
 
+admin.post(`/tasks/:id/${RUN_ON_GITHUB_ACTION.path}`, act(async (id, _body, sc) => ({ text: await sc.svc.runOnGithubInstead(id) })));
 admin.post('/tasks/:id/rerun-preview', act(async (id, _body, sc) => ({ text: await sc.svc.rerunPreview(id) })));
 // The task's preview switch (OP #534): { preview: true | false | null }, null = back to the guess.
 admin.post('/tasks/:id/rename', act(async (id, body, sc) => ({ text: await sc.svc.renameTask(id, body.title) })));

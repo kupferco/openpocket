@@ -31,6 +31,16 @@ export async function rotateTopic(userId: number): Promise<Channels> {
   return map(rows[0]!);
 }
 
+// OP #787: the user picks their own ntfy topic. Anyone who knows it can read the pings, so it must be long enough to be a secret.
+const TOPIC = /^[A-Za-z0-9_-]{12,64}$/;
+export async function setTopic(userId: number, topic: string): Promise<Channels> {
+  const t = topic.trim();
+  if (!TOPIC.test(t)) throw new Error('A topic is 12 to 64 letters, digits, dashes or underscores. Make it hard to guess: anyone who knows it can read your notifications.');
+  await getChannels(userId);
+  const { rows } = await pool.query<Row>(`UPDATE notify_channels SET ntfy_topic = $2, rotated_at = now() WHERE user_id = $1 RETURNING ${COLS}`, [userId, t]);
+  return map(rows[0]!);
+}
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+[1-9]\d{6,14}$/;
 

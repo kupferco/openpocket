@@ -50,10 +50,12 @@ test('preview hosts are unaffected by the app address on the same domain', () =>
 
 test('cookies: the session is host-only, the preview cookie is never read by the app', () => {
   // No cookie the app sets names a Domain, so none reaches a preview host and the preview cookie (domain-wide) never carries a session.
+  // The preview gate is previewaddress.ts (names, token), previewroute.ts (rules) and previewworker.ts (the Worker, OP #798): none of them runs in the app's request path.
+  const gate = new Set(['previewaddress.ts', 'previewroute.ts', 'previewworker.ts']);
   for (const f of sources) {
     const t = readFileSync(join(HERE, f), 'utf8');
-    if (f !== 'previewaddress.ts') assert.ok(!/;\s*Domain=/i.test(t), `${f} sets a Domain cookie`);
-    if (f !== 'previewaddress.ts') assert.ok(!/op_preview/.test(t), `${f} names the preview cookie`);
+    if (!gate.has(f)) assert.ok(!/;\s*Domain=/i.test(t), `${f} sets a Domain cookie`);
+    if (!gate.has(f)) assert.ok(!/op_preview/.test(t), `${f} names the preview cookie`);
   }
   assert.notEqual(SESSION_COOKIE, PREVIEW_COOKIE);
 });
