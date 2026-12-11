@@ -26,7 +26,7 @@ import { defaultOwnerFilter, ownerFilterKey, ownerMatches, ownerName, readOwnerF
 import { boardAllowed, prefsKey, projectKey, readPrefs, readProject } from './tasksprefs';
 import { buildHash, parseHash, useViewParams, writeHash } from './viewstate';
 import { canMoveToAnotherFeature } from '../../api/src/taskrules';
-import { PREVIEW_PLACE_OFFER, previewPlaceBack, PREVIEW_PLACE_NOT_READY } from '../../api/src/taskrules';
+import { PREVIEW_PLACE_NOT_READY, PREVIEW_TOGGLE_LABEL, previewToggleSub } from '../../api/src/taskrules';
 import { CRITERIA, canSchedule, scheduleLine, depsLabel, parseDeps, mergedNotLive, actionLabel, mergesOnClose, mergeOnly, isPlanning, isDiagnosis, runSpawn, type SpawnResult, nextAction, planOpenQuestions, PIPELINE_WARNING, STALE_NOTE, actionsFor, approveFor, isFailed, isFailedAny, isInvestigating, noteOptional, sendBackLabel, ago, duration, plainSummary, type StepPart, matchesSearch, matchesView, runAfterChoices, groupByProject, matchesKind, deployAfterChoices, deployChoice, approveWords, deployBlockers, taskKind, kindAlso, kindText, typeLabel, linkLabel, previewMissingReason, KIND_LIST, KIND_LABEL, diagnosisFields, kindOptionLabel, kindLabel, viewLabel, oneLine, roundLabel, roundOutcome, short, sortStable, holdGroups, sortNeedsActionFirst, needsGroup, blockerLines, hasVisual, checkLine, previewSwitch, NEEDS_GROUPS, bulkDeployProgress, VIEWS, when, runsOnLabel, hasLiveRun, chipsOf, viewOf, archived, stopNote, hasTaskSettings, featureStrip, taskOpenPlace, approveWhileRunning, BOARD_STAGES, STAGE_CHIPS, SCOPES, scopeView, stale, isBoardStage, type Scope, type ActionKey, type View } from './tasks';
 import { THEME_LABEL, THEMES, useTheme } from './theme';
 import { ManualSteps } from './StepList';
@@ -450,16 +450,12 @@ function StartLog({ log }: { log: string }) {
   );
 }
 // OP #763: where this task's preview is (machine or cloud, with the link), and the one switch. Words: taskrules; decision: previewPlace.
-function PreviewPlaceBox({ task, onDone }: { task: Task; onDone: (m: string) => void }) {
-  const [busy, setBusy] = useState(false);
+function PreviewPlaceBox({ task }: { task: Task }) {
   const place = task.previewPlace;
   if (!place || task.needsPreview === false || ['closed', 'merged', 'backlog'].includes(task.state)) return null;
-  const run = (choice: 'cloud' | 'machine') => { setBusy(true); api.setTaskPreviewPlace(task.id, choice).then((r) => onDone(r.text), (err: Error) => onDone(err.message)).finally(() => setBusy(false)); };
   return (
     <div className="preview-place" data-preview-place={place.where} onClick={(e) => e.stopPropagation()}>
       <b>Preview</b> <span className="muted">· {place.text}</span>{' '}
-      {place.offerCloud && <Btn disabled={busy} onClick={() => run('cloud')}>{PREVIEW_PLACE_OFFER}</Btn>}
-      {place.where === 'cloud' && task.previewPlaceChoice === 'cloud' && <Btn disabled={busy} onClick={() => run('machine')}>{previewPlaceBack('the machine')}</Btn>}{' '}
       {task.previewUrl ? <a href={task.previewUrl} target="_blank" rel="noreferrer">{task.previewUrl}</a> : <span className="muted small">{PREVIEW_PLACE_NOT_READY}</span>}
     </div>
   );
@@ -537,6 +533,7 @@ function TaskSettingsSheet({ task, onDone, onClose }: { task: Task; onDone: (m: 
         <Group title="Runs with" hint="Set by the feature, not by the task.">
           <Row label="Machine" sub={task.feature.machine} chevron={false} />
           <Row label="Agent" sub={task.feature.agent} chevron={false} />
+          {task.previewPlace && task.needsPreview !== false && <Row label={PREVIEW_TOGGLE_LABEL} sub={previewToggleSub(task.previewPlace.where)} chevron={false} trail={<Toggle on={task.previewPlace.where === 'cloud'} label="Preview in the cloud" onChange={(v) => api.setTaskPreviewPlace(task.id, v ? 'cloud' : 'machine').then((r) => onDone(r.text))} />} />}
         </Group>
       )}
       <div className="actions">
@@ -923,6 +920,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
       if (reason !== null) void run(async () => (await api.archiveTask(task.id, reason)).text);
     },
     manual_done: () => ask(`Have you done the manual step for ${ref}? Anything that stopped because of it starts again by itself.`, () => api.manualDone(task.id)),
+    run_on_github: () => void run(async () => (await api.runOnGithub(task.id)).text),
     retry_stuck: () => void run(async () => (await api.retryStuck(task.id)).text),
     rerun_preview: () => void run(async () => (await api.rerunPreview(task.id)).text),
     start_now: () => ask(`Start ${ref} now, without waiting for ${depsLabel(task.dependsOn ?? [])}?`, () => api.startNow(task.id)),
@@ -1991,7 +1989,7 @@ function TaskModal({ task, onClose, children }: { task: Task; onClose: () => voi
   const showOwner = useContext(ShowOwners);
   return (
     <div className="tm tm-layer">
-      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} {showOwner && <OwnerChip owner={task.owner} plain />} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
+      <Modal eyebrow={<>{`${task.ref} · ${task.projectName}`} {showOwner && <OwnerChip owner={task.owner} plain />} <span className={`pill kind kind-${taskKind(task) ?? 'code'} tm-type`} data-testid="task-type-chip">{typeLabel(task)}</span></>} title={task.title} titleNode={<RenameTitle place="window" value={task.title} what={task.ref} save={renameApi.task(task.id)} clickToEdit>{task.title}</RenameTitle>} onClose={onClose}>{children}</Modal>
     </div>
   );
 }
@@ -2082,7 +2080,7 @@ function TaskExpanded({ task, note, onChanged, onMessage, openHistory }: {
           <ProdBatch task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
         </>}
       />
-      <PreviewPlaceBox task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
+      <PreviewPlaceBox task={task} />
       <FastMode task={task} onDone={(m) => { onMessage(task.id, m); onChanged(); }} />
       <Accordion title="Preview, pull request and screenshots">
         <ModelLinks task={task} />
@@ -2570,7 +2568,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
         <div className="bd-t">
           {selecting && tickbox(t)}
           <span className="ref tnum">{t.ref}</span>
-          <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>
+          <RenameTitle place="list" value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>
         </div>
         {showOwners(tasks.map((x) => x.owner?.id)) && <OwnerChip owner={t.owner} plain />}
         {statusBlock(t)}
@@ -2596,7 +2594,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     </div>
   );
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, t0).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, t0)} />);
-  const titleBtn = (t: Task) => <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>;
+  const titleBtn = (t: Task) => <RenameTitle place="list" value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>;
   const stageTabs = (
     <div className="bd-tabs" role="tablist" aria-label="Stage">
       {BOARD_STAGES.map((s) => (
@@ -2927,8 +2925,8 @@ function AppInner() {
         {tab === 'tasks' && <div className="ft-tabs"><Tabs tabs={['Tasks', 'Features']} tab={boardTab} onTab={(t) => { setBoardTab(t as 'Tasks' | 'Features'); setFeatureId(null); setFeatureNote(null); }} /></div>}
         {onFeatures && featureNote && <p className="ft-note" role="status">{featureNote}</p>}
         {onFeatures && (featureId
-          ? <FeatureScreen id={featureId} onBack={() => setFeatureId(null)} onMessage={setFeatureNote} />
-          : <FeaturesList project={project} projects={projects} owner={ownerFilter} meId={meId} onOwners={reportOwners} onOpen={setFeatureId} newFeature={newFeature} onMessage={setFeatureNote} />)}
+          ? <FeatureScreen id={featureId} onBack={() => { setFeatureId(null); setFeatureNote(null); }} onMessage={setFeatureNote} />
+          : <FeaturesList project={project} projects={projects} owner={ownerFilter} meId={meId} onOwners={reportOwners} onOpen={(id) => { setFeatureNote(null); setFeatureId(id); }} newFeature={newFeature} onMessage={setFeatureNote} />)}
         {tab === 'tasks' && <div hidden={boardTab !== 'Tasks' && overlay === null} className={boardTab !== 'Tasks' ? 'ft-under' : undefined}><Tasks overlay={overlay} onOverlayClose={() => setOverlay(null)} key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects, owner: ownerFilter, meId, onOwners: reportOwners }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}

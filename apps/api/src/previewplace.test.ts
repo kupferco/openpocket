@@ -32,7 +32,7 @@ test('a preview on a local machine creates no cloud deploy', () => {
 
 test('an unavailable machine says so and offers the cloud, still without a cloud deploy', () => {
   const p = previewPlace({ choice: 'machine', ...mac, machineStatus: 'offline' });
-  assert.equal(p.text, 'Your preview is on Office Mac Air, which is offline');
+  assert.equal(p.text, 'Office Mac Air is offline. Switch Preview to cloud in Runs with to see it now.');
   assert.equal(p.offerCloud, true);
   assert.equal(p.cloudDeploy, false);
   assert.match(previewPlace({ choice: null, ...mac, machineStatus: 'asleep' }).text, /asleep/);
@@ -54,7 +54,7 @@ test('labels come from taskrules and the screens do not type them', () => {
     assert.doesNotMatch(src, />Show it in the cloud instead</);
     assert.doesNotMatch(src, />Move it back to /);
   }
-  assert.equal(previewPlace({ choice: null, ...mac, machineStatus: 'offline' }).text, 'Your preview is on Office Mac Air, which is offline');
+  assert.equal(previewPlace({ choice: null, ...mac, machineStatus: 'offline' }).text, 'Office Mac Air is offline. Switch Preview to cloud in Runs with to see it now.');
 });
 
 test('switching back deletes the cloud preview: the cleanup job runs when op-github-preview comes off', () => {

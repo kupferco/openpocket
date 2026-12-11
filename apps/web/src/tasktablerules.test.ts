@@ -52,6 +52,12 @@ test('row types: task keeps its chips and columns, feature has its own', () => {
   assert.equal(ROW_TYPES.task.chips, LIST_CHIPS);
   assert.deepEqual(ROW_TYPES.task.columns, listColumns({ selecting: false, showStage: false }));
   assert.equal(ROW_TYPES.feature.chips, FEATURE_LIST_CHIPS);
-  assert.deepEqual(FEATURE_LIST_COLUMNS, ['featureTitle', 'project', 'stage', 'progress', 'checks', 'updated', 'links']);
+  assert.deepEqual(FEATURE_LIST_COLUMNS, ['featureTitle', 'project', 'stage', 'progress', 'status', 'updated', 'links']);
   assert.deepEqual(ROW_TYPES.task.squeeze.low, ['c-type', 'c-feat']);
+});
+
+test('a title can be renamed only in the window, never in a list row or card (OP #784)', async () => {
+  const { titleEditableIn } = await import('./tasktablerules.ts');
+  assert.equal(titleEditableIn('window'), true);
+  assert.equal(titleEditableIn('list'), false);
 });

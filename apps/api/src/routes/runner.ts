@@ -101,7 +101,9 @@ runner.get('/next', async (req, res) => {
   req.on('close', () => { gone = true; });
   const until = Date.now() + 25_000;
   while (!gone && Date.now() < until) {
-    const job = await leaseJob(A(res));
+    // OP #771: a database hiccup (a dropped connection on a long poll) is not the agent's problem: log it, answer "nothing yet" and let it ask again.
+    const job = await leaseJob(A(res)).catch((err: Error) => { console.error(`runner /next of machine ${A(res).machineId}:`, err.message); return 'error' as const; });
+    if (job === 'error') return void (gone ? undefined : res.status(204).end());
     if (job) {
       // The task shows as running on this machine straight away, not only when the session reports its first step.
       const ids = Array.isArray(job.payload.requestIds) ? (job.payload.requestIds as unknown[]).filter((x): x is number => Number.isInteger(x)) : [];
