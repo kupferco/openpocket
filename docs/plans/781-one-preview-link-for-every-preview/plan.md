@@ -125,46 +125,46 @@ no longer replaces the task's link: it fills the route target, and the task's li
 Context: Options are the Worker, the app proxying previews, or a tunnel per cloud service. Only the Worker keeps previews away from the app's instances and scale to zero.
 Assumed: Yes, one Worker on the wildcard, with the app's own Worker kept more specific.
 Type: technical
-Answer: _open_
+Answer: Yes, one Worker on the wildcard, with the app's own Worker kept more specific. Owner's requirement: the Worker is deployed once and never redeployed to change where a preview goes. It only looks up the route (cached 30 s) from the route table in the database; switching a preview between machine and cloud is a database write, not a deploy.
 
 ### Q2. Should this replace the parts of OP-475 that keep GitHub-built and machine previews as two different kinds of link?
 Context: OP-475 Q12 asked about one link for the card's two buttons and kept cloud previews separate; this plan makes cloud a route target as well.
 Assumed: Yes, this plan supersedes that part of OP-475.
 Type: business
-Answer: _open_
+Answer: Yes, this plan supersedes that part of OP-475.
 
 ### Q3. May we pay for the Workers paid plan when the free cap (100,000 requests a day, shared with the app) gets close?
 Context: A dev-server preview page can use 50 to 300 requests. About 5 dollars a month lifts the cap to 10 million.
 Assumed: Start on free, switch to paid when daily requests pass 60 percent of the cap (an alert, not an automatic purchase).
 Type: business
-Answer: _open_
+Answer: Start on free, switch to paid when daily requests pass 60 percent of the cap (an alert, not an automatic purchase).
 
 ### Q4. Where does the switcher page (the dropdown of versions) live when a project has only cloud previews?
 Context: Today the agent serves it, so there is none without a machine.
 Assumed: The Worker serves one switcher for every project, from the route table.
 Type: technical
-Answer: _open_
+Answer: Yes, the Worker serves one switcher for every project, from the route table. Owner's points: the switcher must not depend on either target; it works the same for a machine preview and a cloud preview; and its list of versions comes from the database, never from a deploy.
 
 ### Q5. Do other hosts (Vercel, Firebase) behind the same address count, or only Cloud Run and machines at first?
 Context: The route target is any https origin, but Vercel deployment protection and Firebase channel rules may need their own care.
 Assumed: Cloud Run and machines first; other kinds keep their own link until a later task.
 Type: business
-Answer: _open_
+Answer: Build the targets the onboarding offers: machines, Cloud Run and Vercel (Vercel is the only hosting option in onboarding today). No Firebase now. Rule: a hosting provider becomes a preview route target automatically, in the framework, at the moment it becomes an option in onboarding; no manual adding of hosts or routes. Vercel deployment protection needs its own care in the plan.
 
 ### Q6. Should cloud preview services stop being public and accept only the Worker?
 Context: Today a run.app address opens for anyone with the link; behind the Worker it can require a secret header. It costs a small deploy change and the preview check in the workflow then needs the header too.
 Assumed: Not in this plan; the gate at the address is enough for now.
 Type: technical
-Answer: _open_
+Answer: Not in this plan; the gate at the preview address is enough for now. Roadmap item for later: preview access management. Previews are private by default, with a per-project setting and a way to make a preview public (for example to share before going live).
 
 ### Q7. Which description of the app's address is right: the Worker or a Cloud Run domain mapping?
 Context: The hosted deployment doc says domain mapping, but the app is reached through a Worker because mappings are not available in the region. The preview Worker must not clash with it.
 Assumed: The Worker is right; the doc is corrected in task 8.
 Type: technical
-Answer: _open_
+Answer: The Worker is right; the doc is corrected in task 8.
 
 ### Q8. How long should an old cloud address keep answering after the link moves?
 Context: Pasted run.app links die when the service is deleted at PR close; the Worker cannot keep them alive.
 Assumed: No extra time; they work as long as the service exists.
 Type: business
-Answer: _open_
+Answer: No extra time; they work as long as the service exists.
