@@ -131,37 +131,37 @@ Everything uses existing code: `bringIn`, `sendBackConflict`, `approveIntoFeatur
 Context: moving all of them at once is a large change; moving the wrong ones first leaves two systems side by side.
 Assumed: First the awaiting family (dependencies, deploy after, send after, scheduled, file hold) and approve-into-feature, then the feature clash as the first new use; the train and autopilot stay as they are.
 Type: technical
-Answer: The waiting types first (dependencies, deploy after, send after, scheduled, file hold, approve-into-feature release), then the feature clash as the first new use. The production train is off by default (OP #648) and is ignored; autopilot stays as it is.
+Answer: First the awaiting family (dependencies, deploy after, send after, scheduled, file hold) and approve-into-feature, then the feature clash as the first new use. The prod train is off by default since OP #648 (features and solo tasks deploy directly) and its code is to be deleted after the soak: the chain manager ignores it and nothing is moved or built for it. Autopilot stays as it is.
 
 ### Q2. When a step fails, should it retry once or stop at once?
 Context: a hiccup (GitHub unreachable) is common; a real failure (checks red, a conflict that cannot keep both sides) is not helped by a retry.
 Assumed: Retry once quietly only for hiccups (GitHub unreachable, cancelled run); stop at once for real failures and tell the owner.
 Type: technical
-Answer: Yes. Retry once quietly for hiccups only (GitHub unreachable, cancelled run); stop at once for real failures and tell the owner.
+Answer: Retry once quietly only for hiccups (GitHub unreachable, cancelled run); stop at once for real failures and tell the owner.
 
 ### Q3. How should a chain be shown on the board?
 Context: the simplest is a text line on the card of the task or feature plus a block in History; a separate "Chains" tab would be a new concept.
 Assumed: A line on the card and the feature page ("Chain: bring main into the feature, step 2 of 4"), stopped chains in Needs action; no new tab.
 Type: business
-Answer: No UI work now. Keep the board exactly as it is: a waiting task just says "Waiting". Showing chains is a later task.
+Answer: No UI work now. Keep the board exactly as it is: it just says "Waiting" like today. Showing chains on the board is a later task.
 
 ### Q4. How is it switched off, and what is the default?
 Context: steps that create and approve tasks by themselves act without a tap; you may want to keep control per project or per feature.
 Assumed: One project setting `chains_auto` plus a switch on each feature; off for the first slice, on by default after a soak; when off, the chain stops at the step and asks you.
 Type: business
-Answer: No on/off. The chain manager is a framework feature that is simply there: you configure rules ("this task goes after that one, on this rule") and it runs them. No `chains_auto` setting and no per-feature switch.
+Answer: No on/off switch. The chain manager is a framework feature that is simply there: you configure rules ("this task goes after that one, on this rule") and it runs them. No project setting, no per-feature switch.
 
 ### Q5. Should the chain table live next to the lifecycle rules of plan #366?
 Context: `lifecycle.ts` says which state follows which event; the chain table says what to start next. Two tables for one idea can drift.
 Assumed: A separate `chains.ts` that imports `lifecycle.ts` for event names and states, with one shared test that every event appears in both; no merged file.
 Type: technical
-Answer: Yes, one new file, `chains.ts`, that uses the existing lifecycle code without changing it. Other code asks the manager what happens next.
+Answer: One new file, chains.ts, that uses the existing lifecycle code without changing it. Other code asks the manager what happens next.
 
 ### Q6. Do the prod train (plan #645) and autopilot move into the manager later, or stay separate?
 Context: both have their own state machine and counters; forcing them in early adds risk to the deploy path.
 Assumed: Stay separate for now; the manager only starts a deploy (`feature.approved`, `deploy_after`) and listens to `deploy.finished`.
 Type: technical
-Answer: The chain manager is completely decoupled from the train and from autopilot. Autopilot may use chains, but the manager knows nothing about it. The owner also thinks the train should be deleted (separate matter, not part of this plan).
+Answer: The chain manager is completely decoupled from the train and from autopilot. Autopilot can use chains, but it is a separate concern; the manager has no knowledge of either. Owner also thinks the train should be deleted (separate matter, not part of this plan).
 
 ### Q7. For the first use, may the agent approve the "bring main into the feature" task by itself?
 Context: it is a merge into a feature branch without a human tap. It would use the agent member with the same limits as autopilot, and stop on files on the never-mechanical list.
