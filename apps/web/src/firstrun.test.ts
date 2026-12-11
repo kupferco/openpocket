@@ -105,3 +105,9 @@ test('"Allow access" waits for the GitHub install; CAD and Something else are no
   assert.equal(canContinue({ ...p, types: [], also: ['cad'] }), false, 'only CAD ticked: nothing the project data can hold');
   assert.equal(canContinue({ ...p, types: ['website'], also: ['cad', 'other'] }), true);
 });
+
+test('the journey is defined once: landing, then four steps with the sketch labels', async () => {
+  const { JOURNEY } = await import('./firstrun.ts');
+  assert.deepEqual(JOURNEY.map((j) => j.label), ['Landing', 'Sign in', 'Allow access', 'Choose your AI', 'Start a project']);
+  assert.deepEqual(SETUP_STEPS.map((j) => j.badge), ['GitHub', 'GitHub', 'AI provider', 'Hosting provider']);
+});
