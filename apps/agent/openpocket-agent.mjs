@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
-export const VERSION = '1.12.1';
+export const VERSION = '1.13.0';
 // The shared mirror's config file is locked by another git command.
 export const isConfigLockError = (err) => /config\.lock|unable to write upstream branch configuration|could not lock config file/i.test(String(err?.stderr || err?.message || err || ''));
 // Two fetches of one mirror at once (two tasks of a project, the preview host) can race on a ref:
@@ -1266,15 +1266,16 @@ class Agent {
   previewTarget(req) {
     const r = this.slots.routes;
     if (!r?.domain) return null;
-    const m = parseHost(req.headers.host, r.domain);
+    // OP #799: the preview Worker fetches this machine's stable tunnel name and says which address it is for. Direct hits carry no such header.
+    const m = parseHost(String(req.headers['x-forwarded-host'] ?? '').split(',')[0].trim() || req.headers.host, r.domain);
     const project = m && r.projects.find((p) => p.label === m.label);
     return project ? { m, project, routes: r } : null;
   }
   // The signed-in user: a cookie this proxy issued, bound to this machine and project. Null without one.
   previewUser(req, t) {
     const cookie = new RegExp(`(?:^|;\\s*)${PREVIEW_COOKIE}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
-    const c = cookie && verifyPreviewToken(this.key, decodeURIComponent(cookie));
-    return c && c.m === this.cfg.machineId && c.p === t.project.projectId ? c : null;
+    const c = cookie && t.routes.gateKey && verifyPreviewToken(t.routes.gateKey, decodeURIComponent(cookie));
+    return c && c.p === t.project.projectId ? c : null;
   }
   // OP #686: the `task` parameter is a ref (OP-644, any case); the version number and the older internal id still work.
   findVersion(project, raw) {
@@ -1295,26 +1296,10 @@ class Agent {
     const switcherHost = `${project.label}.${routes.domain}`;
     const text = (code, body, type = 'text/plain') => { res.writeHead(code, { 'Content-Type': type, 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' }); res.end(body); };
     const url = new URL(req.url, 'http://x');
-    // A fresh signed link: trade it for the 8-hour cookie on the whole preview domain, drop the token from the address.
-    const fresh = url.searchParams.get('op_token');
-    const claims = fresh && verifyPreviewToken(this.key, fresh);
-    if (fresh && claims && claims.m === this.cfg.machineId && claims.p === project.projectId) {
-      const session = signPreviewToken(this.key, { ...claims, exp: Date.now() + PREVIEW_COOKIE_S * 1000 });
-      url.searchParams.delete('op_token');
-      res.writeHead(302, { 'Set-Cookie': `${PREVIEW_COOKIE}=${encodeURIComponent(session)}; Domain=${routes.domain}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${PREVIEW_COOKIE_S}`, Location: url.pathname + url.search, 'Cache-Control': 'no-store' });
-      return void res.end(), true;
-    }
+    // OP #799: the Worker has already signed the user in (its `op_preview` cookie is forwarded to here and checked with the gate key the
+    // server sends, so the tunnel name is no way around the gate). There is no token swap or sign-in redirect on the machine any more.
     const user = this.previewUser(req, t);
-    if (!user) {
-      // No cookie: OpenPocket signs the user in (project access, viewer and above) and sends them back with a link.
-      if (routes.opener && m.kind === 'switcher' && req.method === 'GET' && url.pathname === '/') {
-        const back = new URLSearchParams();
-        for (const k of ['task', 'path']) if (url.searchParams.get(k)) back.set(k, url.searchParams.get(k));
-        res.writeHead(302, { Location: `${routes.opener}/api/projects/${project.projectId}/preview-open${back.size ? `?${back}` : ''}`, 'Cache-Control': 'no-store' });
-        return void res.end(), true;
-      }
-      return text(401, 'Open this from OpenPocket.'), true;
-    }
+    if (!user) return text(401, 'Open this from OpenPocket.'), true;
     if (m.kind === 'switcher') {
       if (url.pathname === '/__op/state') return text(200, JSON.stringify({ versions: switcherState(project, this.slots.slots, routes.domain) }), 'application/json'), true;
       if (url.pathname === '/__op/open' && req.method === 'POST') {

@@ -11,6 +11,7 @@ import { record } from '../eventwire.js';
 import { parseUsage } from '../usage.js';
 import { nightlyBody, nightlyBodyText, nightlySummary } from '../nightly.js';
 import { announce } from '../activity.js';
+import { previewAddressOf } from '../previewroutewire.js';
 import { cleanPaths, MAX_FILES_PER_TASK } from '../filetrack.js';
 import { refreshProjectOverlaps } from '../filetrackwire.js';
 
@@ -101,6 +102,17 @@ hooks.post('/run', async (req, res) => {
 // A repo's preview workflow: the preview for a branch is live.
 // sha (OP #534, optional): the commit the preview was built from, so a preview task is Ready only on its latest commit.
 const previewBody = z.object({ repo: repoField, branch: z.string().min(1), url: z.string().url(), sha: z.preprocess((v) => (v === null || v === '' ? undefined : v), z.string().regex(/^[0-9a-f]{7,40}$/i).optional()) });
+
+// OP #799: the fixed address of a task's preview, asked by the preview workflow before it deploys (the service gets it as PUBLIC_URL).
+// Empty without the preview domain; the workflow then keeps the service's own address.
+hooks.get('/preview-address', async (req, res) => {
+  const repo = typeof req.query.repo === 'string' ? req.query.repo : '';
+  const id = Number(req.query.task);
+  const [owner, name] = repo.split('/');
+  const ctx = owner && name ? await forRepo(owner, name) : null;
+  const url = ctx && Number.isInteger(id) ? await previewAddressOf(ctx.project.id, id).catch(() => null) : null;
+  res.json({ url });
+});
 
 hooks.post('/preview', async (req, res) => {
   const parsed = previewBody.safeParse(req.body);

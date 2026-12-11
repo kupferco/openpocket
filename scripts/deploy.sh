@@ -345,6 +345,10 @@ fi
 # the Cloud Run one, in every mode. Production in multi mode refuses to deploy without it, so a switch can never fall back to the
 # run.app address by accident. Also the mode, the starter repo, the landing page and the one owner who claims user 1.
 if [[ -n "${PUBLIC_URL:-}" ]]; then URL="${PUBLIC_URL%/}"; fi
+# A preview's PUBLIC_URL is the fixed address (t<n>--<code>.<domain>, OP #799), passed by the workflow as PREVIEW_PUBLIC_URL, so the service builds its
+# absolute links from it. $URL stays the service's own run.app address: the route table points at it and the workflow's checks and report use it.
+SERVICE_PUBLIC_URL=""
+if [[ "$OPENPOCKET_ENV" == preview && -n "${PREVIEW_PUBLIC_URL:-}" ]]; then SERVICE_PUBLIC_URL="${PREVIEW_PUBLIC_URL%/}"; fi
 if [[ "${OPENPOCKET_MODE:-single}" == multi ]]; then
   if [[ "$OPENPOCKET_ENV" == production && -z "${PUBLIC_URL:-}" ]]; then echo "PUBLIC_URL is not set (e.g. https://app.openpocket.cloud). Multi mode needs the real address." >&2; exit 1; fi
   ENVS+=",OPENPOCKET_MODE=multi"
@@ -354,7 +358,7 @@ if [[ "${OPENPOCKET_MODE:-single}" == multi ]]; then
   if [[ -n "${OWNER_GITHUB_ID:-}" ]]; then ENVS+=",OWNER_GITHUB_ID=$OWNER_GITHUB_ID"; fi
 fi
 
-if [[ -n "$URL" ]]; then ENVS+=",PUBLIC_URL=$URL"; fi
+if [[ -n "$SERVICE_PUBLIC_URL" ]]; then ENVS+=",PUBLIC_URL=$SERVICE_PUBLIC_URL"; elif [[ -n "$URL" ]]; then ENVS+=",PUBLIC_URL=$URL"; fi
 
 # Timing: where a deploy spends its time shows in the job log (the "Deploy" step).
 T0=$SECONDS
@@ -376,7 +380,7 @@ gcloud run deploy "$SERVICE" \
 echo "::notice::Timing: gcloud run deploy took $((SECONDS - T0))s ($([[ -n "${IMAGE:-}" ]] && echo 'prebuilt cached image' || echo 'built from source on Cloud Build'))"
 if [[ -z "$URL" ]]; then
   URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
-  gcloud run services update "$SERVICE" --project "$PROJECT" --region "$REGION" --update-env-vars "PUBLIC_URL=$URL" >/dev/null
+  gcloud run services update "$SERVICE" --project "$PROJECT" --region "$REGION" --update-env-vars "PUBLIC_URL=${SERVICE_PUBLIC_URL:-$URL}" >/dev/null
 fi
 echo
 echo "OpenPocket ($OPENPOCKET_ENV) is at $URL"
