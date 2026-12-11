@@ -110,8 +110,9 @@ export function checkBrief(text: string, l: UserLimits): string | null {
     : null;
 }
 
-export function checkStart(c: Counts, l: UserLimits, opts: { backlog: boolean }): { name: LimitName; message: string } | null {
-  if (c.monthlyTasks >= l.monthlyTasks)
+/** `ownKey`: the user pays for their own coding runs with their own Claude API key, so the free monthly cap does not apply to them (OP #787). Every other limit stays. */
+export function checkStart(c: Counts, l: UserLimits, opts: { backlog: boolean; ownKey?: boolean }): { name: LimitName; message: string } | null {
+  if (!opts.ownKey && c.monthlyTasks >= l.monthlyTasks)
     return { name: 'monthly_cap', message: `You have started ${l.monthlyTasks} tasks this month, which is the free limit. The count starts again on the 1st. Add your own Claude API key to carry on, or ask the admin to raise it. Nothing was started.` };
   if (c.tasksToday >= l.tasksPerDay)
     return { name: 'tasks_per_day', message: `You have started ${n(l.tasksPerDay, 'task', 'tasks')} in the last 24 hours, which is the daily limit. Try again later. Nothing was started.` };

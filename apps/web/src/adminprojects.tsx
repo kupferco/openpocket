@@ -1,6 +1,7 @@
 // Admin → Projects: workspaces and projects on the design system (OP #499 follow-up). Table on desktop, grouped rows on
 // phones, one modal per workspace or project with tabs. Replaces the old Projects screen; no old-style controls.
 import { useCallback, useEffect, useState } from 'react';
+import { DefaultMachine } from './defaultmachine';
 import { api, AUTOPILOT_CATEGORIES, type AsleepChoice, type AutopilotCategory, type AutopilotSettings, type AutopilotTemplate, type Machine, type Placement, type Preset, type Project, type ProjectMemory, type ProjectSettings, type StagingStatus, type WorkspaceRow } from './api';
 import { TASK_CODE_HELP, cleanCodeInput, codePreview, taskCodeProblem } from '../../api/src/taskref';
 import { suggestCode } from './firstrun';
@@ -38,6 +39,9 @@ function PlacementFields({ project }: { project: Project }) {
         <select aria-label="Where tasks run" value={p.preset} onChange={(e) => void save({ preset: e.target.value as Preset })}>
           {p.presets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
+      </Setting>
+      <Setting label="Default machine" help="New features and tasks run here unless a feature picks another machine.">
+        <DefaultMachine projectId={project.id} projectName={project.name} placement={p} machines={machines ?? []} onChange={setP} />
       </Setting>
       {p.preset !== 'always_github' && (
         <Setting label="If the machine is asleep">

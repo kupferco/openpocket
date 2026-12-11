@@ -23,7 +23,7 @@ Nothing is switched live before step 8. Write the time next to each step; stop a
 12. [ ] **Re-sync.** Starts by itself within 5 minutes (sweep step `public address`): every project's repo secret `OPENPOCKET_URL` and webhook now point at the new address; a notification says "Moved to the new address", or lists the projects to re-sync by hand from Projects. Spot check one repo's webhook (recent deliveries are 2xx).
 13. [ ] **Connector.** Add the Claude connector again at `https://app.openpocket.cloud/mcp` (sign in with GitHub). Remove the old one.
 14. [ ] **Machines.** The Machines page shows each machine back online within a few minutes (agent 1.9.4 follows the new address by itself). One that stays offline: `agent.mjs` pairing again.
-15. [ ] **Personal settings.** In your profile set your own coding key or token and your own ntfy topic. Then remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`) and `NTFY_TOPIC` from the service and Secret Manager.
+15. [ ] **Personal settings.** On the Profile screen (avatar menu) set your own Claude API key (a subscription token is not accepted on the hosted instance; use your own paired machine for that) and your own ntfy topic. Then remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`) and `NTFY_TOPIC` from the service and Secret Manager.
 16. [ ] Check: board, a running task, a preview link on `op.openpocket.cloud`, a feature, History. Start one small real task end to end.
 
 ## After

@@ -34,7 +34,7 @@ test('OP #768: the feature page request makes no GitHub call it waits for', () =
   assert.match(src, /const CHECKS_WAIT_MS = 0;/);
   assert.match(page, /factsCache\.peek\(/);
   assert.doesNotMatch(page.slice(page.indexOf('const githubFacts'), page.indexOf('const branchChecks')).replace(/const load = async[\s\S]*?\};\n/, ''), /await github\./);
-  const overlap = src.slice(src.indexOf('const overlapOf'), src.indexOf('const label ='));
+  const overlap = src.slice(src.indexOf('const overlapOf'), src.indexOf('const label = async'));
   assert.match(overlap, /verdictCache\.peek\(/);
   assert.doesNotMatch(overlap, /await projectFeatureVerdicts/);
 });

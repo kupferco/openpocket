@@ -2,7 +2,7 @@
 // Built on the shared design system (ui/ui.tsx). The current organisation is a cookie the API checks, so switching
 // reloads the page: everything on screen belongs to one organisation.
 import { useCallback, useEffect, useState } from 'react';
-import { api, type HistoryItem, type MyOrg, type OrgMember, type PolicyState, type Profile, type WeekCount, type WorkspaceRow } from './api';
+import { api, type CodingKey, type HistoryItem, type MyOrg, type NotifyChannels, type OrgMember, type PolicyState, type Profile, type WeekCount, type WorkspaceRow } from './api';
 import { Btn, Group, Icon, IconBtn, Inline, MenuItem, Modal, Page, Pop, Row, Setting, Slide, useMobile } from './ui/ui';
 
 const initials = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
@@ -194,6 +194,7 @@ export function ProfilePage({ onBack, onSaved }: { onBack: () => void; onSaved: 
             <Setting label="Name" help="Shown in the menu and to your teammates."><Inline label="name" value={profile.name} onSave={(v) => v && void rename(v)} /></Setting>
             {profile.login !== 'owner' && <Setting label="Sign-in"><span className="tm-val">{profile.login}</span></Setting>}
             {profile.email && <Setting label="Email"><span className="tm-val">{profile.email}</span></Setting>}
+            <ProfileKeys />
           </>
         )}
         <h2>Organisations</h2>
@@ -206,6 +207,41 @@ export function ProfilePage({ onBack, onSaved }: { onBack: () => void; onSaved: 
         )}
       </Page>
     </Host>
+  );
+}
+
+// OP #787: the user's own ntfy topic and Claude API key (hosted instance only; a personal instance keeps its own settings and shows nothing here).
+function ProfileKeys() {
+  const [key, setKey] = useState<CodingKey | null>(null);
+  const [ch, setCh] = useState<NotifyChannels | null>(null);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    void api.codingKey().then(setKey, () => undefined);
+    void api.notifyChannels().then(setCh, () => undefined);
+  }, []);
+  const run = async (f: () => Promise<void>) => { setError(''); try { await f(); } catch (e) { setError((e as Error).message); } };
+  const showTopic = ch !== null && ch.rotatable && ch.topic;
+  if (!showTopic && !key?.available) return null;
+  return (
+    <>
+      <h2>Notifications and coding</h2>
+      {error && <p className="error" role="alert">{error}</p>}
+      {showTopic && (
+        <Setting label="ntfy topic" help="In the ntfy app, tap + and subscribe to this topic to get your notifications. Anyone who knows the topic can read them, so keep it private.">
+          <Inline label="ntfy topic" mono value={ch.topic ?? ''} onSave={(v) => v && void run(async () => setCh(await api.setNotifyTopic(v)))} />
+          <Btn small onClick={() => run(async () => setCh(await api.rotateNotifyTopic()))}>New random topic</Btn>
+        </Setting>
+      )}
+      {key?.available && (
+        <Setting label="Claude API key" help="Your own key pays for your coding runs and lifts the free monthly task limit. It is checked once and kept as a secret in your repositories; OpenPocket shows only that it is set. To use your Claude subscription instead, pair your own computer on the Machines page: runs there use the Claude you are logged in to on it.">
+          <span className="tm-val">{key.set ? `Set, ends in ${key.last4}` : 'Not set'}</span>
+          <input type="password" autoComplete="off" aria-label="Claude API key" placeholder={key.set ? 'Paste a new key to replace it' : 'sk-ant-api…'} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <Btn small primary disabled={!draft.trim()} onClick={() => run(async () => { const r = await api.saveCodingKey(draft); setDraft(''); setKey(r); })}>{key.set ? 'Replace' : 'Save'}</Btn>
+          {key.set && <Btn small danger onClick={() => run(async () => setKey(await api.removeCodingKey()))}>Remove</Btn>}
+        </Setting>
+      )}
+    </>
   );
 }
 
