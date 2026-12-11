@@ -1,3 +1,4 @@
+import { afterWord } from './deployafter.js';
 import { toolAnnotations } from './mcptoolkinds.js';
 import { idRef, missingTask, refOrId } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
@@ -72,7 +73,7 @@ const depsSchema = z
   .array(
     z.object({
       task_id: taskIdArg(),
-      criterion: z.enum(['after_ready', 'after_merged', 'after_live']).optional().describe('after_live (default): once merged and live in production. after_merged: once its pull request is merged into main, without waiting for the production deploy; the task starts from main, so it has that code. after_ready: once its preview is ready; builds on its branch.'),
+      criterion: z.enum(['after_ready', 'after_merged', 'after_in_feature', 'after_live']).optional().describe('after_in_feature: once its pull request is merged into its feature branch; the task starts from the feature head. It is the default when both tasks are in the same feature. after_live (default across features): once merged and live in production. after_merged: once its pull request is merged into main, without waiting for the production deploy; the task starts from main, so it has that code. after_ready: once its preview is ready; builds on its branch.'),
     }),
   )
   .describe('Tasks to wait for, in any project');
@@ -807,7 +808,7 @@ function build(sc: Scope): McpServer {
         task_id: taskIdArg().optional(),
         project: z.string().optional(),
         after: z.array(taskIdArg()).optional().describe('Task ids, any project. The follow-up is stored and sent by itself when every one of them is Live in production (or merged, with after_criterion). If one fails or is closed it is not sent and the task goes to Needs action. Cancel with cancel_send_after.'),
-        after_criterion: z.enum(['after_merged', 'after_live']).optional().describe('after_live (default): wait until they are Live in production. after_merged: wait only until their pull requests are merged into main; the branch is updated from main before the follow-up runs.'),
+        after_criterion: z.enum(['after_in_feature', 'after_merged', 'after_live']).optional().describe('after_in_feature: wait only until their pull requests are merged into the feature branch. after_live (default): wait until they are Live in production. after_merged: wait only until their pull requests are merged into main; the branch is updated from main before the follow-up runs.'),
       },
     },
     async ({ instructions, task_id, project, after, after_criterion }) => {
@@ -816,7 +817,7 @@ function build(sc: Scope): McpServer {
       try {
         const { task, queued, warning } = await sc.svc.continueTask(found.id, instructions, after ?? [], 'owner', after_criterion ?? 'after_live');
         if (after?.length) {
-          return text(`Stored: the follow-up for task ${task.ref}, ${task.title}, is sent by itself when ${after.map((i) => `${idRef(i)}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${after_criterion === 'after_merged' ? 'merged' : 'live'}. It waits in Awaiting; cancel_send_after cancels it.`);
+          return text(`Stored: the follow-up for task ${task.ref}, ${task.title}, is sent by itself when ${after.map((i) => `${idRef(i)}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${afterWord(after_criterion)}. It waits in Awaiting; cancel_send_after cancels it.`);
         }
         const warn = warning ? ` Heads-up: ${warning} Use find-out-what-failed first if you have not.` : '';
         return text(
@@ -1778,7 +1779,7 @@ function build(sc: Scope): McpServer {
         code: z.string().optional().describe('The four-digit code from the phone, only as the user said it'),
         force: z.boolean().optional(),
         after: z.array(taskIdArg()).max(20).optional().describe('Deploy only once these tasks are Live in production (or merged, with after_criterion)'),
-        after_criterion: z.enum(['after_merged', 'after_live']).optional().describe('after_live (default): wait until the `after` tasks are Live in production. after_merged: wait only until their pull requests are merged into main; this task\'s branch is updated from main before it deploys.'),
+        after_criterion: z.enum(['after_in_feature', 'after_merged', 'after_live']).optional().describe('after_in_feature: wait only until their pull requests are merged into the feature branch. after_live (default): wait until the `after` tasks are Live in production. after_merged: wait only until their pull requests are merged into main; this task\'s branch is updated from main before it deploys.'),
         after_merged: z.array(taskIdArg()).max(20).optional().describe('Task ids that only need to be merged into main, not Live. Use together with `after` (those wait for Live) to choose per task; an id in both lists waits for Live.'),
       },
     },

@@ -82,7 +82,7 @@ export interface Task {
   followups?: unknown[];
   prodState?: string | null;
   schemaWait?: 'prod' | 'staging' | null;
-  dependsOn?: { taskId: number; criterion: 'after_ready' | 'after_merged' | 'after_live'; auto?: boolean; project?: string }[];
+  dependsOn?: { taskId: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live'; auto?: boolean; project?: string }[];
   backlogPrevState?: string | null;
   backlogReason?: string | null;
   waitReason?: string | null;
@@ -93,8 +93,8 @@ export interface Task {
   exclusive?: boolean;
   depBlock?: string | null;
   schedulePrevState?: string | null;
-  deployAfter?: { ids: number[]; criterion?: 'after_merged' | 'after_live'; force?: boolean; auto?: boolean } | null;
-  sendAfter?: { ids: number[]; criterion?: 'after_merged' | 'after_live'; text?: string } | null;
+  deployAfter?: { ids: number[]; criterion?: 'after_merged' | 'after_in_feature' | 'after_live'; force?: boolean; auto?: boolean } | null;
+  sendAfter?: { ids: number[]; criterion?: 'after_merged' | 'after_in_feature' | 'after_live'; text?: string } | null;
   goesLiveWith?: number | null;
   scheduleInstruction?: string | null;
   overlap?: string | null;
@@ -618,7 +618,7 @@ export const api = {
   task: (id: number) => call<{ task: Task; request: TaskRequestInfo; activity: Activity[] }>(`/tasks/${id}`),
   taskDetails: (id: number) => call<{ text: string }>(`/tasks/${id}/details`),
   stopTask: (id: number) => call<{ text: string }>(`/tasks/${id}/stop`, { method: 'POST' }),
-  schedule: (id: number, dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[], instruction?: string) =>
+  schedule: (id: number, dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[], instruction?: string) =>
     call<{ text: string }>(`/tasks/${id}/schedule`, { method: 'POST', body: JSON.stringify({ dependsOn, instruction: instruction || undefined }) }),
   findOutWhatFailed: (id: number) => call<{ text: string; investigating: boolean }>(`/tasks/${id}/find-out`, { method: 'POST' }),
   rerunFailed: (id: number) => call<{ text: string }>(`/tasks/${id}/rerun-failed`, { method: 'POST' }),
@@ -627,11 +627,11 @@ export const api = {
   unschedule: (id: number) => call<{ text: string }>(`/tasks/${id}/unschedule`, { method: 'POST' }),
   chain: (ids: number[], instruction?: string) => call<{ text: string }>('/tasks/chain', { method: 'POST', body: JSON.stringify({ ids, instruction: instruction || undefined }) }),
   startNow: (id: number) => call<{ text: string }>(`/tasks/${id}/start-now`, { method: 'POST' }),
-  setDependencies: (id: number, dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[]) =>
+  setDependencies: (id: number, dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[]) =>
     call<{ text: string }>(`/tasks/${id}/dependencies`, { method: 'POST', body: JSON.stringify({ dependsOn }) }),
-  createTask: (b: { projectId: number; plan: string; title?: string; dependsOn?: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[]; backlog: boolean; type?: 'change' | 'planning'; kind?: Kind; symptom?: string; since?: string; featureId?: number | null }) =>
+  createTask: (b: { projectId: number; plan: string; title?: string; dependsOn?: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[]; backlog: boolean; type?: 'change' | 'planning'; kind?: Kind; symptom?: string; since?: string; featureId?: number | null }) =>
     call<{ text: string; id: number }>('/tasks', { method: 'POST', body: JSON.stringify(b) }),
-  editBacklog: (id: number, b: { projectId: number; plan: string; title?: string; kind?: Kind; dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[] }) =>
+  editBacklog: (id: number, b: { projectId: number; plan: string; title?: string; kind?: Kind; dependsOn: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[] }) =>
     call<{ text: string }>(`/tasks/${id}/edit`, { method: 'POST', body: JSON.stringify(b) }),
   startBacklog: (id: number) => call<{ text: string }>(`/tasks/${id}/start-backlog`, { method: 'POST' }),
   plan: (id: number) => call<PlanView>(`/tasks/${id}/plan`),
@@ -648,11 +648,11 @@ export const api = {
   sizingDefaults: () => call<ProjectSettings>('/settings/defaults'),
   saveSizingDefaults: (p: Record<string, number | boolean>) => call<ProjectSettings>('/settings/defaults', { method: 'PUT', body: JSON.stringify(p) }),
   closeTask: (id: number, confirmOpen = false) => call<{ text: string }>(`/tasks/${id}/close`, { method: 'POST', body: JSON.stringify({ confirmOpen }) }),
-  fixTask: (id: number, text = '', after: number[] = [], afterCriterion: 'after_merged' | 'after_live' = 'after_live') => call<{ text: string }>(`/tasks/${id}/fix`, { method: 'POST', body: JSON.stringify({ text, ...(after.length ? { after, afterCriterion } : {}) }) }),
+  fixTask: (id: number, text = '', after: number[] = [], afterCriterion: 'after_merged' | 'after_in_feature' | 'after_live' = 'after_live') => call<{ text: string }>(`/tasks/${id}/fix`, { method: 'POST', body: JSON.stringify({ text, ...(after.length ? { after, afterCriterion } : {}) }) }),
   cancelSendAfter: (id: number) => call<{ text: string }>(`/tasks/${id}/cancel-send-after`, { method: 'POST' }),
   releaseProdLock: (projectId: number) => call<{ text: string }>(`/projects/${projectId}/release-prod-lock`, { method: 'POST' }),
   unqueueTask: (id: number) => call<{ text: string }>(`/tasks/${id}/unqueue`, { method: 'POST' }),
-  deployTask: (id: number, body: { target: 'staging' | 'prod'; after?: number[]; afterCriterion?: 'after_merged' | 'after_live' }) =>
+  deployTask: (id: number, body: { target: 'staging' | 'prod'; after?: number[]; afterCriterion?: 'after_merged' | 'after_in_feature' | 'after_live' }) =>
     call<{ text: string }>(`/tasks/${id}/deploy`, { method: 'POST', body: JSON.stringify(body) }),
 };
 

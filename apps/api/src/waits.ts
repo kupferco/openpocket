@@ -15,6 +15,8 @@ export interface WaitsInfo {
   reason: string | null;
   // Every task still waited for only has to be merged (not live): "to be merged".
   merged?: boolean;
+  // ...and the merge is into the feature's branch, not main (OP #801).
+  intoFeature?: boolean;
 }
 export interface WaitSource {
   state: string;
@@ -22,6 +24,7 @@ export interface WaitSource {
   deployAfter?: number[] | null;
   sendAfter?: number[] | null;
   afterMerged?: boolean;
+  afterInFeature?: boolean;
   waitReason?: string | null;
 }
 
@@ -46,8 +49,9 @@ export function waitsOf(t: WaitSource, find: (id: number) => WaitTarget | null |
   const named = [...(t.waitReason ?? '').matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
   const reason = t.waitReason && named.some((id) => { const b = find(id); return !b || !isLive(b); }) ? t.waitReason : null;
   const merged = open.length > 0 && open.every((i) => i.mergedOnly);
+  const intoFeature = merged && (kind === 'deps' ? (t.dependsOn ?? []).every((d) => d.criterion === 'after_in_feature' || !open.some((i) => i.id === d.taskId)) : !!t.afterInFeature);
   const shownReason = reason ? reason.replace(/#(\d+)/g, (_m, n) => idRef(Number(n))) : null;
-  return { kind, items: open.slice(0, MAX_SHOWN).map(({ mergedOnly: _m, ...i }) => i), total: open.length, reason: open.length ? shownReason : null, ...(merged ? { merged } : {}) };
+  return { kind, items: open.slice(0, MAX_SHOWN).map(({ mergedOnly: _m, ...i }) => i), total: open.length, reason: open.length ? shownReason : null, ...(merged ? { merged } : {}), ...(intoFeature ? { intoFeature } : {}) };
 }
 
 const one = (i: WaitItem): string => `${refOf({ id: i.id, ref: i.ref, title: i.title || 'task' })}${i.title ? ` ${i.title}` : ''}, ${i.state.toLowerCase()}`;
@@ -56,7 +60,7 @@ const list = (w: WaitsInfo): string => `${w.items.map(one).join('; ')}${w.total 
 // "Waits for #555 Features engine, going live" / "Approved, deploys after #535 Grok, awaiting"; null when nothing is left to wait for.
 export function waitsLine(w: WaitsInfo | null): string | null {
   if (!w || !w.items.length) return null;
-  return `${w.kind === 'deploy_after' ? 'Approved, deploys after' : w.kind === 'send_after' ? 'Follow-up waits for' : 'Waits for'} ${list(w)}${w.merged ? ' to be merged' : ''}`;
+  return `${w.kind === 'deploy_after' ? 'Approved, deploys after' : w.kind === 'send_after' ? 'Follow-up waits for' : 'Waits for'} ${list(w)}${w.intoFeature ? ' to be merged into the feature' : w.merged ? ' to be merged' : ''}`;
 }
 
 interface WaitTask extends Omit<WaitTarget, "stage"> { dependsOn?: Dep[]; deployAfter?: { ids: number[]; criterion?: string } | null; sendAfter?: { ids: number[]; criterion?: string } | null; waitReason?: string | null; status: { stage: string } }
@@ -66,7 +70,7 @@ export function attachWaits<T extends WaitTask>(tasks: T[], also: WaitTask[] = [
   const byId = new Map<number, WaitTarget>();
   for (const t of [...also, ...tasks]) byId.set(t.id, { id: t.id, number: t.number, ref: (t as { ref?: string | null }).ref ?? null, title: t.title, state: t.state, prodState: t.prodState, stage: t.status.stage });
   return tasks.map((t) => {
-    const waits = waitsOf({ state: t.state, dependsOn: t.dependsOn, deployAfter: t.deployAfter?.ids, sendAfter: t.sendAfter?.ids, afterMerged: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_merged' || (t.deployAfter ?? t.sendAfter)?.criterion === 'after_in_feature', waitReason: t.waitReason }, (id) => byId.get(id));
+    const waits = waitsOf({ state: t.state, dependsOn: t.dependsOn, deployAfter: t.deployAfter?.ids, sendAfter: t.sendAfter?.ids, afterMerged: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_merged' || (t.deployAfter ?? t.sendAfter)?.criterion === 'after_in_feature', afterInFeature: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_in_feature', waitReason: t.waitReason }, (id) => byId.get(id));
     return { ...t, waits, waitsLine: waitsLine(waits) };
   });
 }

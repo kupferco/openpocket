@@ -492,7 +492,7 @@ export async function startTask(project: Project, title: string, planIn: string,
   const plan = taskType === 'diagnosis' ? diagnosisBrief(planIn, symptom?.symptom, symptom?.since) : planIn;
   if (!project.enabled) throw new Error(`${project.name} is switched off in OpenPocket.`);
   if (!backlog) await assertSetupMerged(project);
-  const deps = normalizeDeps(depends);
+  const deps = normalizeDeps(depends, await sameFeatureIds(null, featureId, depends.map((d) => d.task_id)));
   await validateDeps(project, null, deps);
   await enforceStart(project.userId, plan, backlog);
   const branch = await freeBranch(project, title);
@@ -574,7 +574,7 @@ const peersOf = (tasks: Task[]): Peer[] => {
   return tasks.map((t) => ({
     id: t.id, state: t.state, prodState: t.prodState, kind: t.kind, kindAlso: t.kindAlso, exclusive: t.exclusive, taskType: t.taskType,
     archived: t.archiveOverride === 'archived',
-    ready: t.state === 'awaiting' && !t.deployAfter && !t.sendAfter && t.dependsOn.every((d) => live.has(d.taskId) || (d.criterion === 'after_merged' && merged.has(d.taskId))),
+    ready: t.state === 'awaiting' && !t.deployAfter && !t.sendAfter && t.dependsOn.every((d) => live.has(d.taskId) || ((d.criterion === 'after_merged' || d.criterion === 'after_in_feature') && merged.has(d.taskId))),
   }));
 };
 
@@ -661,7 +661,7 @@ export async function editBacklogTask(taskId: number, e: { plan?: string; title?
   if (!project) throw new Error('No such project.');
   const plan = e.plan?.trim() || task.plan;
   const title = e.title?.trim() || task.title;
-  const deps = e.depends ? normalizeDeps(e.depends) : task.dependsOn;
+  const deps = e.depends ? normalizeDeps(e.depends, await sameFeatureIds(taskId, null, e.depends.map((d) => d.task_id))) : task.dependsOn;
   await validateDeps(project, taskId, deps);
   let branch = task.branch;
   if (project.id !== task.projectId || title !== task.title) branch = await freeBranch(project, title);
@@ -670,6 +670,14 @@ export async function editBacklogTask(taskId: number, e: { plan?: string; title?
   if (e.kind && task.taskType !== 'planning') await updateTask(taskId, { kind: e.kind, kindSource: 'chosen', kindAlso: [] });
   else if (plan !== task.plan) await setPredictedKind(taskId, plan, task.taskType);
   return `Updated backlog task ${idRef(taskId)} "${title}" on ${project.name}.`;
+}
+
+// OP #801: blockers that sit in the same feature as the waiting task (or feature `featureId`) default to "merged into the feature".
+async function sameFeatureIds(waiterId: number | null, featureId: number | null | undefined, ids: number[]): Promise<Set<number>> {
+  const mine = featureId ?? (waiterId ? (await releaseOfTask(waiterId).catch(() => null))?.id : null);
+  if (!mine) return new Set();
+  const same = await Promise.all(ids.map(async (id) => ((await releaseOfTask(id).catch(() => null))?.id === mine ? id : null)));
+  return new Set(same.filter((x): x is number => x !== null));
 }
 
 // Is the blocker's pull request merged into its feature's branch (In feature)? It then counts as ready and merged, never live (deps.ts).
@@ -786,7 +794,7 @@ export async function scheduleTask(taskId: number, depends: { task_id: number; c
   const { task, project } = await loadTask(taskId);
   const why = cannotSchedule({ id: task.id, state: task.state, runActive: task.runActive, followups: task.followups.length });
   if (why) throw new Error(why);
-  const deps = normalizeDeps(depends);
+  const deps = normalizeDeps(depends, await sameFeatureIds(taskId, null, depends.map((d) => d.task_id)));
   if (!deps.length) throw new Error(`Say which tasks ${idRef(taskId)} should run after.`);
   await validateDeps(project, taskId, deps);
   await updateTask(task.id, {
@@ -951,7 +959,7 @@ export async function setTaskDependencies(taskId: number, depends: { task_id: nu
   if (task.deployAfter) throw new Error(`${idRef(taskId)} is waiting to deploy after ${idsText(task.deployAfter.ids)}. Cancel that to decide again.`);
   if (task.sendAfter) throw new Error(`${idRef(taskId)} has a follow-up waiting for ${idsText(task.sendAfter.ids)}. Cancel that to decide again.`);
   const project = (await getProject(task.projectId))!;
-  const deps = normalizeDeps(depends);
+  const deps = normalizeDeps(depends, await sameFeatureIds(taskId, null, depends.map((d) => d.task_id)));
   if (!deps.length) return task.schedulePrevState ? unscheduleTask(taskId) : startAwaitingNow(taskId);
   await validateDeps(project, taskId, deps);
   await updateTask(task.id, { dependsOn: deps, depBlock: null, lastNote: `Awaiting ${depsText(deps)}` });
@@ -2719,7 +2727,7 @@ async function checkDeployAfter(task: Task, project: Project): Promise<'started'
   const da = task.deployAfter!;
   const views = await Promise.all(da.ids.map(async (id) => {
     const b = await getTask(id);
-    return b && { id, state: b.state, prodState: b.prodState, archived: b.archiveOverride === 'archived', fixing: b.runActive || b.followups.length > 0 };
+    return b && { id, state: b.state, prodState: b.prodState, archived: b.archiveOverride === 'archived', fixing: b.runActive || b.followups.length > 0, inFeature: await inFeatureNow(id) };
   }));
   const r = checkAll(da.ids, views, da.criterion, da.mergedIds);
   if (r.kind === 'waiting') return 'waiting';
@@ -2818,7 +2826,7 @@ async function checkSendAfter(task: Task, project: Project): Promise<'started' |
   const sa = task.sendAfter!;
   const views = await Promise.all(sa.ids.map(async (id) => {
     const b = await getTask(id);
-    return b && { id, state: b.state, prodState: b.prodState, archived: b.archiveOverride === 'archived', fixing: b.runActive || b.followups.length > 0 };
+    return b && { id, state: b.state, prodState: b.prodState, archived: b.archiveOverride === 'archived', fixing: b.runActive || b.followups.length > 0, inFeature: await inFeatureNow(id) };
   }));
   const r = checkAll(sa.ids, views, sa.criterion);
   if (r.kind === 'waiting') return 'waiting';

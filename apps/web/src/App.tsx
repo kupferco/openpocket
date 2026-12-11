@@ -772,7 +772,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
   const [projectId, setProjectId] = useState(editing?.projectId ?? projects[0]?.id ?? 0);
   const first = editing?.dependsOn?.[0];
   const [depId, setDepId] = useState(first ? first.taskId : 0);
-  const [crit, setCrit] = useState<'after_ready' | 'after_merged' | 'after_live'>(first?.criterion ?? 'after_live');
+  const [crit, setCrit] = useState<'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live'>(first?.criterion ?? 'after_live');
   const [kind, setKind] = useState<Kind | ''>(editing?.kindSource === 'chosen' ? editing.kind ?? '' : '');
   const [featureId, setFeatureId] = useState(0);
   const type = kind === 'planning' ? 'planning' : 'change';
@@ -849,7 +849,7 @@ function TaskSheet({ projects, tasks, editing, onClose, onDone }: {
         </label>
         {depId > 0 && (
           <label>Until it
-            <select value={crit} onChange={(e) => setCrit(e.target.value as 'after_ready' | 'after_merged' | 'after_live')}>
+            <select value={crit} onChange={(e) => setCrit(e.target.value as 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live')}>
               {CRITERIA.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
           </label>
@@ -1019,8 +1019,8 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
 
 // Tasks of every project, grouped under the project name, with a checkbox each.
 // Two-way switch: wait for "merged" or for "live" (default live).
-function CriterionToggle({ value, onChange, label }: { value: 'after_merged' | 'after_live'; onChange: (v: 'after_merged' | 'after_live') => void; label: string }) {
-  const opts: ['after_merged' | 'after_live', string][] = [['after_merged', 'After merged'], ['after_live', 'After live']];
+function CriterionToggle({ value, onChange, label }: { value: 'after_merged' | 'after_in_feature' | 'after_live'; onChange: (v: 'after_merged' | 'after_in_feature' | 'after_live') => void; label: string }) {
+  const opts: ['after_merged' | 'after_in_feature' | 'after_live', string][] = [['after_in_feature', 'In the feature'], ['after_merged', 'After merged'], ['after_live', 'After live']];
   return (
     <span className="crit-toggle" role="group" aria-label={label}>
       {opts.map(([v, t]) => (
@@ -1055,12 +1055,12 @@ function PickList({ others, task, q, picked, toggle }: { others: Task[]; task: T
 }
 
 // "Run after…": pick the tasks (any project) this one waits for, and optionally what it does then.
-function RunAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (deps: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[], instruction: string) => void; onCancel: () => void }) {
+function RunAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (deps: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[], instruction: string) => void; onCancel: () => void }) {
   const all = useContext(AllTasks);
   const [q, setQ] = useState('');
   const others = runAfterChoices(all, task, q);
   const [picked, setPicked] = useState<number[]>([]);
-  const [crit, setCrit] = useState<'after_ready' | 'after_merged' | 'after_live'>('after_live');
+  const [crit, setCrit] = useState<'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live'>('after_live');
   const [custom, setCustom] = useState(false);
   const [instruction, setInstruction] = useState('');
   const id = useId();
@@ -1084,7 +1084,7 @@ function RunAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (deps: 
         </ul>
         <div className="ra-opts">
         <label htmlFor={`${id}-c`}>Run when each of them</label>
-        <select id={`${id}-c`} value={crit} onChange={(e) => setCrit(e.target.value as 'after_ready' | 'after_merged' | 'after_live')}>
+        <select id={`${id}-c`} value={crit} onChange={(e) => setCrit(e.target.value as 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live')}>
           {CRITERIA.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
         </select>
         {crits && <p className="muted" role="alert">{crits}</p>}
@@ -1103,10 +1103,10 @@ function RunAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (deps: 
 }
 
 // Deploy to prod: one sheet, two choices. Choosing "Deploy now" or confirming "Deploy after…" is the confirmation.
-function DeployAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (ids: number[], criterion: 'after_merged' | 'after_live') => void; onCancel: () => void }) {
+function DeployAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (ids: number[], criterion: 'after_merged' | 'after_in_feature' | 'after_live') => void; onCancel: () => void }) {
   const all = useContext(AllTasks);
   const [q, setQ] = useState('');
-  const [crit, setCrit] = useState<'after_merged' | 'after_live'>('after_live');
+  const [crit, setCrit] = useState<'after_merged' | 'after_in_feature' | 'after_live'>('after_live');
   const others = deployAfterChoices(all, task, q);
   const blockers = deployBlockers(all, task);
   const [picking, setPicking] = useState(false);
@@ -1148,7 +1148,7 @@ function DeployAfterSheet({ task, onSave, onCancel }: { task: Task; onSave: (ids
             </ul>
             <div className="ra-footer">
               <button type="button" className="tm-btn dp-btn" onClick={() => setPicking(false)}>Back</button>
-              <button type="submit" className="tm-btn dp-btn p" disabled={!picked.length}>{w.verb} after{picked.length ? ` (${picked.length})` : ''}{crit === 'after_merged' ? ', merged' : ', live'}</button>
+              <button type="submit" className="tm-btn dp-btn p" disabled={!picked.length}>{w.verb} after{picked.length ? ` (${picked.length})` : ''}{crit === 'after_in_feature' ? ', in the feature' : crit === 'after_merged' ? ', merged' : ', live'}</button>
             </div>
           </>
         )}
@@ -1283,11 +1283,11 @@ function FixTaskSheet({ task, onSave, onCancel }: { task: Task; onSave: (fixId: 
 
 // Bottom sheet for the note that goes with a send-back. Optional when the task
 // failed (the session gets the failure reason), required otherwise.
-function SendBackSheet({ task, onSend, onCancel }: { task: Task; onSend: (note: string, after: number[], criterion: 'after_merged' | 'after_live') => void; onCancel: () => void }) {
+function SendBackSheet({ task, onSend, onCancel }: { task: Task; onSend: (note: string, after: number[], criterion: 'after_merged' | 'after_in_feature' | 'after_live') => void; onCancel: () => void }) {
   const all = useContext(AllTasks);
   const [note, setNote] = useState('');
   const [later, setLater] = useState(false);
-  const [crit, setCrit] = useState<'after_merged' | 'after_live'>('after_live');
+  const [crit, setCrit] = useState<'after_merged' | 'after_in_feature' | 'after_live'>('after_live');
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
   const others = deployAfterChoices(all, task, q);
@@ -1313,7 +1313,7 @@ function SendBackSheet({ task, onSend, onCancel }: { task: Task; onSend: (note: 
           placeholder={failed ? 'Add anything the session should know' : 'What should change?'} />
         <label className="ra-row">
           <input type="checkbox" checked={later} onChange={(e) => setLater(e.target.checked)} />
-          <span className="ra-title">Send after other tasks are {crit === 'after_merged' ? 'merged' : 'live'}…</span>
+          <span className="ra-title">Send after other tasks are {CRIT_WORD[crit]}…</span>
         </label>
         {later && (
           <>
@@ -1322,7 +1322,7 @@ function SendBackSheet({ task, onSend, onCancel }: { task: Task; onSend: (note: 
             <ul className="ra-list">
               <PickList others={others} task={task} q={q} picked={picked} toggle={toggle} />
             </ul>
-            <p className="muted sheet-note">It waits in Awaiting and is sent by itself when they are all {crit === 'after_merged' ? 'merged' : 'live'}. You can cancel it there.</p>
+            <p className="muted sheet-note">It waits in Awaiting and is sent by itself when they are all {CRIT_WORD[crit]}. You can cancel it there.</p>
           </>
         )}
         <div className="row sheet-buttons">
