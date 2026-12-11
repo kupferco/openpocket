@@ -7,7 +7,7 @@ import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type P
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { OwnerChip, ShowOwners, TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
 import { featureOutcome } from '../../api/src/taskrules';
-import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featuresInScope } from './featurelistrules';
+import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featureStatus, featuresInScope, featureClashNotice } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, withOwnerColumn, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
 import { ago, featureStageKey, approveOutcome, type ApproveResult } from './tasks';
@@ -386,10 +386,11 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle place="window" value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
+      {featureClashNotice(f.tasks) && <p className="ft-note" role="status" data-testid="clash-notice">{featureClashNotice(f.tasks)}</p>}
       {f.queueNote && <p className="ft-note">{f.queueNote}</p>}
       <div className="ft-cols">
         <div className="ft-main">
@@ -445,7 +446,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
           <ReleaseQueue f={f} onGoFirst={() => setAsk({ kind: 'go_first' })} />
         </aside>
       </div>
-      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={async (r) => { const o = approveOutcome(await api.featureTaskAction(ask.task!.taskId, 'approve', r) as ApproveResult); onMessage(o.text); load(); if (!o.merged) return o.text; }} />}
+      {ask?.kind === 'approve' && ask.task && <ReasonSheet title={`Approve ${ask.task.ref} into the feature`} intro="Its branch is merged into the feature branch with a merge commit." confirm={APPROVE_INTO_FEATURE_LABEL} onClose={() => setAsk(null)} onConfirm={async (r) => { const o = approveOutcome(await api.featureTaskAction(ask.task!.taskId, 'approve', r) as ApproveResult); if (o.merged) onMessage(o.text); load(); if (!o.merged) return o.text; }} />}
       {ask?.kind === 'reject' && ask.task && <ReasonSheet title={`Reject ${ask.task.ref}`} intro="Nothing merges. It stays listed here, greyed out, and can be put back in." confirm="Reject" onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'reject', r))} />}
       {ask?.kind === 'take_out' && ask.task && <ReasonSheet title={`Take ${ask.task.ref} out`} intro="This reverts its merge and re-runs the checks." confirm="Take out" danger onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureTaskAction(ask.task!.taskId, 'take-out', r))} />}
       {ask?.kind === 'next' && f.next && <ReasonSheet title={f.next.label} intro={f.rules.useStaging ? 'The feature moves on one stage.' : 'The feature goes to prod for everyone, as one deploy.'} confirm={f.next.label} onClose={() => setAsk(null)} onConfirm={(r) => run(() => api.featureMove(f.id, 'next', r))} />}
@@ -499,7 +500,7 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), checks: f.checks ?? null, updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
+    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: featureStatus(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0,
   }));
   const empty = items && items.length === 0;
