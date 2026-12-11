@@ -105,3 +105,33 @@ export function place(i: PlaceInput): Placement {
   const names = list.map((id) => byId.get(id)?.name).filter(Boolean);
   return { kind: 'none', reason: names.length ? `Every machine on the list (${names.join(', ')}) is busy or not available` : 'No machine is set up for this project' };
 }
+
+// ---- the project's default machine (OP #774) -------------------------------------------------------------------
+// One simple choice per project, mapped onto the existing placement: the first own machine the project's list (or its preset) would try,
+// else GitHub. "Fall back to GitHub" is whether GitHub stays on that list. Nothing new is stored.
+export interface ProjectDefault { machineId: number | null; key: string; fallback: boolean }
+
+export function projectDefault(i: { preset: Preset; list: number[] | null; machines: Machine[]; projectId: number; now: number }): ProjectDefault {
+  const list = i.list ?? presetList(i.preset, i.machines, i.projectId, i.now);
+  const byId = new Map(i.machines.map((m) => [m.id, m]));
+  const first = list.map((id) => byId.get(id)).find((m) => m && m.kind === 'local_agent' && !m.disabled && m.allowedProjects.includes(i.projectId));
+  const fallback = list.some((id) => byId.get(id)?.kind === 'github_actions');
+  return first ? { machineId: first.id, key: `machine:${first.id}`, fallback } : { machineId: null, key: 'github', fallback: true };
+}
+
+/** What choosing a default machine writes: a preset for GitHub, else a hand list (the machine, then GitHub when it may fall back). */
+export function defaultToPlacement(machineId: number | null, fallback: boolean, githubId: number | null): { preset?: Preset; list?: number[] } {
+  if (machineId === null) return { preset: 'always_github' };
+  const list = fallback && githubId !== null ? [machineId, githubId] : [machineId];
+  return { preset: 'cheapest_first', list };
+}
+
+/** The machine a feature really runs with: its own choice, else the project default. `inherited` says which. */
+export function effectiveMachine(own: string | null | undefined, def: { key: string }): { key: string; inherited: boolean } {
+  return own ? { key: own, inherited: false } : { key: def.key, inherited: true };
+}
+
+/** The status line of a task whose run is on a machine that cannot work now; null when the machine is fine. */
+export function machineWaitText(name: string, status: MachineStatus): string | null {
+  return status === 'offline' || status === 'asleep' || status === 'disabled' ? `Waiting: ${name} ${status === 'asleep' ? 'asleep' : status === 'disabled' ? 'disabled' : 'offline'}` : null;
+}
