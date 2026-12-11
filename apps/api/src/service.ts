@@ -38,7 +38,7 @@ import { settleProd } from './sweep.js';
 import { CLOSED_UNMERGED_REASON, shouldAutoArchiveClosed, DEPLOY_NOT_STARTED, archiveBlocker, markLiveBlocker, closeBlocker, mergedNotLive, MERGED_NOT_LIVE, noPreview, spoken } from './status.js';
 import { cadRules } from './cad.js';
 import { screenshotBriefRules, wantsScreenshotRules } from './screenshots.js';
-import { pickVercel, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
+import { pickVercel, readsVercelPreview, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
 import { changedFileLinks, fallbackLines, firebaseChannelUrl } from './previewlink.js';
 import * as github from './github.js';
 import { checksValue, checksChanged, mayReadChecks, STALE_CHECKS_MS, recheckAfterPreview } from './checkstate.js';
@@ -1607,7 +1607,7 @@ export async function refresh(taskId: number): Promise<Status> {
       }
     }
     // Vercel: its bot comments the preview URL and GitHub gets a "Preview" deployment, once per commit.
-    if (!run && pr.headSha && task.vercelSha !== pr.headSha && (project.previewKind === 'vercel' || !task.previewUrl) && !['merged', 'closed'].includes(state)) {
+    if (!run && pr.headSha && task.vercelSha !== pr.headSha && readsVercelPreview(project.previewKind) && !['merged', 'closed'].includes(state)) {
       const v = pickVercel(vercelFromDeployments(await github.deploymentsForSha(repo, pr.headSha).catch(() => [])), vercelFromComments(await github.pullComments(repo, pr.number).catch(() => [])));
       if (v?.state === 'ready' && v.url) {
         await updateTask(task.id, { vercelSha: pr.headSha });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { vercelFromComments, vercelFromDeployments, pickVercel, vercelFailureNote } from './vercelpreview.js';
+import { vercelFromComments, vercelFromDeployments, pickVercel, vercelFailureNote, readsVercelPreview } from './vercelpreview.js';
 import { classifyChange } from './changetype.js';
 import { kindsFromChange } from './kind.js';
 import { withPreviewPath } from './deeplink.js';
@@ -48,4 +48,9 @@ test('hosting config and build scripts are a preview change, not a workflow chan
   assert.equal(c(['apps/landing/vercel.json', 'apps/landing/mock/index.html']).kind, 'preview');
   assert.equal(c(['.github/workflows/ci.yml']).kind, 'workflow');
   assert.equal(c(['scripts/deploy.sh']).kind, 'workflow');
+});
+
+test('only projects whose previews are on Vercel read a Vercel link', () => {
+  assert.equal(readsVercelPreview('vercel'), true);
+  for (const k of ['cloudrun', 'firebase', 'static', 'cad', null, undefined]) assert.equal(readsVercelPreview(k), false);
 });

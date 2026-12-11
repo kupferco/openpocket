@@ -308,6 +308,7 @@ export interface Round {
   endedAt: string | null;
 }
 
+export interface CodingKey { available: boolean; set: boolean; last4: string | null }
 export interface NotifyChannels { topic: string | null; email: string | null; whatsapp: string | null; enhancedSecurity?: boolean; emailReady?: boolean; rotatable: boolean }
 
 export interface Setup {
@@ -485,6 +486,10 @@ export const api = {
   createWorkspace: (name: string) => call<{ id: number; name: string }>('/orgs/current/workspaces', { method: 'POST', body: JSON.stringify({ name }) }),
   renameWorkspace: (id: number, name: string) => call<{ id: number; name: string }>(`/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   profile: () => call<Profile>('/profile'),
+  codingKey: () => call<CodingKey>('/profile/coding-key'),
+  saveCodingKey: (key: string) => call<CodingKey & { projects: { name: string; prUrl: string | null }[] }>('/profile/coding-key', { method: 'PUT', body: JSON.stringify({ key }) }),
+  removeCodingKey: () => call<CodingKey>('/profile/coding-key', { method: 'DELETE' }),
+  setNotifyTopic: (topic: string) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify({ topic }) }),
   setProfileName: (name: string) => call<{ name: string }>('/profile', { method: 'PUT', body: JSON.stringify({ name }) }),
   usageLimits: () => call<UsageLimits>('/usage/limits'),
   raiseUsageLimit: (monthlyUsd: number) => call<{ state: UsageLimits; resumed: number }>('/usage/limit', { method: 'POST', body: JSON.stringify({ monthlyUsd }) }),

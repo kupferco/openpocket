@@ -29,7 +29,7 @@ export const machineWaitLabel = (name: string): string => `Waiting: ${name} is o
 export const RUN_ON_GITHUB_ACTION = { key: 'run_on_github', label: 'Run it on GitHub instead', path: 'run-on-github' } as const;
 export const isStuck = (t: { state: string; stuck?: { marked?: boolean } | null }): boolean => !!t.stuck?.marked && !['closed', 'backlog'].includes(t.state);
 
-// A task is never "in the Backlog": the task state `backlog` means "not started" and shows in Needs action. The FEATURE is what is
+// A task is never "in the Backlog": the task state `backlog` means "not started"; it is not in Needs action until started (OP #775). The FEATURE is what is
 // Backlog: it has at least one task and every one of them has not started (OP #733). Empty features are not Backlog. One rule, API and web.
 export const featureIsBacklog = (f: { tasksTotal: number; notStarted: number }): boolean => f.tasksTotal > 0 && f.notStarted === f.tasksTotal;
 
@@ -214,6 +214,16 @@ export function approveDecision(f: Pick<TaskFeatureInfo, 'stageLabel' | 'taskSta
   if (f.taskState !== 'waiting') return { show: false, target: 'feature', label: null, line: null };
   return { show: true, target: 'feature', label: APPROVE_INTO_FEATURE_LABEL, line: approveIntoFeatureLine(f) };
 }
+/** OP #785: a task is in a clash with its feature right now: still waiting for approval and either GitHub reports conflicts or the resolver is running after a recent merge conflict. THE rule; the feature page shows nothing else. */
+export const taskInFeatureClash = (i: { state: string; conflicts?: boolean; fixing?: boolean }): boolean => i.state === 'waiting' && (i.conflicts === true || i.fixing === true);
+/** The resolver is working on a task's conflict with its feature: a merge conflict was recorded in the last hour, nothing decided since, and a run is active. */
+export function fixingFeatureClash(i: { state: string; runActive: boolean; events: { id: number; kind: string }[]; now?: number; createdAt?: (id: number) => string }): boolean {
+  if (i.state !== 'waiting' || !i.runActive) return false;
+  const last = [...i.events].sort((a, b) => b.id - a.id).find((e) => e.kind === 'merge_conflict' || e.kind === 'task_approved' || e.kind === 'task_rejected' || e.kind === 'task_put_back');
+  if (last?.kind !== 'merge_conflict') return false;
+  if (!i.createdAt || i.now === undefined) return true;
+  return i.now - Date.parse(i.createdAt(last.id)) < 3_600_000;
+}
 // The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
 export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string; previewDeploy?: string | null; checks?: string | null; conflicts?: boolean }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
 
@@ -352,6 +362,11 @@ export { refOf, taskLabel, missingTask, showRefs, DELETED_TASK } from './taskref
 export const PREVIEW_PLACE_CLOUD_TEXT = 'In the cloud';
 export const PREVIEW_PLACE_OFFER = 'Show it in the cloud instead';
 export const previewPlaceOnMachine = (label: string): string => `On ${label}`;
-export const previewPlaceUnavailable = (label: string, why: string): string => `Your preview is on ${label}, which is ${why}`;
+export const previewPlaceUnavailable = (label: string, why: string): string => `${label} is ${why}. Switch Preview to cloud in Runs with to see it now.`;
+/** The Preview switch in "Runs with" (OP #767): the one place to choose where a preview lives. On = cloud. */
+export const PREVIEW_TOGGLE_LABEL = 'Preview';
+export const PREVIEW_TOGGLE_MACHINE = 'on this machine';
+export const PREVIEW_TOGGLE_CLOUD = 'in the cloud';
+export const previewToggleSub = (where: 'machine' | 'cloud'): string => (where === 'cloud' ? PREVIEW_TOGGLE_CLOUD : PREVIEW_TOGGLE_MACHINE);
 export const previewPlaceBack = (label: string): string => `Move it back to ${label}`;
 export const PREVIEW_PLACE_NOT_READY = 'Not ready yet. It updates each time a change is built.';

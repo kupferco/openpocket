@@ -34,7 +34,7 @@ import { findTaskByBranch, getTask, listTasks, refLookupFor, updateTask, tasksQu
 import { openWaits } from './repos/waits.js';
 import { getSketch } from './repos/sketches.js';
 import * as service from './service.js';
-import { getChannels, rotateTopic, setContacts, setEnhancedSecurityForUser } from './notifychannels.js';
+import { getChannels, rotateTopic, setTopic, setContacts, setEnhancedSecurityForUser } from './notifychannels.js';
 import { notify } from './notify.js';
 import { usageState } from './usagepause.js';
 import { pool } from './db.js';
@@ -165,6 +165,10 @@ export function scope(userId: number, orgId?: number) {
       rotate: async () => {
         if (config.mode === 'single') throw new Error('In single mode the topic is the NTFY_TOPIC setting; change it there.');
         return rotateTopic(userId);
+      },
+      setTopic: (topic: string) => {
+        if (config.mode === 'single') throw new Error('In single mode the topic is the NTFY_TOPIC setting; change it there.');
+        return setTopic(userId, topic);
       },
       setContacts: (patch: { email?: string | null; whatsapp?: string | null }) => {
         if (config.mode === 'single') throw new Error('In single mode email is set by NOTIFY_EMAIL; change it there.');

@@ -2,7 +2,7 @@
 // Chips are Building, Deploying and Live; the Active / Backlog / Archive switch is `FeatureScope`.
 // A feature is in exactly one chip, so the counts add up. A one-task feature is not special-cased: it is
 // a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
-import { featureHasWork, featureIsBacklog } from '../../api/src/taskrules';
+import { featureHasWork, featureIsBacklog, readyForFeatureReview } from '../../api/src/taskrules';
 import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
 
 export type FeatureListStage = 'building' | 'deploying' | 'live';
@@ -36,6 +36,8 @@ const DEPLOY_PROD = ['checking', 'deploying', 'approval', 'schema'];
  * A closed feature with no recent time is archived too: closed is finished.
  */
 export function featureArchived(f: FeatureListInput, now = Date.now()): boolean {
+  // OP #775: only a finished feature (Live or Closed) is ever in the Archive; an open one is never labelled Closed.
+  if (f.state !== 'live' && f.state !== 'closed') return false;
   if (f.archiveOverride === 'archived') return true;
   if (f.archiveOverride === 'active') return false;
   if (f.state === 'closed') return true; // OP #764: closed without going live goes to the Archive at once, labelled Closed
@@ -94,4 +96,68 @@ export function featureProgressLabel(tasksIn: number, tasksTotal: number): strin
   if (tasksTotal === 0) return 'No tasks yet';
   if (tasksTotal === 1) return '1 task';
   return `${tasksIn} of ${tasksTotal} tasks`;
+}
+
+/** What the Status column reads about one task of a feature (OP #791). All of it comes from the task's own status (status.ts). */
+export interface FeatureStatusTask {
+  ref: string; /** Place in the feature: waiting for review, in, rejected, taken out. */ place: 'waiting' | 'in_feature' | 'rejected' | 'taken_out';
+  statusKey: string; activityKey: string | null; waiting: string | null; checks: string | null; conflicts: boolean; previewDeploy?: string | null;
+}
+export interface FeatureStatusInput extends FeatureListInput {
+  checks?: { state: string; failedJob?: string | null } | null;
+  statusTasks?: FeatureStatusTask[];
+}
+export type FeatureStatusTone = 'act' | 'run' | 'wait' | 'done' | 'idle';
+export interface FeatureStatus { text: string; tone: FeatureStatusTone }
+
+const CODING_ACTIVITY = ['agent', 'followup', 'fix'];
+
+/**
+ * OP #791: the one thing that matters now for a feature, for the Features list's Status column. One rule, no screen logic.
+ * Order: what the owner must act on first (failed deploy, clash with main, failed checks, awaiting approval), then what is
+ * running (deploying, checks, an agent coding), then what it waits for, else a plain "not started". Task words are the task list's
+ * (`Fix merge conflict`, `Coding`, the task's own waiting line).
+ */
+export function featureStatus(f: FeatureStatusInput): FeatureStatus {
+  const tasks = (f.statusTasks ?? []).filter((t) => t.place === 'waiting' || t.place === 'in_feature');
+  if (f.state === 'live') return { text: 'Live', tone: 'done' };
+  if (f.state === 'closed') return { text: 'Closed', tone: 'idle' };
+  const checks = f.checks?.state;
+  // 1. The owner must act.
+  if (f.prodState === 'failed') return { text: 'Deploy failed: retry the deploy', tone: 'act' };
+  const clash = tasks.find((t) => t.conflicts || /merge conflict/i.test(t.waiting ?? ''));
+  if (clash) return { text: `${clash.ref}: Fix merge conflict (clash with main)`, tone: 'act' };
+  if (checks === 'failed') return { text: `Checks failed${f.checks?.failedJob ? `: ${f.checks.failedJob}` : ''}`, tone: 'act' };
+  const badTask = tasks.find((t) => t.checks === 'failed');
+  if (badTask) return { text: `${badTask.ref}: checks failed`, tone: 'act' };
+  if (f.prodState === 'approval') return { text: 'Deploy waits for your approval on GitHub', tone: 'act' };
+  const review = tasks.find((t) => t.place === 'waiting' && readyForFeatureReview({ statusKey: t.statusKey, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }));
+  if (review) return { text: `${review.ref}: awaiting approval`, tone: 'act' };
+  const allIn = tasks.length > 0 && tasks.length === (f.tasksTotal ?? 0) && tasks.every((t) => t.place === 'in_feature' && !CODING_ACTIVITY.includes(t.activityKey ?? '') && t.statusKey !== 'working' && t.statusKey !== 'awaiting' && !t.waiting);
+  if (f.state === 'open' && !f.going && allIn && (checks === undefined || checks === 'passed' || checks === 'none' || checks === 'unknown') && !f.prodState) return { text: 'Ready to approve', tone: 'act' };
+  // 2. Something is running.
+  if (f.prodState === 'deploying' || f.prodState === 'schema') return { text: 'Deploying', tone: 'run' };
+  if (f.prodState === 'checking' || checks === 'running') return { text: 'Checks running', tone: 'run' };
+  const checking = tasks.find((t) => t.activityKey === 'checks');
+  if (checking) return { text: `${checking.ref}: Checks running`, tone: 'run' };
+  const coding = tasks.find((t) => CODING_ACTIVITY.includes(t.activityKey ?? '') || (t.statusKey === 'working' && !t.activityKey));
+  if (coding) return { text: `${coding.ref}: Coding`, tone: 'run' };
+  // 3. It waits for something.
+  const waits = tasks.find((t) => t.waiting && (t.statusKey === 'awaiting' || t.statusKey === 'blocked' || t.statusKey === 'paused'));
+  if (waits) return { text: `${waits.ref}: ${waits.waiting}`, tone: 'wait' };
+  if (f.going) return { text: 'Waiting for its turn to go out', tone: 'wait' };
+  const stuck = tasks.find((t) => t.waiting);
+  if (stuck) return { text: `${stuck.ref}: ${stuck.waiting}`, tone: 'wait' };
+  if (!f.tasksTotal) return { text: 'No tasks yet', tone: 'idle' };
+  if (featureInBacklog(f)) return { text: 'Not started', tone: 'idle' };
+  return { text: f.stage ? f.stage.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Building', tone: 'idle' };
+}
+
+/** OP #785: the one rule for the clash notice on a feature page. It reads only THIS feature's tasks that are in a clash right now
+ *  (`clash` from the API, taskrules `taskInFeatureClash`), names them, and is null otherwise: nothing stored, so it never shows on another
+ *  feature and goes away on its own once the task is merged or the clash is fixed. */
+export function featureClashNotice(tasks: { ref: string; clash?: boolean }[]): string | null {
+  const refs = tasks.filter((t) => t.clash).map((t) => t.ref);
+  if (!refs.length) return null;
+  return `Not merged yet: ${refs.join(', ')} ${refs.length === 1 ? 'clashes' : 'clash'} with other work in the feature. OpenPocket is fixing the clash now; approve ${refs.length === 1 ? 'it' : 'them'} again when back to awaiting approval.`;
 }

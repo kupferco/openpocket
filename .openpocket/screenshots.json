@@ -147,6 +147,20 @@
       ]
     },
     {
+      "name": "mock-first-run-install",
+      "path": "/mock/first-run?step=1",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "mock-first-run-ai",
+      "path": "/mock/first-run?step=2",
+      "states": [
+        "default"
+      ]
+    },
+    {
       "name": "profile",
       "path": "/",
       "nav": "Tasks",

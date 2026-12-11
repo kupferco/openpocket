@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { planCleanup, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
+import { planCleanup, emptyFeatureExpired, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
+import { boardGroup } from './status.js';
 import { featureIsBacklog } from './taskrules.js';
 
 const f = (id: number, tasks: number, state = 'open'): CleanupFeature => ({ id, title: `F${id}`, state, tasks });
@@ -12,6 +13,36 @@ const t = (id: number, o: Partial<CleanupTask> = {}): CleanupTask => ({ id, titl
 test('only open features with no task at all are deleted; live, going out and any with tasks stay', () => {
   const p = planCleanup([f(1, 0), f(2, 3), f(3, 0, 'live'), f(4, 0, 'going_out'), f(5, 1), f(6, 0)], []);
   assert.deepEqual(p.deleteFeatures.map((x) => x.id), [1, 6]);
+});
+
+// OP #775
+test('a closed feature with no task by either link is deleted too (the Archive "Closed · No tasks yet" rows)', () => {
+  const p = planCleanup([f(1, 0, 'closed'), f(2, 1, 'closed'), f(3, 0, 'live')], []);
+  assert.deepEqual(p.deleteFeatures.map((x) => x.id), [1]);
+});
+
+test('the sweep reopens wrongly closed features, counts both task links and deletes closed empties', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  assert.match(s, /reopenWronglyClosedFeatures\(\);\n\s*const closed = await closeFinishedFeatures/);
+  assert.match(s, /r\.state IN \('open', 'closed'\)\s+AND NOT EXISTS \(SELECT 1 FROM \$\{featureTaskIdsSql/);
+  assert.match(readFileSync(join(here, 'repos', 'releases.ts'), 'utf8'), /release_tasks rt WHERE rt\.release_id = .*UNION SELECT t\.id FROM tasks t WHERE t\.release_id/);
+});
+
+test('boardGroup: a closed or archived task is never in Needs action', () => {
+  const ready = { key: 'ready', waiting: null } as never;
+  assert.equal(boardGroup(ready), 'Needs action');
+  assert.equal(boardGroup(ready, { state: 'pr_open', archiveOverride: 'archived' }), 'Closed');
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never, { state: 'closed' }), 'Closed');
+  assert.equal(boardGroup(ready, { state: 'pr_open', archiveOverride: null }), 'Needs action');
+});
+
+test('OP #775: a not-started task is in the Backlog, not Needs action; its feature is Backlog and never Closed', () => {
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never, { state: 'backlog' }), 'Backlog');
+  assert.equal(boardGroup({ key: 'backlog', waiting: null } as never), 'Backlog');
+  assert.equal(featureIsBacklog({ tasksTotal: 1, notStarted: 1 }), true);
+  const b = bucketFeatures([{ title: 'F1', state: 'open', tasksTotal: 1, notStarted: 1 }, { title: 'F2', state: 'open', tasksTotal: 2, notStarted: 1 }]);
+  assert.deepEqual(b, { live: [], backlog: ['F1'], active: ['F2'] });
 });
 
 test('parked tasks go back to where they were, never-started ones stay not started', () => {
@@ -36,7 +67,7 @@ test('the reconcile runs at start, under the backfill lock, and never deletes a 
   assert.match(readFileSync(join(here, 'index.ts'), 'utf8'), /await reconcileBoard\(/);
   const s = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
   assert.match(s, /withBackfillLock/);
-  assert.match(s, /f\.state === 'open' && f\.tasks === 0/);
+  assert.match(s, /f\.state === 'open' \|\| f\.state === 'closed'\) && f\.tasks === 0/);
 });
 
 import { bucketFeatures } from './boardcleanup.js';
@@ -92,4 +123,19 @@ test('the close step reads both links through the shared helper, and the start r
   const b = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
   assert.match(b.slice(b.indexOf('export async function closeFinishedFeatures')), /featureTaskFacts/);
   assert.match(readFileSync(join(here, 'index.ts'), 'utf8'), /reopenWronglyClosedFeatures\(\)/);
+});
+
+test('OP #768: a feature made just now is kept, an old empty one is deleted by the same rule', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z');
+  const fresh: CleanupFeature = { ...f(1, 0), createdAt: '2026-12-06T11:59:00Z' };
+  const old: CleanupFeature = { ...f(2, 0), createdAt: '2026-11-01T00:00:00Z' };
+  assert.deepEqual(planCleanup([fresh, old], [], now).deleteFeatures.map((x) => x.id), [2]);
+  assert.equal(emptyFeatureExpired('2026-12-05T12:00:01Z', now), false);
+  assert.equal(emptyFeatureExpired('2026-12-05T12:00:00Z', now), true);
+});
+
+test('OP #768: the SQL delete honours the grace period too', () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'boardcleanup.ts'), 'utf8');
+  const fn = src.slice(src.indexOf('export async function deleteEmptyFeatures'), src.indexOf('export async function sweepStaleAndEmpty'));
+  assert.match(fn, /created_at < now\(\) - make_interval/);
 });

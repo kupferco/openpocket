@@ -1,80 +1,136 @@
 import { useState } from 'react';
-import { Btn, Check, Icon, Modal, Radio, TopBar } from './ui/ui';
+import { Btn, Icon, Modal, TopBar } from './ui/ui';
 import { useTheme } from './theme';
-import { ADMIN_SECTIONS, TOUR, canContinue, freshSetup, suggestCode, suggestSlug, tourDone, type Setup } from './firstrun';
-import { Opt, Timeline, TourTip } from './FirstRunPage';
+import { ADMIN_SECTIONS, TOUR, canContinue, freshSetup, suggestCode, suggestSlug, taskKeyHelp, tourDone, type Setup } from './firstrun';
+import { GH_MARK, Pick, StepBar, Tick, TourTip } from './FirstRunPage';
 import './ui/ui.css';
 import './firstrun.css';
 
 // First-run journey (OP #519): four setup steps with a horizontal timeline, then a tooltip tour on the board.
-// Mock on made-up data at /mock/first-run. The real journey is FirstRunPage.tsx at /welcome; both share Timeline, Opt and TourTip.
+// Mock on made-up data at /mock/first-run. The real journey is FirstRunPage.tsx at /welcome; both share StepBar, Pick, Tick and TourTip.
 const EXISTING = ['Garden Planner', 'Recipe Box', 'Trip Log'];
+const MOCK_STAGES = ['Creating your project and its setup pull request', 'Saving your AI key', 'Connecting hosting', 'Your project is ready'];
 const TABS = [['needs', 'Needs action'], ['prog', 'In progress'], ['live', 'Live']] as const;
 
 function Onboarding({ s, set, done }: { s: Setup; set: (p: Partial<Setup>) => void; done: () => void }) {
   const [vercel, setVercel] = useState(0);
-  const setType = (t: 'website' | 'mobile', on: boolean) => { const types = (['website', 'mobile'] as const).filter((x) => (x === t ? on : s.types.includes(x))); if (types.length) set({ types }); };
-  const next = () => (s.step === 3 ? done() : set({ step: s.step + 1 }));
+  const [provider, setProvider] = useState('Anthropic (Claude)');
+  const [installed, setInstalled] = useState(false);
+  const [running, setRunning] = useState<number | null>(null);
+  const setType = (t: 'website' | 'mobile', on: boolean) => set({ types: (['website', 'mobile'] as const).filter((x) => (x === t ? on : s.types.includes(x))) });
+  const setAlso = (t: 'cad' | 'other', on: boolean) => set({ also: (['cad', 'other'] as const).filter((x) => (x === t ? on : s.also.includes(x))) });
+  const typeName = (e: string) => set({ name: e, ...(s.slugEdited ? {} : { slug: suggestSlug(e) }), ...(s.codeEdited ? {} : { code: suggestCode(e) }) });
+  // "Start project": a progress bar that moves, then the board (the real screen does real calls).
+  const start = () => {
+    let i = 0;
+    const tick = () => { setRunning(i); if (i < MOCK_STAGES.length) { i++; setTimeout(tick, 700); } else setTimeout(done, 500); };
+    tick();
+  };
+  const next = () => (s.step === 3 ? start() : set({ step: s.step + 1 }));
   let body;
-  if (s.step === 0) body = <><h2>Sign in with GitHub</h2><p className="tm-muted">We use your GitHub account to know who you are. Nothing in your code changes.</p><Btn primary onClick={next}>Continue with GitHub</Btn></>;
-  else if (s.step === 1) body = <><h2>Install the OpenPocket app</h2><p className="tm-muted">Choose which of your projects OpenPocket can work on. It always asks you before anything goes live.</p><Btn primary onClick={next}>Install on GitHub</Btn></>;
+  if (s.step === 0) body = (
+    <>
+      <h2>Sign in with GitHub</h2>
+      <p className="t">We use your GitHub account to know who you are. Nothing in your code changes.</p>
+      <button type="button" className="ghbtn" onClick={() => set({ step: 1 })}>{GH_MARK}Continue with GitHub</button>
+      <p className="nogh"><b>No GitHub account yet?</b> Press Continue anyway. GitHub's sign-in page has a link to create one, and when you are done you come straight back here.</p>
+    </>
+  );
+  else if (s.step === 1) body = (
+    <>
+      <h2>Let OpenPocket work on your GitHub projects</h2>
+      <p className="t">Now you choose which of your projects OpenPocket is allowed to work on. You do that on GitHub in one quick step.</p>
+      <div className="explain">
+        <div><b>It's a permission on GitHub</b><span>GitHub calls it the OpenPocket GitHub app. Adding it is how you let OpenPocket read your code and make changes to it.</span></div>
+        <div><b>You choose which projects</b><span>OpenPocket can only see and change the projects you pick. Nothing else.</span></div>
+        <div><b>You stay in charge</b><span>It always asks you before anything goes live, and you can remove it any time in your GitHub settings.</span></div>
+      </div>
+      <button type="button" className="ghbtn" onClick={() => setInstalled(true)}>{GH_MARK}Choose projects on GitHub</button>
+      <p className="lbl">What you'll see on GitHub</p>
+      <ol className="next">
+        <li><span className="n">1</span><span><b>GitHub opens a page.</b> It's GitHub's own page, not ours.</span></li>
+        <li><span className="n">2</span><span><b>Pick which projects.</b> Choose your account, then the projects you want OpenPocket to work on.</span></li>
+        <li><span className="n">3</span><span><b>Press Install.</b> You come straight back here.</span></li>
+      </ol>
+      {installed && <p className="okline" style={{ marginTop: 22 }}>✓ Done: OpenPocket is allowed to work on your projects</p>}
+    </>
+  );
   else if (s.step === 2) body = (
     <>
-      <h2>Choose which AI does the work</h2><p className="tm-muted">Pick one or both. You can change this later.</p>
-      <Opt on={s.ai.copilot} title="GitHub Copilot" text="Uses your Copilot plan. Nothing else to set up." onClick={() => set({ ai: { ...s.ai, copilot: !s.ai.copilot } })} />
-      <Opt on={s.ai.key} title="Your own API key" text="Anthropic, OpenAI or Gemini." onClick={() => set({ ai: { ...s.ai, key: !s.ai.key }, keyOk: false })} />
-      {s.ai.key && (s.keyOk
-        ? <p className="ob-ok">✓ Key saved <button type="button" className="tm-link" onClick={() => set({ keyOk: false })}>Change</button></p>
-        : <div className="ob-key"><input aria-label="API key" placeholder="Paste key" /><Btn onClick={() => set({ keyOk: true })}>Save key</Btn></div>)}
+      <h2>Choose which AI does the work</h2>
+      <p className="t">Pick one or both. You can change this later.</p>
+      <Pick kind="checkbox" on={s.ai.copilot} onChange={(v) => set({ ai: { ...s.ai, copilot: v }, copilotOk: false })} title="GitHub Copilot" text="Uses your Copilot plan. No key to paste.">
+        {s.copilotOk ? <p className="okline">✓ Connected</p> : <button type="button" className="btn ghost small" onClick={() => set({ copilotOk: true })}>Connect GitHub Copilot</button>}
+        <div><button type="button" className="tl2">How do I get this?</button></div>
+      </Pick>
+      <Pick kind="checkbox" on={s.ai.key} onChange={(v) => set({ ai: { ...s.ai, key: v }, keyOk: false })} title="Your own API key" text="Checked once, then stored only as a secret in your repo.">
+        <label className="f" style={{ marginTop: 0 }}>Provider
+          <select aria-label="Provider" value={provider} onChange={(e) => setProvider(e.target.value)}>{['Anthropic (Claude)', 'OpenAI (Codex)', 'Google Gemini'].map((p) => <option key={p}>{p}</option>)}</select>
+        </label>
+        {s.keyOk
+          ? <p className="okline" style={{ marginTop: 12 }}>✓ Key saved <button type="button" className="tl2" onClick={() => set({ keyOk: false })}>Change</button></p>
+          : <div className="key" style={{ marginTop: 12 }}><input aria-label="API key" type="password" placeholder="Paste key" /><button type="button" className="btn ghost small" onClick={() => set({ keyOk: true })}>Save key</button></div>}
+        <button type="button" className="tl2">How do I get this?</button>
+      </Pick>
     </>
   );
   else body = (
     <>
       <h2>Start a project</h2>
-      <div className="tm-tabs">{(['new', 'existing'] as const).map((m) => <button type="button" key={m} className={s.mode === m ? 'on' : ''} onClick={() => set({ mode: m })}>{m === 'new' ? 'New project' : 'Existing project'}</button>)}</div>
-      {s.mode === 'new' ? (
-        <div className="ob-form">
-          <label>Project name<input value={s.name} placeholder="e.g. Bakery orders" onChange={(e) => set({ name: e.target.value, ...(s.slugEdited ? {} : { slug: suggestSlug(e.target.value) }), ...(s.codeEdited ? {} : { code: suggestCode(e.target.value) }) })} /></label>
-          <h4>What are you making?</h4>
-          <p className="tm-muted">Tick one or both.</p>
-          <div className="ob-choices">
-            <Check checked={s.types.includes('website')} onChange={(v) => setType('website', v)} label={<span><b>A website</b><small>Opens in a browser</small></span>} />
-            <Check checked={s.types.includes('mobile')} onChange={(v) => setType('mobile', v)} label={<span><b>A mobile app</b><small>For phones, iPhone and Android</small></span>} />
-          </div>
-          <label>Repo name<input value={s.slug} aria-label="Repo name" placeholder="bakery-orders" onChange={(e) => set({ slug: e.target.value.toLowerCase(), slugEdited: true })} /></label>
-          <label>Task code<input value={s.code} aria-label="Task code" placeholder="BO" maxLength={8} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: true })} /></label>
-          <p className="tm-muted">Tasks are numbered {s.code || 'KEY'}-1, {s.code || 'KEY'}-2.</p>
-        </div>
-      ) : (
-        <div className="ob-form">{EXISTING.map((p) => <Opt key={p} on={s.pick === p} title={p} text="Updated recently" onClick={() => set({ pick: p })} />)}</div>
-      )}
-      <h4>Hosting</h4>
-      <p className="tm-muted">Hosting puts your project online with a test link for every change.</p>
-      <div className="ob-choices" role="radiogroup" aria-label="Hosting">
-        <Radio checked={s.host === 'now'} name="host" onChange={() => { set({ host: 'now' }); if (!s.hostConnected) setVercel(1); }} label={<span><b>{s.hostConnected ? 'Vercel connected' : 'Connect Vercel now'}</b><small>Test links and going live.</small></span>} />
-        <Radio checked={s.host === 'skip'} name="host" onChange={() => set({ host: 'skip', hostConnected: false })} label={<span><b>Skip for now</b><small>You can add hosting later in Admin.</small></span>} />
+      <div className="grp">
+        <div className="tabs">{(['new', 'existing'] as const).map((m) => <button type="button" key={m} className={s.mode === m ? 'on' : ''} onClick={() => set({ mode: m })}>{m === 'new' ? 'New project' : 'Existing project'}</button>)}</div>
+        <label className="f">Project name<input value={s.name} placeholder="Your project name" autoComplete="off" onChange={(e) => typeName(e.target.value)} /></label>
+        {s.mode === 'new'
+          ? <label className="f">GitHub repository name<input value={s.slug} placeholder="your-repo-name" autoComplete="off" onChange={(e) => set({ slug: e.target.value.toLowerCase(), slugEdited: e.target.value !== '' })} /><span className="help">A new private repository is made for it on GitHub.</span></label>
+          : <label className="f">GitHub repository
+            <select className={s.pick ? '' : 'ph'} value={s.pick ?? ''} onChange={(e) => set({ pick: e.target.value || null })}><option value="">Choose a repository</option>{EXISTING.map((r) => <option key={r} value={r}>{r}</option>)}</select>
+            <span className="help">OpenPocket works on the repository you pick.</span></label>}
+        <label className="f">Task key<input value={s.code} placeholder="e.g. BO" autoComplete="off" maxLength={6} onChange={(e) => set({ code: e.target.value.toUpperCase(), codeEdited: e.target.value !== '' })} /><span className="help">{taskKeyHelp(s.code)}</span></label>
+      </div>
+      <div className="grp">
+        <h3>What are you making?</h3>
+        <p className="sub">Tick all that apply.</p>
+        <Tick on={s.types.includes('website')} onChange={(v) => setType('website', v)} title="A website" text="Opens in a browser" />
+        <Tick on={s.types.includes('mobile')} onChange={(v) => setType('mobile', v)} title="A mobile app" text="For phones, iPhone and Android" />
+        <Tick on={s.also.includes('cad')} onChange={(v) => setAlso('cad', v)} title="A CAD project" text="3D models and drawings" />
+        <Tick on={s.also.includes('other')} onChange={(v) => setAlso('other', v)} title="Something else" />
+      </div>
+      <div className="grp" role="radiogroup" aria-label="Hosting">
+        <h3>Hosting</h3>
+        <p className="sub">Hosting puts your project online with a test link for every change.</p>
+        <Pick kind="radio" name="host" on={s.host === 'now'} onChange={() => set({ host: 'now' })} title={s.hostConnected ? 'Vercel connected' : 'Connect Vercel now'} text="Test links and going live.">
+          {s.hostConnected ? <p className="okline">✓ Vercel connected</p> : <div className="key" style={{ marginTop: 0 }}><input aria-label="Vercel token" type="password" placeholder="Paste token" /><button type="button" className="btn ghost small" onClick={() => setVercel(1)}>Save</button></div>}
+          <div><button type="button" className="tl2">How do I get this?</button></div>
+        </Pick>
+        <Pick kind="radio" name="host" on={s.host === 'skip'} onChange={() => set({ host: 'skip' })} title="Skip for now" text="You can add hosting later in Admin." />
       </div>
       {vercel > 0 && (
-        <Modal title={vercel === 1 ? 'Sign in to Vercel' : 'Allow OpenPocket to use Vercel?'} eyebrow={`Hosting · step ${vercel} of 2`} onClose={() => { setVercel(0); set({ host: null }); }}>
-          {vercel === 1
-            ? <><p className="tm-muted">Vercel puts your project online.</p><Btn primary onClick={() => setVercel(2)}>Continue with GitHub</Btn></>
-            : <><ul className="ob-perm"><li>Put your project online</li><li>Make a test link for every change</li><li>Go live only when you approve</li></ul><Btn primary onClick={() => { setVercel(0); set({ hostConnected: true, host: 'now' }); }}>Allow</Btn></>}
+        <Modal title="Allow OpenPocket to use Vercel?" eyebrow="Hosting" onClose={() => setVercel(0)}>
+          <ul className="ob-perm"><li>Put your project online</li><li>Make a test link for every change</li><li>Go live only when you approve</li></ul>
+          <Btn primary onClick={() => { setVercel(0); set({ hostConnected: true, host: 'now' }); }}>Allow</Btn>
         </Modal>
+      )}
+      {running !== null && (
+        <div className="ob-run" aria-live="polite">
+          <div className="prog"><div className="fill2" style={{ width: `${Math.round((running / MOCK_STAGES.length) * 100)}%` }} /></div>
+          <p className="muted" style={{ margin: '10px 0 0' }}>{MOCK_STAGES[Math.min(running, MOCK_STAGES.length - 1)]}</p>
+        </div>
       )}
     </>
   );
+  const ok = s.step === 1 ? installed : canContinue(s);
   return (
-    <div className="tm-wrap tm-main ob-wrap">
-      <h1 className="tm-large">Welcome to OpenPocket</h1>
-      <p className="tm-muted">Four quick steps, then you're on your board.</p>
-      <Timeline step={s.step} />
-      <div className="tm-card ob-card">
+    <div className="ob-land">
+      <header className="top"><a className="brand" href="/">OpenPocket</a></header>
+      <section className="signup">
+        {s.step === 0 && <a className="back" href="/">← Back</a>}
+        <StepBar step={s.step} />
         {body}
-        <div className="tm-foot">
-          <div className="l">{s.step > 0 && <Btn onClick={() => set({ step: s.step - 1 })}>← Back</Btn>}</div>
-          {s.step >= 2 && <Btn primary disabled={!canContinue(s)} onClick={next}>{s.step === 3 ? 'Start project' : 'Next'}</Btn>}
+        <div className="foot">
+          <div>{s.step > 1 && running === null && <button type="button" className="btn ghost" onClick={() => set({ step: s.step - 1 })}>← Back</button>}</div>
+          {s.step >= 1 && <button type="button" className="btn" disabled={!ok || running !== null} onClick={next}>{s.step === 3 ? 'Start project' : 'Next'}</button>}
         </div>
-      </div>
+      </section>
     </div>
   );
 }
@@ -142,17 +198,17 @@ export function MockFirstRun() {
   };
   const touring = onBoard && !tourDone(tour);
   const finish = () => { setOnBoard(true); goTour(0); };
+  if (!onBoard) return <Onboarding s={s} set={(p) => setS((o) => ({ ...o, ...p }))} done={finish} />;
   return (
     <div className="tm">
       <TopBar crumb={<>OpenPocket</>} dark={dark} onTheme={() => setTheme(dark ? 'light' : 'dark')} onHome={() => undefined}
-        avatar={onBoard ? (
+        avatar={(
           <span className="ob-avatar">
             <button type="button" className="tm-ib" aria-label="Menu" onClick={() => setView({ menu: !v.menu })}><Icon n="user" /></button>
             {v.menu && <div className="ob-menu"><button type="button" data-tour="menu-admin" className="tm-mi" onClick={() => setView({ view: 'admin', menu: false })}>Admin</button></div>}
           </span>
-        ) : <span />} />
-      {!onBoard ? <Onboarding s={s} set={(p) => setS((o) => ({ ...o, ...p }))} done={finish} />
-        : v.view === 'admin' ? <Admin v={v} set={setView} /> : <Board v={v} set={setView} open={touring} />}
+        )} />
+      {v.view === 'admin' ? <Admin v={v} set={setView} /> : <Board v={v} set={setView} open={touring} />}
       {touring && <TourTip i={tour} go={goTour} />}
     </div>
   );
