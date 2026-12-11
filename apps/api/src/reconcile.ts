@@ -115,3 +115,39 @@ export function featureReconcile(f: FeatureFacts): FeatureFix[] {
   }
   return fixes;
 }
+
+// ---- Tasks follow GitHub too (OP #804) ---------------------------------------------------------------------------------
+// Same rule as features: what GitHub says about the pull request and its latest check runs wins over a stored value that a
+// missed webhook left behind. Pure; `reconcileTaskNow` (service.ts) reads GitHub and writes the result. A read GitHub did not
+// answer is `null` and keeps the stored value.
+export type TaskChecksFact = 'passed' | 'running' | 'failed' | null;
+
+export interface TaskGithubFacts {
+  /** The task's pull request as GitHub shows it; null when it could not be read (nothing is changed then). */
+  pr: { state: 'open' | 'closed'; merged: boolean } | null;
+  /** The checks on the head commit: 'none' = no runs at all (nothing to wait for); null = unreadable. */
+  checks: TaskChecksFact | 'none' | 'unread';
+  checksDetail: string | null;
+  /** GitHub's mergeable answer: true = has conflicts, false = clean, null = unreadable or not computed yet. */
+  conflicts: boolean | null;
+}
+export interface TaskStored { state: string; checks: string | null; checksDetail: string | null; conflicts: boolean }
+export interface TaskDerived {
+  checks: TaskChecksFact;
+  checksDetail: string | null;
+  conflicts: boolean;
+  /** The pull request was merged or closed on GitHub: the full refresh moves the stage. */
+  stageChanged: 'merged' | 'closed' | null;
+  changed: boolean;
+}
+
+export function taskReconcile(t: TaskStored, g: TaskGithubFacts): TaskDerived {
+  const keep: TaskDerived = { checks: t.checks as TaskChecksFact, checksDetail: t.checksDetail, conflicts: t.conflicts, stageChanged: null, changed: false };
+  if (!g.pr) return keep;
+  if (g.pr.merged) return { ...keep, stageChanged: t.state === 'merged' ? null : 'merged', changed: t.state !== 'merged' };
+  if (g.pr.state === 'closed') return { ...keep, stageChanged: t.state === 'closed' ? null : 'closed', changed: t.state !== 'closed' };
+  const checks = g.checks === 'unread' ? t.checks as TaskChecksFact : g.checks === 'none' ? null : g.checks;
+  const detail = g.checks === 'unread' ? t.checksDetail : g.checks === 'failed' ? g.checksDetail : null;
+  const conflicts = g.conflicts ?? t.conflicts;
+  return { checks, checksDetail: detail, conflicts, stageChanged: null, changed: checks !== t.checks || detail !== t.checksDetail || conflicts !== t.conflicts };
+}
