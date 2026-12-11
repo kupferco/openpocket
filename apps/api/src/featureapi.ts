@@ -14,7 +14,7 @@ import { mayActOnOwned, OWNER_DENIED, type Owner } from './owners.js';
 import { attachWaits } from './waits.js';
 import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
-import { loadMachines } from './machines.js';
+import { getProjectPlacement, loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
@@ -26,7 +26,7 @@ import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQue
 import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
 import { previewPlace, type PreviewPlace } from './previewplace.js';
-import { machineStatus, type MachineStatus } from './placement.js';
+import { effectiveMachine, machineStatus, type MachineStatus } from './placement.js';
 import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
 import { PREVIEW_ON_LABEL } from './previewrule.js';
 import { config } from './config.js';
@@ -70,6 +70,8 @@ export interface FeatureView {
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
+  /** OP #774: true when the feature has no choice of its own and follows the project default; `machineLabel` is then the default's name. */
+  inherited: boolean;
   machines: { key: string; label: string; sub: string; available: boolean; status?: string }[];
   /** OP #763: where the feature preview lives (machine or cloud), what to say about it and whether to offer the cloud. */
   previewPlace: PreviewPlace;
@@ -137,6 +139,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
+  // The project's default machine, read once per project for this request (OP #774).
+  const defaults = new Map<number, Promise<{ key: string }>>();
+  const projectDefaultOf = (projectId: number): Promise<{ key: string }> => {
+    if (!defaults.has(projectId)) defaults.set(projectId, getProjectPlacement(projectId).then((p) => p.default, () => ({ key: DEFAULT_MACHINE })));
+    return defaults.get(projectId)!;
+  };
+
   const view = async (r: Release, projectName: string, code: string | null, repo: { repoOwner: string; repoName: string }, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
     const { repoOwner, repoName } = repo;
     const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
@@ -144,7 +153,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
-      runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
+      runsMachine: effectiveMachine(r.runsMachine, await projectDefaultOf(r.projectId)).key, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
       prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
   };
@@ -156,11 +165,12 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       { key: 'github', label: 'GitHub', sub: 'Built on GitHub Actions', available: true },
       { key: 'cloud', label: 'Cloud', sub: 'OpenPocket cloud agent, not connected yet', available: false },
     ];
-    const machine = r.runsMachine ?? DEFAULT_MACHINE;
+    const def = await projectDefaultOf(r.projectId);
+    const { key: machine, inherited } = effectiveMachine(r.runsMachine, def);
     const agent = agentOf(r.runsAgent);
     const chosen = machines.find((m) => m.key === machine);
     const place = previewPlace({ choice: r.previewChoice === 'cloud' || r.previewChoice === 'machine' ? r.previewChoice : null, machineKey: machine, machineLabel: chosen?.label ?? 'GitHub', machineStatus: (chosen?.status as MachineStatus | undefined) ?? null });
-    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
+    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', inherited, agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */

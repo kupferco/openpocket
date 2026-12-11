@@ -40,7 +40,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /usage/actions': ['usage.actions'], 'GET /usage': ['usage.report'], 'GET /usage/tasks': ['usage.taskLines'], 'GET /usage/projects': ['usage.byProject'], 'GET /usage/limits': ['usage.limits'], 'GET /usage/ledger': ['usage.ledger'], 'GET /usage/by-tag': ['usage.byTag'], 'GET /usage/combined': ['usage.combined'], 'POST /usage/outside': ['usage.saveOutside'], 'GET /usage/preview-savings': ['usage.previewSavings'], 'POST /usage/limit': ['usage.raiseLimit'],
   'GET /machines': ['machines.list'], 'POST /machines': ['machines.add'], 'PUT /machines/:id': ['machines.update'], 'POST /machines/:id/pair': ['machines.repair'], 'DELETE /machines/:id': ['machines.remove'], 'POST /machines/:id/preview-slots/:task/stop': ['machines.stopPreview'], 'POST /machines/:id/preview-slots/:task/retry': ['machines.retryPreview'],
   'GET /projects/:id/preview-secrets': ['projects.previewSecretNames'], 'PUT /projects/:id/preview-secrets': ['projects.setPreviewSecrets'], 'DELETE /projects/:id/preview-secrets/:name': ['projects.removePreviewSecret'],
-  'GET /projects/:id/placement': ['machines.placement'], 'PUT /projects/:id/placement': ['machines.setPlacement'], 'PUT /tasks/:id/asleep': ['machines.setTaskAsleep'], 'GET /tasks/:id/live-preview': ['machines.livePreview'],
+  'GET /projects/:id/placement': ['machines.placement'], 'PUT /projects/:id/placement': ['machines.setPlacement'], 'PUT /projects/:id/default-machine': ['machines.setDefaultMachine'], 'PUT /tasks/:id/asleep': ['machines.setTaskAsleep'], 'GET /tasks/:id/live-preview': ['machines.livePreview'],
   'mcp:list_machines': ['machines.list', 'projects.list', 'machines.placement'], 'mcp:add_machine': ['machines.add'], 'mcp:disable_machine': ['machines.update'],
   'mcp:set_machine_projects': ['projects.find', 'machines.update'], 'mcp:set_project_placement': ['projects.find', 'machines.setPlacement'],
   'GET /autopilot/templates': ['autopilotTemplates.list'], 'POST /autopilot/templates': ['autopilotTemplates.save'],
@@ -332,6 +332,7 @@ test('every scope function the matrix names is probed against another user', { s
       // A project or task of another user is "not found", never read or changed.
       'machines.placement': async () => { await assert.rejects(() => B.machines.placement(1)); },
       'machines.setPlacement': async () => { await assert.rejects(() => B.machines.setPlacement(1, { preset: 'cheapest_first' })); },
+      'machines.setDefaultMachine': async () => { await assert.rejects(() => B.machines.setDefaultMachine(1, null, true)); },
       'machines.setTaskAsleep': async () => { await assert.rejects(() => B.machines.setTaskAsleep(1, 'wait')); },
       'usage.byProject': async () => assert.equal(typeof B.usage.byProject, 'function'),
       'usage.limits': async () => assert.equal(typeof B.usage.limits, 'function'),
