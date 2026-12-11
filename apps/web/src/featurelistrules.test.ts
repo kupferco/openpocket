@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   FEATURE_LIST_CHIPS, defaultFeatureChip, featureArchived, featureChipCounts, featureListStage, featureProgressLabel,
-  featureRowsFor, featureScopeCounts, featureInBacklog, featureIsIdle, featuresInScope, type FeatureListInput,
+  featureRowsFor, featureScopeCounts, featureStatus, type FeatureStatusTask, featureInBacklog, featureIsIdle, featuresInScope, type FeatureListInput,
 } from './featurelistrules.ts';
 
 const NOW = Date.parse('2026-12-10T12:00:00Z');
@@ -39,7 +39,7 @@ test('feature list rules: archives 7 days after Live or Closed, never an open on
   assert.equal(featureListStage(f({ state: 'live', updatedAt: ago(8) }), NOW), null);
 });
 test('feature list rules: lets a hand choice win either way', () => {
-  assert.equal(featureArchived(f({ archiveOverride: 'archived' }), NOW), true);
+  assert.equal(featureArchived(f({ state: 'live', archiveOverride: 'archived' }), NOW), true);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(30), archiveOverride: 'active' }), NOW), false);
   assert.equal(featureListStage(f({ state: 'live', updatedAt: ago(30), archiveOverride: 'active' }), NOW), 'live');
 });
@@ -99,4 +99,80 @@ test('OP #764: a feature closed without going live is in the Archive at once; a 
   assert.equal(featureArchived(f({ state: 'closed', updatedAt: ago(0) }), NOW), true);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(1) }), NOW), false);
   assert.equal(featureArchived(f({ state: 'live', updatedAt: ago(8) }), NOW), true);
+});
+
+// OP #775: one truth for feature state.
+test('feature list rules: an open feature is never in the Archive, even when archived by hand, and shows where not-started work belongs', () => {
+  const open = f({ state: 'open', archiveOverride: 'archived', tasksTotal: 1, notStarted: 1 });
+  assert.equal(featureArchived(open, NOW), false);
+  assert.deepEqual(featuresInScope('archive', [open], NOW), []);
+  assert.deepEqual(featuresInScope('backlog', [open], NOW), [open]);
+  assert.equal(featureArchived(f({ state: 'closed' }), NOW), true);
+  assert.equal(featureArchived(f({ state: 'live', archiveOverride: 'archived' }), NOW), true);
+});
+
+// OP #791: the Status column. One case per state, then the order.
+const tk = (o: Partial<FeatureStatusTask> = {}): FeatureStatusTask => ({ ref: 'OP-12', place: 'in_feature', statusKey: 'done', activityKey: null, waiting: null, checks: 'passed', conflicts: false, ...o });
+const fs = (o: Partial<Parameters<typeof featureStatus>[0]> = {}, tasks: FeatureStatusTask[] = [tk()]) => featureStatus({ ...f(), tasksTotal: tasks.length, statusTasks: tasks, ...o });
+
+test('feature status: an agent is coding', () => {
+  assert.deepEqual(fs({}, [tk({ statusKey: 'working', activityKey: 'agent' })]), { text: 'OP-12: Coding', tone: 'run' });
+});
+test('feature status: checks are running (the feature, or one task)', () => {
+  assert.equal(fs({ checks: { state: 'running' } }).text, 'Checks running');
+  assert.equal(fs({}, [tk({ statusKey: 'working', activityKey: 'checks' })]).text, 'OP-12: Checks running');
+});
+test('feature status: a task awaits approval; the feature is ready to approve', () => {
+  assert.equal(fs({}, [tk({ place: 'waiting', statusKey: 'ready' })]).text, 'OP-12: awaiting approval');
+  assert.deepEqual(fs({ checks: { state: 'passed' } }), { text: 'Ready to approve', tone: 'act' });
+});
+test('feature status: waiting on something (another task, a deploy turn)', () => {
+  assert.equal(fs({}, [tk({ statusKey: 'awaiting', waiting: 'Waits for #5 to be live' })]).text, 'OP-12: Waits for #5 to be live');
+  assert.equal(fs({ going: true, state: 'going_out' }, [tk({ activityKey: 'github' })]).text, 'Waiting for its turn to go out');
+});
+test('feature status: a clash with main and failed checks say so in words', () => {
+  assert.equal(fs({}, [tk({ conflicts: true, statusKey: 'fixing' })]).text, 'OP-12: Fix merge conflict (clash with main)');
+  assert.equal(fs({ checks: { state: 'failed', failedJob: 'browser: ui:check failed' } }).text, 'Checks failed: browser: ui:check failed');
+  assert.equal(fs({}, [tk({ checks: 'failed', statusKey: 'fixing' })]).text, 'OP-12: checks failed');
+});
+test('feature status: deploying, failed deploy and live', () => {
+  assert.deepEqual(fs({ state: 'going_out', going: true, prodState: 'deploying' }), { text: 'Deploying', tone: 'run' });
+  assert.equal(fs({ state: 'going_out', going: true, prodState: 'failed' }).tone, 'act');
+  assert.deepEqual(fs({ state: 'live' }), { text: 'Live', tone: 'done' });
+});
+test('feature status: order, what the owner must act on beats what runs', () => {
+  const coding = tk({ ref: 'OP-13', statusKey: 'working', activityKey: 'agent' });
+  assert.equal(fs({ checks: { state: 'running' } }, [coding, tk({ conflicts: true })]).text, 'OP-12: Fix merge conflict (clash with main)');
+  assert.equal(fs({ checks: { state: 'running' } }, [coding, tk({ place: 'waiting', statusKey: 'ready' })]).text, 'OP-12: awaiting approval');
+  assert.equal(fs({ checks: { state: 'running' } }, [coding]).text, 'Checks running');
+});
+test('feature status: nothing started, no tasks', () => {
+  assert.equal(featureStatus({ ...f({ tasksTotal: 0 }), statusTasks: [] }).text, 'No tasks yet');
+  assert.equal(featureStatus({ ...f({ tasksTotal: 2, notStarted: 2 }), statusTasks: [] }).text, 'Not started');
+});
+
+test('featureClashNotice: merged-only feature shows none; a clashing task is named; nothing else is read (OP #785)', async () => {
+  const { featureClashNotice } = await import('./featurelistrules.ts');
+  const { taskInFeatureClash } = await import('../../api/src/taskrules.ts');
+  // F81: its one task is merged into it, so it is not in a clash.
+  const merged = [{ ref: 'OP-742', clash: taskInFeatureClash({ state: 'in_feature', conflicts: true, fixing: true }) }];
+  assert.equal(featureClashNotice(merged), null);
+  // A task in a clash right now: named.
+  const clashing = [{ ref: 'OP-12', clash: taskInFeatureClash({ state: 'waiting', fixing: true }) }, { ref: 'OP-13', clash: false }];
+  assert.match(featureClashNotice(clashing) ?? '', /^Not merged yet: OP-12 clashes with other work in the feature\./);
+  // Another feature's clashing task is not in this feature's list, so nothing shows here.
+  assert.equal(featureClashNotice([{ ref: 'OP-13', clash: false }]), null);
+  assert.equal(featureClashNotice([]), null);
+  assert.equal(taskInFeatureClash({ state: 'waiting' }), false);
+  assert.equal(taskInFeatureClash({ state: 'waiting', conflicts: true }), true);
+});
+
+test('fixingFeatureClash: only a recent unresolved merge conflict on a running waiting task (OP #785)', async () => {
+  const { fixingFeatureClash } = await import('../../api/src/taskrules.ts');
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const at = (id: number) => (id === 1 ? '2026-12-09T11:30:00Z' : '2026-12-09T09:00:00Z');
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }], now, createdAt: at }), true);
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }, { id: 2, kind: 'task_approved' }], now, createdAt: at }), false);
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 3, kind: 'merge_conflict' }], now, createdAt: at }), false);
+  assert.equal(fixingFeatureClash({ state: 'in_feature', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }], now, createdAt: at }), false);
 });
