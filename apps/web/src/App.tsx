@@ -2924,8 +2924,8 @@ function AppInner() {
         {tab === 'tasks' && <div className="ft-tabs"><Tabs tabs={['Tasks', 'Features']} tab={boardTab} onTab={(t) => { setBoardTab(t as 'Tasks' | 'Features'); setFeatureId(null); setFeatureNote(null); }} /></div>}
         {onFeatures && featureNote && <p className="ft-note" role="status">{featureNote}</p>}
         {onFeatures && (featureId
-          ? <FeatureScreen id={featureId} onBack={() => setFeatureId(null)} onMessage={setFeatureNote} />
-          : <FeaturesList project={project} projects={projects} owner={ownerFilter} meId={meId} onOwners={reportOwners} onOpen={setFeatureId} newFeature={newFeature} onMessage={setFeatureNote} />)}
+          ? <FeatureScreen id={featureId} onBack={() => { setFeatureId(null); setFeatureNote(null); }} onMessage={setFeatureNote} />
+          : <FeaturesList project={project} projects={projects} owner={ownerFilter} meId={meId} onOwners={reportOwners} onOpen={(id) => { setFeatureNote(null); setFeatureId(id); }} newFeature={newFeature} onMessage={setFeatureNote} />)}
         {tab === 'tasks' && <div hidden={boardTab !== 'Tasks' && overlay === null} className={boardTab !== 'Tasks' ? 'ft-under' : undefined}><Tasks overlay={overlay} onOverlayClose={() => setOverlay(null)} key={me?.login ?? 'anon'} user={me?.login ?? null} tourModal={tourModal} focus={focus} openHistory={openHistory} openAdminHistory={() => openAdminHistory(null)} filters={{ project, kind, projects, owner: ownerFilter, meId, onOwners: reportOwners }} resetFilters={() => { setProject(0); setKind(''); }} newTask={newTask} /></div>}
         {tab === 'admin' && <AdminShell key={adminKey} startOpen={adminOpen} section={adminSection} onSection={setAdminSection} onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} pages={{ projects: <ProjectsPage />, keys: <SetupPage />, hosting: <PlanningPage />, usage: <UsagePage />, machines: <MachinesPage />, history: <HistoryPage taskFilter={historyTask} /> }} />}
         {tab === 'profile' && <ProfilePage onBack={() => go('tasks')} onSaved={() => setProfileVersion((v) => v + 1)} />}
