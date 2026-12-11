@@ -1458,6 +1458,7 @@ admin.post('/features/:id/stop-deploy', actFeature(async (id, _b, sc) => ({ text
 admin.post('/features/:id/retry-deploy', actFeature(async (id, _b, sc) => ({ text: await sc.features.retryDeploy(id) })));
 admin.post('/features/:id/go-first', actFeature(async (id, body, sc) => ({ text: await sc.features.goFirst(id, reasonOf(body)) })));
 admin.post('/features/:id/revert', actFeature(async (id, body, sc) => ({ text: await sc.features.revert(id, reasonOf(body)) })));
+admin.post('/features/:id/board', actFeature(async (id, body, sc) => ({ text: await sc.features.moveTo(id, body.to) })));
 admin.post('/features/:id/rename', actFeature(async (id, body, sc) => ({ text: await sc.features.rename(id, body.title) })));
 admin.post('/features/:id/comments', actFeature(async (id, body, sc) => ({ text: await sc.features.comment(id, body.text) })));
 // Task actions in a feature: the id is the task's.

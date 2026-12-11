@@ -116,7 +116,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /tasks/:id/rerun-preview': ['svc.rerunPreview'],
   'POST /tasks/:id/full-check': ['svc.requestFullCheck'],
   'POST /tasks/:id/preview-choice': ['svc.setPreviewChoice'],
-  'POST /tasks/:id/rename': ['svc.renameTask'], 'POST /features/:id/rename': ['features.rename'], 'mcp:rename_task': ['svc.renameTask'],
+  'POST /tasks/:id/rename': ['svc.renameTask'], 'POST /features/:id/rename': ['features.rename'], 'POST /features/:id/board': ['features.moveTo'], 'mcp:rename_task': ['svc.renameTask'],
   'POST /tasks/:id/checks-mode': ['svc.setChecksChoice'],
   'POST /tasks/:id/host-offline': ['svc.answerHostOffline'],
   'POST /tasks/:id/preview-place': ['svc.setTaskPreviewPlace'],

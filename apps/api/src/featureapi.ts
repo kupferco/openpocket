@@ -32,6 +32,7 @@ import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
 import { PREVIEW_ON_LABEL } from './previewrule.js';
 import { config } from './config.js';
 import { checkTitle, renamedLine } from './rename.js';
+import { type BoardOverride, movedLine, overrideFor, parsePlace, whyNotMove } from './featuremove.js';
 import { cannotJoin, nextHeldBy, stagePath, taskIsGone, type ChecksMode, type ReleaseTaskState } from './releases.js';
 
 export const STAGE_WORDS: Record<string, { label: string; note: string }> = {
@@ -62,7 +63,7 @@ const verdictCache = createSwr<Awaited<ReturnType<typeof projectFeatureVerdicts>
 
 export interface FeatureView {
   id: number; number: number; /** The customer-facing id, OP-F31 (OP #686). `id` is internal. */ ref: string; projectId: number; projectName: string; title: string; state: string; stage: string; stageLabel: string;
-  tasksIn: number; tasksTotal: number; /** Tasks that have not started (taskrules `featureIsBacklog`). */ notStarted: number; going: boolean; prodState: string | null; createdAt: string;
+  tasksIn: number; tasksTotal: number; /** Tasks that have not started (taskrules `featureIsBacklog`). */ notStarted: number; going: boolean; prodState: string | null; createdAt: string; /** OP #805: where the owner put it, or null (derived). */ boardOverride: BoardOverride | null;
   /** True when the feature is empty and open, so Delete works (OP #704). */
   /** The feature's one machine and one agent (keys), for the list and the task window strip. */
   runsMachine: string; runsAgent: string;
@@ -159,7 +160,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const owner = r.createdByUserId ? (await loadOwners([r.createdByUserId])).get(r.createdByUserId) ?? null : null;
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
-      tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
+      tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt, boardOverride: r.boardOverride,
       runsMachine: effectiveMachine(r.runsMachine, await projectDefaultOf(r.projectId)).key, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
       prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
@@ -498,6 +499,20 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       await updateRelease(r.id, { title: checked.title });
       await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'renamed', actorUserId: userId, body: renamedLine(r.title, checked.title) });
       return `Renamed ${ref} to "${checked.title}". The branch keeps its name.`;
+    },
+    /** OP #805: Move to Active, Backlog or Archive. Nothing else about the feature changes; the one rule set is featuremove.ts. */
+    moveTo: async (featureId: number, raw: unknown) => {
+      const r = await feature(featureId);
+      needOwn(await need(r.projectId, 'feature.manage', 'move a feature'), r.createdByUserId);
+      const to = parsePlace(raw);
+      if (!to) return bad('Pick Active, Backlog or Archive.');
+      const deploying = !!r.prodState && ['checking', 'deploying', 'approval', 'schema'].includes(r.prodState);
+      const why = whyNotMove({ state: r.state, going: r.state === 'going_out', deploying }, to);
+      if (why) return bad(why);
+      const ref = await label(r);
+      await updateRelease(r.id, { boardOverride: overrideFor(to) });
+      await addReleaseEvent({ releaseId: r.id, projectId: r.projectId, kind: 'board_moved', actorUserId: userId, body: movedLine(to) });
+      return `${ref} ${movedLine(to).replace(/^Moved/, 'moved')}`;
     },
     comment: async (featureId: number, text: unknown) => {
       const r = await feature(featureId);

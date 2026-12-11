@@ -459,6 +459,7 @@ export const api = {
   featureRetryDeploy: (id: number) => post(`/features/${id}/retry-deploy`),
   featureGoFirst: (id: number, reason?: string) => post(`/features/${id}/go-first`, { reason }),
   featureRevert: (id: number, reason?: string) => post(`/features/${id}/revert`, { reason }),
+  featureBoard: (id: number, to: 'active' | 'backlog' | 'archive') => post(`/features/${id}/board`, { to }),
   renameFeature: (id: number, title: string) => post(`/features/${id}/rename`, { title }),
   renameTask: (id: number, title: string) => post(`/tasks/${id}/rename`, { title }),
   featureComment: (id: number, text: string) => post(`/features/${id}/comments`, { text }),

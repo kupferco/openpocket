@@ -176,3 +176,25 @@ test('fixingFeatureClash: only a recent unresolved merge conflict on a running w
   assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 3, kind: 'merge_conflict' }], now, createdAt: at }), false);
   assert.equal(fixingFeatureClash({ state: 'in_feature', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }], now, createdAt: at }), false);
 });
+
+test('OP #805: a move by hand puts the feature in that tab and back', async () => {
+  const { featurePlace, featureMoves } = await import('./featurelistrules.ts');
+  const backlog = f({ tasksTotal: 1, notStarted: 1 });
+  assert.equal(featurePlace(backlog, NOW), 'backlog');
+  assert.equal(featurePlace({ ...backlog, boardOverride: 'active' }, NOW), 'active');
+  const work = f();
+  assert.equal(featurePlace(work, NOW), 'active');
+  assert.equal(featurePlace({ ...work, boardOverride: 'backlog' }, NOW), 'backlog');
+  assert.equal(featurePlace({ ...work, boardOverride: 'archived' }, NOW), 'archive');
+  assert.equal(featurePlace({ ...work, boardOverride: 'archived', state: 'going_out', going: true }, NOW), 'active');
+  // Out of the Archive: a live feature moved to Active stays out, and it is counted once.
+  const live = f({ state: 'live', updatedAt: ago(20), boardOverride: 'active' });
+  assert.equal(featurePlace(live, NOW), 'active');
+  assert.equal(featuresInScope('archive', [live], NOW).length, 0);
+  assert.equal(featuresInScope('active', [live], NOW).length, 1);
+  // The menu offers the right moves for where it is now.
+  assert.deepEqual(featureMoves(backlog, NOW), ['active', 'archive']);
+  assert.deepEqual(featureMoves(work, NOW), ['backlog', 'archive']);
+  assert.deepEqual(featureMoves({ ...work, state: 'going_out', going: true }, NOW), []);
+  assert.deepEqual(featureMoves({ ...work, statusTasks: [{ ref: 'OP-1', place: 'in_feature', statusKey: 'working', activityKey: 'agent', waiting: null, checks: null, conflicts: false }] }, NOW), []);
+});

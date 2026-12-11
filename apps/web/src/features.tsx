@@ -13,7 +13,9 @@ import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns'
 import { ago, featureStageKey, approveOutcome, type ApproveResult } from './tasks';
 import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
 import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, PREVIEW_TOGGLE_LABEL, previewToggleSub, type TaskFeatureInfo } from '../../api/src/taskrules';
-import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
+import { Btn, Chip, Empty, Icon, MenuItem, Modal, Pop, Setting, Toggle } from './ui/ui';
+import { moveLabel, overrideFor, type BoardPlace } from '../../api/src/featuremove';
+import { featureMoves } from './featurelistrules';
 import { IN_FEATURE_LABEL } from './tasks';
 import { RenameTitle, renameApi } from './RenameTitle';
 import { useViewParams } from './viewstate';
@@ -160,7 +162,7 @@ const EVENT_TEXT: Record<string, string> = {
   task_approved: 'approved a task into the feature', task_rejected: 'rejected a task', task_taken_out: 'took a task out', task_put_back: 'put a task back in',
   task_added: 'added a task', task_removed: 'removed a task', merge_conflict: 'a merge conflict was sent to the resolver', qa_approved: 'QA approved',
   qa_sent_back: 'QA sent it back', moved: 'moved the feature', to_staging: 'put it on staging', deployed: 'sent it to prod', live: 'went live',
-  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue', renamed: 'renamed it',
+  reverted: 'reverted the feature', reopened: 'reopened as Building', comment: 'commented', stopped: 'stopped it', went_first: 'sent it first in the release queue', renamed: 'renamed it', board_moved: 'moved it',
 };
 
 function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) {
@@ -182,7 +184,7 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
         {[...f.events].reverse().map((e) => (
           <li key={e.id}>
             <span className="ft-when">{new Date(e.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
-            <span>{e.kind === 'renamed' && e.body ? e.body : EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
+            <span>{(e.kind === 'renamed' || e.kind === 'board_moved') && e.body ? e.body : EVENT_TEXT[e.kind] ?? e.kind}{titleOf(e.taskId) ? ` (${titleOf(e.taskId)})` : ''}</span>
             {e.kind === 'comment' && e.body && <q>{e.body}</q>}
             {e.kind !== 'comment' && e.reason && <q>Reason: {e.reason}</q>}
           </li>
@@ -357,6 +359,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [adding, setAdding] = useState(false);
+  const [movingTo, setMovingTo] = useState<BoardPlace | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const now = useTick();
   const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); }, [id]);
@@ -387,7 +390,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
         <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle place="window" value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
-        <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
+        <div className="ft-chips"><FeatureMoveMenu moves={featureMoves(f, now)} saving={movingTo !== null} onMove={(to) => { setMovingTo(to); setErr(null); void api.featureBoard(f.id, to).then((r) => { onMessage(r.text); load(); }, (e: Error) => setErr(e.message)).finally(() => setMovingTo(null)); }} label="Move…" /><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
       {featureClashNotice(f.tasks) && <p className="ft-note" role="status" data-testid="clash-notice">{featureClashNotice(f.tasks)}</p>}
@@ -458,6 +461,22 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   );
 }
 
+/** OP #805: "Move to Active / Backlog / Archive", only the moves that make sense now. Shows a loader while it saves. */
+export function FeatureMoveMenu({ moves, saving, onMove, label = 'Move' }: { moves: BoardPlace[]; saving: boolean; onMove: (to: BoardPlace) => void; label?: string }) {
+  const [open, setOpen] = useState(false);
+  if (moves.length === 0 && !saving) return null;
+  return (
+    <span className="ft-move">
+      <button type="button" className={`tm-btn sm${saving ? ' busy' : ''}`} disabled={saving} aria-busy={saving} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{saving ? 'Saving…' : label}</button>
+      {open && !saving && (
+        <Pop onClose={() => setOpen(false)} className="tm-menu inline">
+          {moves.map((to) => <MenuItem key={to} onClick={() => { setOpen(false); onMove(to); }}>{moveLabel(to)}</MenuItem>)}
+        </Pop>
+      )}
+    </span>
+  );
+}
+
 /** The Features tab (OP #713, part 3 of plan #700): the shared table with the Features row type. Chips Building, Deploying, Live with counts,
  *  the Tasks page's Active / Backlog / Archive switch, search, refresh, and the project filter from the top bar. */
 const FEATURE_LIST_VIEW = { scope: FEATURE_LIST_SCOPES.map((x) => x.key as string), chip: ['', 'building', 'deploying', 'live'], q: 'text' } as const;
@@ -476,6 +495,8 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   const setSearch = (v: string) => setFl({ q: v });
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  // OP #805: a move shows at once (the row leaves one tab and appears in the other) and a loader marks it until it is saved.
+  const [moving, setMoving] = useState<Record<number, BoardPlace>>({});
   const tick = useTick();
   const load = useCallback((manual = false) => {
     if (manual) setRefreshing(true);
@@ -488,7 +509,13 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   useEffect(() => { if (!reading) return; const t = setTimeout(() => void load(), 3000); return () => clearTimeout(t); }, [reading, items, load]);
   useEffect(() => { if (newFeature > 0) setSheet(true); }, [newFeature]);
   const now = Date.now();
-  const all = (items ?? []).filter((f) => ownerMatches(ownerFilter, f.owner?.id, meId));
+  const move = (f: FeatureView, to: BoardPlace) => {
+    setMoving((m) => ({ ...m, [f.id]: to }));
+    api.featureBoard(f.id, to).then((r) => { onMessage(r.text); return load(); }, (e: Error) => setErr(e.message))
+      .finally(() => setMoving((m) => { const { [f.id]: _gone, ...rest } = m; return rest; }));
+  };
+  const placed = (f: FeatureView): FeatureView => (moving[f.id] ? { ...f, boardOverride: overrideFor(moving[f.id]!) } : f);
+  const all = (items ?? []).map(placed).filter((f) => ownerMatches(ownerFilter, f.owner?.id, meId));
   const featureOwners = items ? ownersIn(items) : null;
   useEffect(() => { if (featureOwners) onOwners(featureOwners); }, [featureOwners?.map((o) => o.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const showOwner = showOwners((items ?? []).map((f) => f.owner?.id));
@@ -501,7 +528,8 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
     feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: featureStatus(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
-    grey: f.state === 'closed', first: i === 0,
+    grey: f.state === 'closed', first: i === 0, busy: !!moving[f.id],
+    menu: <FeatureMoveMenu moves={featureMoves(f, now)} saving={!!moving[f.id]} onMove={(to) => move(f, to)} />,
   }));
   const empty = items && items.length === 0;
   return (
