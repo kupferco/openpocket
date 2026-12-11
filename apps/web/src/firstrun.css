@@ -169,3 +169,5 @@
 .ob-land .prog { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .ob-land .prog .fill2 { height: 100%; background: var(--acc); width: 0; transition: width .35s; }
 @media (prefers-reduced-motion: reduce) { .ob-land .opt, .ob-land .opt .body, .ob-land .opt.on .body, .ob-land .prog .fill2 { transition: none; } }
+.ob-land .back { display: inline-block; color: var(--mute); text-decoration: none; margin: 0 0 20px; }
+.ob-land .back:hover { color: var(--fg); }

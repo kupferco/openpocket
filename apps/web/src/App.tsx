@@ -91,17 +91,8 @@ function Login({ onDone }: { onDone: () => void }) {
       </button>
     </>
   );
-  if (hosted) {
-    return (
-      <div className="card narrow">
-        <h1>OpenPocket</h1>
-        <p><a className="button" href="/account/signin?next=/">Sign in with GitHub</a></p>
-        <p className="muted small">New here? <a href="/signup">Sign up</a>. It is open to everyone.</p>
-        {freshBlock}
-        {error && <p className="error">{error}</p>}
-      </div>
-    );
-  }
+  // Hosted sign in is step 2 of the journey, the same screen a new visitor sees (FirstRunPage.tsx).
+  if (hosted) return <FirstRun />;
   return (
     <form className="card narrow" onSubmit={submit}>
       <h1>OpenPocket</h1>

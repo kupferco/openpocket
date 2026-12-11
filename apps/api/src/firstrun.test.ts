@@ -79,13 +79,11 @@ async function withServer<T>(deps: FirstRunDeps, fn: (base: string) => Promise<T
 const post = (b: string, path: string, body: unknown, user = '1', origin?: string) =>
   fetch(`${b}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': user, ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
 
-test('/signup is public and leads to GitHub sign-in, then /welcome', async () => {
+test('/signup is the same screen as sign in: it sends people to /welcome', async () => {
   await withServer(fakeDeps().deps, async (b) => {
-    const s = await fetch(`${b}/signup`);
-    assert.equal(s.status, 200);
-    const text = await s.text();
-    assert.match(text, /open to everyone/i);
-    assert.match(text, /next=\/welcome/);
+    const s = await fetch(`${b}/signup`, { redirect: 'manual' });
+    assert.equal(s.status, 302);
+    assert.equal(s.headers.get('location'), '/welcome');
   });
 });
 

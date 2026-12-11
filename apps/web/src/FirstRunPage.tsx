@@ -259,6 +259,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
   let body;
   if (s.step === 0) body = (
     <>
+      <a className="back" href="/">← Back</a>
       <h2>Sign in with GitHub</h2>
       <p className="t">We use your GitHub account to know who you are. Nothing in your code changes.</p>
       {fr.signedIn
