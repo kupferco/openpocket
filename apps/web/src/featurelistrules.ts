@@ -4,6 +4,7 @@
 // a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
 import { featureHasWork, featureIsBacklog, readyForFeatureReview } from '../../api/src/taskrules';
 import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
+import { movesFor, type BoardPlace, type MoveInput } from '../../api/src/featuremove';
 
 export type FeatureListStage = 'building' | 'deploying' | 'live';
 
@@ -22,6 +23,7 @@ export interface FeatureListInput {
   state: string; stage: string; going?: boolean; prodState?: string | null;
   tasksTotal?: number; notStarted?: number;
   createdAt: string; updatedAt?: string | null; archiveOverride?: 'archived' | 'active' | null;
+  /** OP #805: where the owner put it (Move to Active / Backlog / Archive); null = derived. */ boardOverride?: 'active' | 'backlog' | 'archived' | null;
 }
 
 export const FEATURE_ARCHIVE_MS = 7 * 86_400_000;
@@ -36,6 +38,10 @@ const DEPLOY_PROD = ['checking', 'deploying', 'approval', 'schema'];
  * A closed feature with no recent time is archived too: closed is finished.
  */
 export function featureArchived(f: FeatureListInput, now = Date.now()): boolean {
+  // OP #805: archived by hand, for any feature that is not going out. Moved to Active or Backlog by hand: never archived.
+  if (f.state === 'closed') return f.boardOverride !== 'active' && f.boardOverride !== 'backlog';
+  if (f.boardOverride === 'archived') return f.state !== 'going_out' && !f.going;
+  if (f.boardOverride === 'active' || f.boardOverride === 'backlog') return false;
   // OP #775: only a finished feature (Live or Closed) is ever in the Archive; an open one is never labelled Closed.
   if (f.state !== 'live' && f.state !== 'closed') return false;
   if (f.archiveOverride === 'archived') return true;
@@ -66,11 +72,27 @@ export const featureInBacklog = (f: FeatureListInput): boolean => featureIsBackl
 /** OP #742: an open feature that has nothing to do: no task, or only not-started ones. Live features are never idle. */
 export const featureIsIdle = (f: FeatureListInput): boolean => f.state !== 'live' && !featureHasWork({ tasksTotal: f.tasksTotal ?? 0, notStarted: f.notStarted ?? 0 });
 
+/**
+ * OP #805: Backlog by the owner's choice (never while it is going out or deploying) or Active by it; otherwise derived from its tasks.
+ * The one place that says whether an open feature is in the Backlog tab.
+ */
+export function featureInBacklogScope(f: FeatureListInput, now = Date.now()): boolean {
+  if (f.boardOverride === 'active') return false;
+  if (f.boardOverride === 'backlog') return f.state === 'open' && !f.going && featureListStage(f, now) === 'building';
+  return featureIsIdle(f);
+}
+
+/** The tab a feature is in now: the one place that answers it (rows, row menu, feature page). */
+export function featurePlace(f: FeatureListInput, now = Date.now()): FeatureScope {
+  if (featureArchived(f, now)) return 'archive';
+  return featureInBacklogScope(f, now) ? 'backlog' : 'active';
+}
+
 /** Rows in a scope: Active = non-archived features with real work (and Live ones), Backlog = open features with nothing started or nothing in them, Archive = archived ones. */
 export function featuresInScope<F extends FeatureListInput>(scope: FeatureScope, rows: F[], now = Date.now()): F[] {
   if (scope === 'archive') return rows.filter((f) => featureArchived(f, now));
   const open = rows.filter((f) => featureListStage(f, now) !== null);
-  return open.filter((f) => featureIsIdle(f) === (scope === 'backlog'));
+  return open.filter((f) => featureInBacklogScope(f, now) === (scope === 'backlog'));
 }
 
 const keyOf = (now: number) => (f: FeatureListInput): string => featureListStage(f, now) ?? '';
@@ -161,3 +183,15 @@ export function featureClashNotice(tasks: { ref: string; clash?: boolean }[]): s
   if (!refs.length) return null;
   return `Not merged yet: ${refs.join(', ')} ${refs.length === 1 ? 'clashes' : 'clash'} with other work in the feature. OpenPocket is fixing the clash now; approve ${refs.length === 1 ? 'it' : 'them'} again when back to awaiting approval.`;
 }
+
+/** OP #805: what the move rules read from a list row or the feature page (`statusTasks` says whether an agent is coding on it). */
+export function featureMoveInput(f: FeatureStatusInput & { going?: boolean }, now = Date.now()): MoveInput {
+  const place = featurePlace(f, now);
+  return {
+    state: f.state, place: place === 'archive' ? 'archive' : place, going: f.going,
+    deploying: featureListStage(f, now) === 'deploying' && f.state !== 'live',
+    busy: !!f.statusTasks?.some((t) => t.activityKey !== null && CODING_ACTIVITY.includes(t.activityKey)),
+  };
+}
+/** The moves to offer one feature, in order. */
+export const featureMoves = (f: FeatureStatusInput & { going?: boolean }, now = Date.now()): BoardPlace[] => movesFor(featureMoveInput(f, now));

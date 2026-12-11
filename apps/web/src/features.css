@@ -105,3 +105,8 @@
 .ft-li-wrap { position: relative; }
 .ft-li-wrap .ft-li-rn { position: absolute; right: 40px; top: 50%; transform: translateY(-50%); }
 .ft-li-wrap .ft-li-rn:has(.rn-edit) { left: 12px; right: 12px; z-index: 1; background: var(--card, Canvas); }
+
+/* OP #805: Move menu on a feature row and the feature page. */
+.tm .ft-move { position: relative; display: inline-block; }
+.tm .ft-rowmenu { margin-left: 6px; display: inline-block; }
+.tm .ft-move .tm-btn.busy { opacity: .7; cursor: progress; }

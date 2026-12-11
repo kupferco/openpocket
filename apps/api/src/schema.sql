@@ -1814,3 +1814,6 @@ CREATE TABLE IF NOT EXISTS plan_pending_answers (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (task_id, question_id)
 );
+
+-- OP #805: where the owner put a feature on the Features page: active, backlog or archived. Null = derived from its tasks.
+ALTER TABLE releases ADD COLUMN IF NOT EXISTS board_override TEXT;

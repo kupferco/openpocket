@@ -53,7 +53,7 @@ export interface TableRow {
 }
 
 /** A row of the feature type: same table, same tap and key rules, its own cells. */
-export interface FeatureTableRow { feature: FeatureRowData; grey?: boolean; flash?: boolean; first?: boolean }
+export interface FeatureTableRow { feature: FeatureRowData; /** OP #805: the Move menu, shown after the links; `busy` while a move saves. */ menu?: ReactNode; busy?: boolean; grey?: boolean; flash?: boolean; first?: boolean }
 const isFeatureRow = (r: TableRow | FeatureTableRow): r is FeatureTableRow => 'feature' in r;
 
 export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, titleOf, onOpenFeature, onOpenFeatureRow }: {
@@ -72,7 +72,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
     const f = featureChipUnderTitle(columns) ? featureCellOf(t) : null;
     return f ? <span className="tm-featchip">{f.label}</span> : null;
   };
-  const featureBody = (f: FeatureRowData, k: ColumnKey): ReactNode => {
+  const featureBody = (f: FeatureRowData, k: ColumnKey, menu?: ReactNode): ReactNode => {
     switch (k) {
       case 'featureTitle': return <><span className="ref tnum">{f.ref}</span> <button type="button" className="tm-tt ttitle" aria-label={`Show details for ${f.ref} ${f.title}`}>{f.title}</button></>;
       case 'project': return f.projectName;
@@ -81,7 +81,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       case 'progress': return f.progress;
       case 'status': return f.status ? <span className={`ft-status ${f.status.tone}`}>{f.status.text}</span> : null;
       case 'updated': return updatedLine({ updatedAt: f.updatedAt } as Task);
-      case 'links': return f.links?.map((l) => <a key={l.href} className="bd-chip link" href={l.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{l.label}</a>);
+      case 'links': return <>{f.links?.map((l) => <a key={l.href} className="bd-chip link" href={l.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{l.label}</a>)}{menu && <span className="ft-rowmenu" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{menu}</span>}</>;
       default: return null;
     }
   };
@@ -115,10 +115,10 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       <tbody>
         {before}
         {rows.map((r) => isFeatureRow(r) ? (
-          <tr key={`f${r.feature.id}`} id={`feature-${r.feature.id}`} data-tour={r.first ? 'feature' : undefined} className={`click${r.flash ? ' flash' : ''}${r.grey ? ' grey' : ''}`} tabIndex={0}
+          <tr key={`f${r.feature.id}`} id={`feature-${r.feature.id}`} data-tour={r.first ? 'feature' : undefined} className={`click${r.flash ? ' flash' : ''}${r.grey ? ' grey' : ''}`} aria-busy={r.busy || undefined} tabIndex={0}
             onClick={(e) => { if (rowTapOpens(e.target as HTMLElement)) onOpenFeatureRow?.(r.feature.id); }}
             onKeyDown={(e) => { if (e.target === e.currentTarget && rowKeyOpens(e.key)) { e.preventDefault(); onOpenFeatureRow?.(r.feature.id); } }}>
-            {columns.map((k) => <td key={k} className={cls(k)}>{featureBody(r.feature, k)}</td>)}
+            {columns.map((k) => <td key={k} className={cls(k)}>{featureBody(r.feature, k, r.menu)}</td>)}
           </tr>
         ) : (
           <tr key={r.task.id} id={`task-${r.task.id}`} data-tour={r.first ? 'task' : undefined} className={`click${r.flash ? ' flash' : ''}${r.grey ? ' grey' : ''}`} aria-busy={r.busy || undefined} tabIndex={0}
