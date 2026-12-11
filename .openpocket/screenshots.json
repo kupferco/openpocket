@@ -189,6 +189,20 @@
         "list",
         "section"
       ]
+    },
+    {
+      "name": "terms",
+      "path": "/terms",
+      "states": [
+        "default"
+      ]
+    },
+    {
+      "name": "privacy",
+      "path": "/privacy",
+      "states": [
+        "default"
+      ]
     }
   ]
 }
