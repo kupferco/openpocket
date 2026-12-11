@@ -1,3 +1,4 @@
+import { toolAnnotations } from './mcptoolkinds.js';
 import { idRef, missingTask, refOrId } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
 import { TASK_GROUPS, GROUP_LABEL, PAGE_SIZE, UNFILTERED_LIMIT, groupOf, groupCounts, type TaskGroup } from './taskgroups.js';
@@ -92,7 +93,7 @@ function build(sc: Scope): McpServer {
   // Another user's task or project is "not found", the same words as one that does not exist.
   const register = server.registerTool.bind(server) as (name: string, cfg: unknown, cb: (...a: unknown[]) => Promise<unknown>) => unknown;
   (server as unknown as { registerTool: typeof register }).registerTool = (name, cfg, cb) =>
-    register(name, cfg, async (...a) => {
+    register(name, { ...(cfg as object), annotations: toolAnnotations(name) }, async (...a) => {
       try {
         // A task given as a ref ("OP-12", "op 12") becomes the global id here, among the tasks this user may see.
         if (a[0] && typeof a[0] === 'object') {
