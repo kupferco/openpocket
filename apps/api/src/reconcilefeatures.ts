@@ -109,12 +109,13 @@ async function reconcileFeature(project: Project, r: Release): Promise<number> {
 }
 
 /** Every project, every open or going-out feature. A failed GitHub read leaves the record as it is. Returns how many records were corrected. */
-export async function reconcileFeatures(): Promise<number> {
+export async function reconcileFeatures(only?: number[]): Promise<number> {
   if (config.isPreview || config.environment !== 'production') return 0;
   let changed = 0;
   for (const project of await listProjects()) {
     for (const r of await listReleases(project.id)) {
       if (r.state !== 'open' && r.state !== 'going_out') continue;
+      if (only && !only.includes(r.id)) continue;
       try { changed += await reconcileFeature(project, r); } catch (err) { console.error(`reconcile: feature ${r.id} could not be checked`, err); }
     }
   }
