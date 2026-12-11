@@ -2700,7 +2700,7 @@ export async function autoDeployTask(task: Task, project: Project, prNumber: num
 
 // ---- Deploy after (deployafter.ts) ----
 // An approved prod deploy that waits in Awaiting until the picked tasks are Live. The approval was given up
-// front (code or the board's confirm). The sweep (checkAwaiting) and every refresh call checkDeployAfter.
+// front (code or the board's confirm). The chain manager (chains.ts) and every refresh call checkDeployAfter.
 
 // Puts the deploy back where it was and tells the owner why it did not go. Needs action, with the reason.
 async function bounceDeployAfter(task: Task, project: Project, why: string): Promise<'blocked' | 'gone'> {
