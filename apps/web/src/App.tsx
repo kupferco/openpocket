@@ -12,6 +12,7 @@ import type { CardChip } from '../../api/src/status';
 import './board.css';
 import { idRef, parseTaskRef } from '../../api/src/taskref';
 import { modelLabel } from '../../api/src/models';
+import { signedOutStep, SIGNED_OUT_PATH } from '../../api/src/signedout';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Markdown } from './markdown';
 import { UntrackedItems, UntrackedTableRows, useUntracked, matchesUntrackedSearch, UNTRACKED_LABEL } from './untracked';
@@ -91,6 +92,10 @@ function Login({ onDone }: { onDone: () => void }) {
       </button>
     </>
   );
+  // OP #792: hosted, the address decides the step (signedOutStep); a preview keeps its own test-login screen.
+  useEffect(() => {
+    if (hosted && !fresh && !test) window.location.replace(SIGNED_OUT_PATH[signedOutStep(window.location.search)]);
+  }, [hosted, fresh, test]);
   if (hosted) {
     return (
       <div className="card narrow">
