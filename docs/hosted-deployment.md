@@ -58,9 +58,9 @@ Secret Manager (`<prefix>-<name>`, the prefix is the one already in use), never 
 | `RESEND_API_KEY`, `NOTIFY_FROM` | org invite emails |
 
 Plain settings, as **repo variables** of this repo (the deploy workflow passes them on `main`, so a push never undoes the switch): `OPENPOCKET_MODE=multi`, `PUBLIC_URL=https://app.openpocket.cloud`,
-`STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (and `OWNER_GITHUB_ID`). Unset means the previous behaviour: single mode, the Cloud Run address.
+`STARTER_TEMPLATE`, `LANDING_URL`, `OWNER_GITHUB_LOGIN` (and `OWNER_GITHUB_ID`), `CONTACT_EMAIL` (the address shown on `/terms` and `/privacy`) and optionally `LEGAL_UPDATED`. Unset means the previous behaviour: single mode, the Cloud Run address.
 `deploy.sh` refuses a production multi deploy without `PUBLIC_URL`, so the switch can never fall back to the `run.app` address by accident.
-Remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`) and `NTFY_TOPIC` (`<prefix>-ntfy-topic`) after the switch; `deploy.sh` in multi mode no longer mounts them.
+Remove `CLAUDE_OAUTH_TOKEN` (`<prefix>-claude-oauth-token`), `NTFY_TOPIC` (`<prefix>-ntfy-topic`) and the notify email (`<prefix>-notify-email`) after the switch; `deploy.sh` in multi mode does not mount them (nor a plain `NOTIFY_EMAIL` value), so an existing secret does not stop the service booting. `NOTIFY_FROM` is unaffected.
 
 ## The domain: Cloud Run domain mapping, DNS only
 
