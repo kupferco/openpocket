@@ -1,3 +1,4 @@
+import { toolAnnotations } from './mcptoolkinds.js';
 import { idRef, missingTask, refOrId } from './taskref.js';
 import { fileLines } from './filetrackwire.js';
 import { TASK_GROUPS, GROUP_LABEL, PAGE_SIZE, UNFILTERED_LIMIT, groupOf, groupCounts, type TaskGroup } from './taskgroups.js';
@@ -42,7 +43,7 @@ import { SKETCH_KINDS, VERSION_SOFT_CAP } from './sketchrules.js';
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 
 const line = (t: Task & { waits?: WaitsInfo | null; waitsLine?: string | null }) =>
-  `${t.ref} (id ${t.id}) ${t.projectName}: "${t.title}"${t.kind ? ` [${kindTag(t)}]` : ''}${t.status.waiting !== null || ['ready', 'nopreview', 'manual', 'plan', 'diagnosis', 'fixing', 'diagnose', 'redeploy', 'findings'].includes(t.status.key) ? ` {${NEEDS_LABEL[needsGroup({ kind: t.kind ?? null, kindAlso: t.kindAlso, changeType: t.changeType, schemaWait: t.schemaWait, statusKey: t.status.key, manual: t.manual, agentSteps: t.agentSteps, models: t.models, previewUrl: t.previewUrl, needsPreview: t.needsPreview })]}}` : ''}${t.requestSummary ? `, ${t.requestSummary}` : ''} [${boardGroup(t.status)}] (${t.status.label.replace('…', '')}${t.status.activity && t.status.activity.label !== t.status.label ? `, ${t.status.activity.label}` : ''}${t.status.reason ? `: ${t.status.reason}` : ''}. Next: ${t.status.next})` +
+  `${t.ref} (id ${t.id}) ${t.projectName}: "${t.title}"${t.kind ? ` [${kindTag(t)}]` : ''}${boardGroup(t.status, t) === 'Needs action' && (t.status.waiting !== null || ['ready', 'nopreview', 'manual', 'plan', 'diagnosis', 'fixing', 'diagnose', 'redeploy', 'findings'].includes(t.status.key)) ? ` {${NEEDS_LABEL[needsGroup({ kind: t.kind ?? null, kindAlso: t.kindAlso, changeType: t.changeType, schemaWait: t.schemaWait, statusKey: t.status.key, manual: t.manual, agentSteps: t.agentSteps, models: t.models, previewUrl: t.previewUrl, needsPreview: t.needsPreview })]}}` : ''}${t.requestSummary ? `, ${t.requestSummary}` : ''} [${boardGroup(t.status, t)}] (${t.status.label.replace('…', '')}${t.status.activity && t.status.activity.label !== t.status.label ? `, ${t.status.activity.label}` : ''}${t.status.reason ? `: ${t.status.reason}` : ''}. Next: ${t.status.next})` +
   `${t.failure && (['fixing', 'diagnose', 'redeploy', 'manual'].includes(t.status.key)) ? ` ${failureSpeech(t.failure)}` : ''}` +
   `${t.manualGuide ? ` ${t.manualGuide.summary} Prompt to paste into Claude Code:\n${t.manualGuide.prompt}\nDetails:\n${manualDetails(t.manualGuide, t.manual?.commands ?? [])}\n` : t.manual?.commands.length ? ` Commands to run:\n${t.manual.commands.join('\n')}\n` : ''}` +
   `${t.state === 'awaiting' ? ` ${t.waitsLine ? `${t.waitsLine}. ` : ''}${t.waits?.reason ? `Why: ${t.waits.reason} ` : ''}Awaiting ${depsText(t.dependsOn)}.${t.depBlock ? ` ${t.depBlock}` : ''}` : ''}` +
@@ -92,7 +93,7 @@ function build(sc: Scope): McpServer {
   // Another user's task or project is "not found", the same words as one that does not exist.
   const register = server.registerTool.bind(server) as (name: string, cfg: unknown, cb: (...a: unknown[]) => Promise<unknown>) => unknown;
   (server as unknown as { registerTool: typeof register }).registerTool = (name, cfg, cb) =>
-    register(name, cfg, async (...a) => {
+    register(name, { ...(cfg as object), annotations: toolAnnotations(name) }, async (...a) => {
       try {
         // A task given as a ref ("OP-12", "op 12") becomes the global id here, among the tasks this user may see.
         if (a[0] && typeof a[0] === 'object') {

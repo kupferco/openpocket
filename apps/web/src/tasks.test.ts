@@ -226,7 +226,7 @@ test('runSpawn reports an error on failure', async () => {
   assert.match(r.text, /boom/);
 });
 
-test('every status key is on exactly one board stage, unless closed or archived', async () => {
+test('every status key is on exactly one board stage, unless closed, archived or not started (Backlog, OP #775)', async () => {
   const { viewOf, VIEWS } = await import('./tasks');
   const keys: Task['status']['key'][] = ['working', 'ready', 'fixing', 'nothing', 'findings', 'done', 'staging', 'live', 'paused', 'closed', 'manual', 'queued_prod', 'deploying', 'awaiting', 'blocked', 'nopreview', 'backlog', 'plan'];
   const tabs = VIEWS.map((v) => v.key);
@@ -234,7 +234,7 @@ test('every status key is on exactly one board stage, unless closed or archived'
     for (const waiting of [null, 'Waiting for database change']) {
       const t = task(k, { updatedAt: new Date().toISOString(), status: { key: k, label: k, reason: null, next: '', stage: 'Needs you', waiting, link: null, activity: null } } as Partial<Task>);
       const v = viewOf(t);
-      if (k === 'closed' || k === 'done') { assert.equal(v, null, k); continue; }
+      if (k === 'closed' || k === 'done' || k === 'backlog') { assert.equal(v, null, k); continue; }
       assert.ok(v && tabs.includes(v), `${k} (${waiting}) has no stage`);
       assert.equal(tabs.filter((tab) => matchesView(t, tab)).length, 1, `${k} (${waiting}) must be on exactly one stage`);
     }
@@ -352,7 +352,7 @@ test('board groups follow the status: a live run is Coding, Checking or Previewi
   assert.equal(at('ready', 'Awaiting approval: deploy to prod'), 'waiting');
   assert.equal(at('working', null), 'coding');
   assert.equal(at('awaiting', null), 'awaiting');
-  assert.equal(at('backlog', null), 'waiting'); // not started: Needs action
+  assert.equal(at('backlog', null), null); // not started (OP #775): Backlog, not Needs action
   assert.equal(at('queued_prod', null), 'deploying');
   assert.equal(at('blocked', 'The run ended without a result'), 'waiting');
 });
@@ -711,4 +711,12 @@ test('approveOutcome: a conflict result is not merged; the row reads Fixing a co
   assert.ok(!actionsFor(t).includes('approve_feature'));
   const plain = { ...t, feature: { ...feature, fixingConflict: false } } as Task;
   assert.equal(stageName(plain, now), 'Coding');
+});
+
+test('a task waiting long for an offline machine offers "Run it on GitHub instead" (OP #771)', () => {
+  const waiting = task('blocked', { state: 'queued', machineOffline: { name: 'Demo Mac', long: true } });
+  assert.equal(actionsFor(waiting)[0], 'run_on_github');
+  assert.equal(ACTION_LABEL.run_on_github, 'Run it on GitHub instead');
+  const brief = task('awaiting', { state: 'queued', machineOffline: { name: 'Demo Mac', long: false } });
+  assert.ok(!actionsFor(brief).includes('run_on_github'));
 });

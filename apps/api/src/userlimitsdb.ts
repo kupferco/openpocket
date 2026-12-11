@@ -107,6 +107,11 @@ export async function countsFor(userId: number, now = new Date()): Promise<Count
   };
 }
 
+/** OP #787: has this user set their own Claude API key on Profile? (Only its last four characters are kept here.) */
+export async function hasOwnKey(userId: number): Promise<boolean> {
+  return ((await pool.query(`SELECT api_key_last4 FROM user_settings WHERE user_id = $1`, [userId])).rows[0]?.api_key_last4 ?? null) !== null;
+}
+
 export async function enforceProject(userId: number): Promise<void> {
   await enforceKill();
   if (!limited()) return;
@@ -122,7 +127,7 @@ export async function enforceStart(userId: number, brief: string, backlog: boole
   const tooLong = checkBrief(brief, l);
   if (tooLong) throw new LimitError('brief_length', tooLong);
   const c = await countsFor(userId, now);
-  const hit = checkStart(backlog ? { ...c, monthlyTasks: 0, tasksToday: 0 } : c, l, { backlog });
+  const hit = checkStart(backlog ? { ...c, monthlyTasks: 0, tasksToday: 0 } : c, l, { backlog, ownKey: await hasOwnKey(userId) });
   if (hit) throw new LimitError(hit.name, hit.message);
 }
 
@@ -152,6 +157,7 @@ export async function enforceProdDeploy(userId: number): Promise<void> {
 // For the owner: where they are against the monthly cap, with the 80% hint. Single mode: no cap.
 export async function monthlyStatus(userId: number, now = new Date()) {
   if (!limited()) return { capped: false as const };
+  if (await hasOwnKey(userId)) return { capped: false as const };
   const l = await getLimits(userId);
   const used = (await countsFor(userId, now)).monthlyTasks;
   return { capped: true as const, used, limit: l.monthlyTasks, hint: monthlyHint(used, l) };

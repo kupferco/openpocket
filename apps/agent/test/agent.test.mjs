@@ -772,3 +772,53 @@ test('agent updates are accepted only with a signature from a trusted key (OP #7
   assert.equal(verifyAgentSignature(file, null, [a.spki]).ok, false, 'no signature');
   assert.match(verifyAgentSignature(file, doc(a), []).reason, /no signing key/, 'no keys set up refuses');
 });
+
+// ---- hand over after an update (OP #771) ----
+import { handOver, confirmUpdate, readUpdateMark, ROLLBACK_SCRIPT, HANDOVER_EXIT_CODE } from '../openpocket-agent.mjs';
+import { spawnSync } from 'node:child_process';
+
+const fakeSpawn = () => { const calls = []; return { calls, fn: (cmd, args, opts) => { calls.push({ cmd, args, opts }); return { unref() {} }; } }; };
+const handDir = () => mkdtempSync(join(tmpdir(), 'op-handover-'));
+
+test('an update under a service exits non-zero (KeepAlive SuccessfulExit=false restarts it) after starting the watcher', () => {
+  const dir = handDir(), sp = fakeSpawn(); let code = null;
+  handOver('9.9.9', { file: join(dir, 'agent.mjs'), mark: join(dir, 'update.json'), service: 'launchd', exit: (c) => { code = c; }, spawnFn: sp.fn, logFile: join(dir, 'agent.log') });
+  assert.equal(code, HANDOVER_EXIT_CODE);
+  assert.notEqual(code, 0);
+  assert.equal(sp.calls.length, 1);
+  assert.equal(sp.calls[0].args[0], '-e');
+  assert.equal(readUpdateMark(join(dir, 'update.json')).to, '9.9.9');
+});
+
+test('an update of an agent started by hand spawns the new version detached before it exits', () => {
+  const dir = handDir(), sp = fakeSpawn(); let code = null;
+  const file = join(dir, 'agent.mjs');
+  handOver('9.9.9', { file, mark: join(dir, 'update.json'), service: '', exit: (c) => { code = c; }, spawnFn: sp.fn, logFile: join(dir, 'agent.log') });
+  assert.equal(code, 0);
+  assert.equal(sp.calls.length, 2);
+  assert.deepEqual(sp.calls[1].args, [file, 'run']);
+  assert.equal(sp.calls[1].opts.detached, true);
+});
+
+test('the new version confirms the update with its first heartbeat; the watcher then leaves the file alone', () => {
+  const dir = handDir(), mark = join(dir, 'update.json'), file = join(dir, 'agent.mjs');
+  writeFileSync(file, 'new'); writeFileSync(file + '.prev', 'old');
+  writeFileSync(mark, JSON.stringify({ to: VERSION }));
+  assert.equal(confirmUpdate(mark, VERSION), true);
+  assert.equal(existsSync(mark), false);
+  const r = spawnSync(process.execPath, ['-e', ROLLBACK_SCRIPT, mark, file, file + '.prev', '5000', 'service', join(dir, 'agent.log')], { timeout: 10000 });
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(file, 'utf8'), 'new');
+  assert.match(readFileSync(join(dir, 'agent.log'), 'utf8'), /update confirmed/);
+});
+
+test('a new version that never sends a heartbeat is rolled back to the previous file', () => {
+  const dir = handDir(), mark = join(dir, 'update.json'), file = join(dir, 'agent.mjs');
+  writeFileSync(file, 'broken new'); writeFileSync(file + '.prev', 'previous');
+  writeFileSync(mark, JSON.stringify({ to: '9.9.9', pid: 0 }));
+  const r = spawnSync(process.execPath, ['-e', ROLLBACK_SCRIPT, mark, file, file + '.prev', '1500', 'service', join(dir, 'agent.log')], { timeout: 15000 });
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(file, 'utf8'), 'previous');
+  assert.equal(existsSync(mark), false);
+  assert.match(readFileSync(join(dir, 'agent.log'), 'utf8'), /rolling back/);
+});

@@ -1,17 +1,20 @@
 // One inline rename for tasks and features (OP #702). Same engine everywhere: the task window, the feature page and both tables.
-// Click the title (or the pencil where a click already opens something), type, Enter saves, Escape cancels.
+// Click the title or the pencil in the window (lists show no pencil, OP #784), type, Enter saves, Escape cancels.
 // The rule (trim, not empty, 120 characters) is the server's `checkTitle`, shared so the box says no before the call does.
 import { useRef, useState, type ReactNode } from 'react';
 import { checkTitle, MAX_TITLE } from '../../api/src/rename';
 import { api } from './api';
 import { Icon } from './ui/ui';
+import { titleEditableIn, type TitlePlace } from './tasktablerules';
 
 export const renameApi = {
   task: (id: number) => (title: string) => api.renameTask(id, title),
   feature: (id: number) => (title: string) => api.renameFeature(id, title),
 };
 
-export function RenameTitle({ value, what, save, children, clickToEdit, onSaved, className }: {
+export function RenameTitle({ place, value, what, save, children, clickToEdit, onSaved, className }: {
+  /** Where the title is shown; `titleEditableIn(place)` decides whether it can be renamed (OP #784). */
+  place: TitlePlace;
   value: string;
   /** Names the thing for screen readers: "OP-12" or "OP-F31". */
   what: string;
@@ -49,6 +52,7 @@ export function RenameTitle({ value, what, save, children, clickToEdit, onSaved,
     }
   };
 
+  if (!titleEditableIn(place)) return <>{children}</>;
   if (editing) {
     return (
       <span className={`rn-edit${className ? ` ${className}` : ''}`} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
