@@ -23,6 +23,10 @@ export const NEEDS_HINT: Record<NeedsGroup, string> = {
 // The stuck safety net's one button (stuck.ts, status.ts): a marked task that is not closed or parked shows "Retry",
 // which posts to /tasks/:id/retry-stuck. Label and path live here so the web app and the API agree.
 export const STUCK_ACTION = { key: 'retry_stuck', label: 'Retry', path: 'retry-stuck' } as const;
+// A task whose run is queued on a machine that has not been seen for a while (OP #771). The one label, used by the board, the feature page and the notes.
+export const machineWaitLabel = (name: string): string => `Waiting: ${name} is offline`;
+// Its one action: move this run to GitHub, without changing the project's or the feature's machine setting.
+export const RUN_ON_GITHUB_ACTION = { key: 'run_on_github', label: 'Run it on GitHub instead', path: 'run-on-github' } as const;
 export const isStuck = (t: { state: string; stuck?: { marked?: boolean } | null }): boolean => !!t.stuck?.marked && !['closed', 'backlog'].includes(t.state);
 
 // A task is never "in the Backlog": the task state `backlog` means "not started" and shows in Needs action. The FEATURE is what is

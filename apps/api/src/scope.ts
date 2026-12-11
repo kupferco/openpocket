@@ -7,7 +7,7 @@ import { idRef , missingTask } from './taskref.js';
 // must not import `db.js`, `repos/*` or `service.js` themselves; scope.test.ts
 // fails if they do. Background work (sweep, startup) and the hook receivers'
 // repo lookup are the only unscoped readers, and are named below.
-import { retryPreviewSlot, stopPreviewSlot, listMachines, addMachine, updateMachine, removeMachine, repairMachine, getProjectPlacement, setProjectPlacement, setTaskAsleep, taskLivePreview, type MachinePatch } from './machines.js';
+import { retryPreviewSlot, stopPreviewSlot, listMachines, addMachine, updateMachine, removeMachine, repairMachine, getProjectPlacement, setProjectPlacement, setProjectDefaultMachine, setTaskAsleep, taskLivePreview, type MachinePatch } from './machines.js';
 import type { AsleepChoice } from './placement.js';
 import { config } from './config.js';
 import { dismissDropped, missingSecrets, setExtraSecrets, addProject, enablePreviewLogin, enableScreenshots, setAutoDeploy, setEnhancedSecurity, setProdApproval, setPreviewKind, setAutopilot, applyAutopilotTemplate, type AddProjectInput, type ToggleSource } from './projects.js';
@@ -402,6 +402,7 @@ export function scope(userId: number, orgId?: number) {
       retryPreview: (id: number, taskId: number) => retryPreviewSlot(userId, id, taskId),
       repair: (id: number) => repairMachine(userId, id),
       placement: async (projectId: number) => { await project(projectId); return getProjectPlacement(projectId); },
+      setDefaultMachine: async (projectId: number, machineId: number | null, fallback: boolean) => { await project(projectId); return setProjectDefaultMachine(userId, projectId, machineId, fallback); },
       setPlacement: async (projectId: number, p: Parameters<typeof setProjectPlacement>[2]) => { await project(projectId); return setProjectPlacement(userId, projectId, p); },
       // Per task: wait for a sleeping machine or not, for this task only (null = the project's choice).
       setTaskAsleep: async (taskId: number, choice: AsleepChoice | null) => { await task(taskId); await setTaskAsleep(taskId, choice); },
@@ -678,6 +679,7 @@ export function scope(userId: number, orgId?: number) {
       markLive: byTask(service.markLive),
       stopDeploy: byTask(service.stopDeploy),
       retryStuck: byTask(service.retryStuck),
+      runOnGithubInstead: byTask(service.runOnGithubInstead),
       manualDone: byTask(service.manualDone),
       schemaApprovalView: byTask(service.schemaApprovalView),
       requestSchemaCode: byTask(service.requestSchemaCode),
