@@ -24,7 +24,7 @@ import { projectFeatureVerdicts } from './conflictenginewire.js';
 import { createSwr } from './swr.js';
 import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
-import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, taskInFeatureClash, fixingFeatureClash, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
 import { previewPlace, type PreviewPlace } from './previewplace.js';
 import { machineStatus, type MachineStatus } from './placement.js';
@@ -50,6 +50,8 @@ export interface FeatureTaskView {
   statusLabel: string;
   /** Waiting for the owner's decision: waiting and ready for review (taskrules `featureTaskWaitsForOwner`). */
   waitsForOwner: boolean;
+  /** OP #785: in a clash with the feature right now (taskrules `taskInFeatureClash`). */
+  clash: boolean;
 }
 /** One reader for the process: the checks of a branch head are kept for a few seconds and shared (OP #744). */
 const checksReader = createChecksReader({ runsForSha: github.runsForSha, failedJobLabel: github.failedJobLabel });
@@ -208,6 +210,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const waited = attachWaits(full, await getTasksByIds(need));
     const extras = await taskExtras(full);
     const rows = waited.map(({ plan: _plan, ...rest }) => ({ ...rest, ...(extras.get(rest.id) ?? {}) }) as Record<string, unknown>);
+    const allEvents = await listReleaseEvents(r.id);
     for (const rt of rts) {
       const t = byId.get(rt.taskId);
       if (!t) continue;
@@ -216,6 +219,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
         taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha, updatedAt: t.updatedAt, runActive: Boolean(t.runActive || t.state === 'working' || t.state === 'queued'),
         actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
         statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
+        clash: open && taskInFeatureClash({ state: rt.state, conflicts: t.conflicts, fixing: fixingFeatureClash({ state: rt.state, runActive: Boolean(t.runActive), events: allEvents.filter((e) => e.taskId === t.id), now: Date.now(), createdAt: (id) => allEvents.find((e) => e.id === id)?.createdAt ?? '' }) }),
       });
     }
     const rules = { useStaging: fs.useStaging, requireQa: fs.requireQa };
@@ -251,7 +255,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
-      events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
+      events: allEvents.map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
       next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, approvable: approval.approvable, stateText: approval.stateText, ...(nextId === 'live' && approval.approvable ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: checksShown && checksShown.state !== 'unknown' ? checksShown.state : 'none', checksUrl: checksShown?.url ?? null }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),

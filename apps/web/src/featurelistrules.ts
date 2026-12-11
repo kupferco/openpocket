@@ -152,3 +152,12 @@ export function featureStatus(f: FeatureStatusInput): FeatureStatus {
   if (featureInBacklog(f)) return { text: 'Not started', tone: 'idle' };
   return { text: f.stage ? f.stage.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Building', tone: 'idle' };
 }
+
+/** OP #785: the one rule for the clash notice on a feature page. It reads only THIS feature's tasks that are in a clash right now
+ *  (`clash` from the API, taskrules `taskInFeatureClash`), names them, and is null otherwise: nothing stored, so it never shows on another
+ *  feature and goes away on its own once the task is merged or the clash is fixed. */
+export function featureClashNotice(tasks: { ref: string; clash?: boolean }[]): string | null {
+  const refs = tasks.filter((t) => t.clash).map((t) => t.ref);
+  if (!refs.length) return null;
+  return `Not merged yet: ${refs.join(', ')} ${refs.length === 1 ? 'clashes' : 'clash'} with other work in the feature. OpenPocket is fixing the clash now; approve ${refs.length === 1 ? 'it' : 'them'} again when back to awaiting approval.`;
+}

@@ -210,6 +210,16 @@ export function approveDecision(f: Pick<TaskFeatureInfo, 'stageLabel' | 'taskSta
   if (f.taskState !== 'waiting') return { show: false, target: 'feature', label: null, line: null };
   return { show: true, target: 'feature', label: APPROVE_INTO_FEATURE_LABEL, line: approveIntoFeatureLine(f) };
 }
+/** OP #785: a task is in a clash with its feature right now: still waiting for approval and either GitHub reports conflicts or the resolver is running after a recent merge conflict. THE rule; the feature page shows nothing else. */
+export const taskInFeatureClash = (i: { state: string; conflicts?: boolean; fixing?: boolean }): boolean => i.state === 'waiting' && (i.conflicts === true || i.fixing === true);
+/** The resolver is working on a task's conflict with its feature: a merge conflict was recorded in the last hour, nothing decided since, and a run is active. */
+export function fixingFeatureClash(i: { state: string; runActive: boolean; events: { id: number; kind: string }[]; now?: number; createdAt?: (id: number) => string }): boolean {
+  if (i.state !== 'waiting' || !i.runActive) return false;
+  const last = [...i.events].sort((a, b) => b.id - a.id).find((e) => e.kind === 'merge_conflict' || e.kind === 'task_approved' || e.kind === 'task_rejected' || e.kind === 'task_put_back');
+  if (last?.kind !== 'merge_conflict') return false;
+  if (!i.createdAt || i.now === undefined) return true;
+  return i.now - Date.parse(i.createdAt(last.id)) < 3_600_000;
+}
 // The chip on the feature screen. A waiting task that is not ready yet has no "Waiting for you": it shows its own status.
 export const featureTaskWaitsForOwner = (i: { state: string; statusKey: string; previewDeploy?: string | null; checks?: string | null; conflicts?: boolean }): boolean => i.state === 'waiting' && readyForFeatureReview(i);
 

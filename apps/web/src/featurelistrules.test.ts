@@ -150,3 +150,29 @@ test('feature status: nothing started, no tasks', () => {
   assert.equal(featureStatus({ ...f({ tasksTotal: 0 }), statusTasks: [] }).text, 'No tasks yet');
   assert.equal(featureStatus({ ...f({ tasksTotal: 2, notStarted: 2 }), statusTasks: [] }).text, 'Not started');
 });
+
+test('featureClashNotice: merged-only feature shows none; a clashing task is named; nothing else is read (OP #785)', async () => {
+  const { featureClashNotice } = await import('./featurelistrules.ts');
+  const { taskInFeatureClash } = await import('../../api/src/taskrules.ts');
+  // F81: its one task is merged into it, so it is not in a clash.
+  const merged = [{ ref: 'OP-742', clash: taskInFeatureClash({ state: 'in_feature', conflicts: true, fixing: true }) }];
+  assert.equal(featureClashNotice(merged), null);
+  // A task in a clash right now: named.
+  const clashing = [{ ref: 'OP-12', clash: taskInFeatureClash({ state: 'waiting', fixing: true }) }, { ref: 'OP-13', clash: false }];
+  assert.match(featureClashNotice(clashing) ?? '', /^Not merged yet: OP-12 clashes with other work in the feature\./);
+  // Another feature's clashing task is not in this feature's list, so nothing shows here.
+  assert.equal(featureClashNotice([{ ref: 'OP-13', clash: false }]), null);
+  assert.equal(featureClashNotice([]), null);
+  assert.equal(taskInFeatureClash({ state: 'waiting' }), false);
+  assert.equal(taskInFeatureClash({ state: 'waiting', conflicts: true }), true);
+});
+
+test('fixingFeatureClash: only a recent unresolved merge conflict on a running waiting task (OP #785)', async () => {
+  const { fixingFeatureClash } = await import('../../api/src/taskrules.ts');
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const at = (id: number) => (id === 1 ? '2026-12-09T11:30:00Z' : '2026-12-09T09:00:00Z');
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }], now, createdAt: at }), true);
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }, { id: 2, kind: 'task_approved' }], now, createdAt: at }), false);
+  assert.equal(fixingFeatureClash({ state: 'waiting', runActive: true, events: [{ id: 3, kind: 'merge_conflict' }], now, createdAt: at }), false);
+  assert.equal(fixingFeatureClash({ state: 'in_feature', runActive: true, events: [{ id: 1, kind: 'merge_conflict' }], now, createdAt: at }), false);
+});
