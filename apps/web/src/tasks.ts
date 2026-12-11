@@ -73,7 +73,7 @@ export function viewOf(t: Task, now = Date.now()): View | null {
   switch (k) {
     case 'closed': case 'done': return null;
     case 'awaiting': return 'awaiting';
-    case 'backlog': return 'waiting'; // not started: Needs action
+    case 'backlog': return null; // not started (OP #775): it sits in its feature's Backlog, never in Needs action; started, it comes back
     case 'working': {
       if (t.status.waiting !== null) return 'waiting';
       // The stage comes from the activity the status already carries (status.ts), no second engine.

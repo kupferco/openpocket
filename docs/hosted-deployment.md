@@ -108,3 +108,12 @@ dry run on a copy, switch, claim with GitHub, re-sync (automatic), add the conne
 Script: `node scripts/e2e-signup.mjs https://app.openpocket.cloud` checks everything reachable without a login: landing redirect, `/healthz`, `/signup`, `/terms`, `/privacy`, `/api/firstrun` (signed out),
 the OAuth metadata, the sign-in start, the webhook refusing an unsigned body, and the guides. It exits 1 on any failure and prints the manual list for the rest.
 Checklist (a fresh GitHub account): `docs/e2e-signup-checklist.md`.
+
+## Where a user sets their own coding key and ntfy topic (OP #787)
+
+Both are on the **Profile** screen (avatar menu, Profile), under "Notifications and coding". Hosted instance only; a personal (single mode) instance keeps `NTFY_TOPIC` and its own key and shows neither field.
+
+- **ntfy topic**: every user gets a random private topic on first use. Profile shows it, lets them type their own (12 to 64 letters, digits, dashes or underscores) or draw a new random one, and says to subscribe to it in the ntfy app (tap +, enter the topic). Stored in `notify_channels.ntfy_topic` (`notifychannels.ts`).
+- **Claude API key**: pasted once, checked with Anthropic, written to the user's repositories as the Actions secret `ANTHROPIC_API_KEY` (`apikey.ts`, `routes/profilekey.ts`). Only its last four characters are kept (`user_settings.api_key_last4`); it is never logged, never in a URL and never returned. The user can replace or remove it. A Claude subscription token is refused. Coding runs of that user read the repo secret. Subscription use works another way: the user's own paired machine, logged in to Claude on that computer.
+- **Monthly free-task limit**: a user with their own key is not stopped by it (`checkStart` `ownKey`); every other limit (daily, concurrent, open tasks, backlog) still applies.
+

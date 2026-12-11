@@ -6,13 +6,13 @@ import { FEATURE_LIST_CHIPS } from './featurelistrules';
 
 export interface TableChip { key: string; label: string }
 export type ColumnKey = 'select' | 'task' | 'owner' | 'project' | 'feature' | 'stage' | 'status' | 'updated' | 'where' | 'type' | 'links'
-  | 'featureTitle' | 'progress' | 'checks';
+  | 'featureTitle' | 'progress';
 
 /** Header text and class of every column the table can show. */
 export const COLUMN_HEAD: Record<ColumnKey, { label: string; cls?: string }> = {
   select: { label: '' }, task: { label: 'Task' }, owner: { label: 'Owner', cls: 'c-own' }, project: { label: 'Project', cls: 'c-proj' }, feature: { label: 'Feature', cls: 'c-feat' }, stage: { label: 'Stage' }, status: { label: 'Status' },
   updated: { label: 'Updated' }, where: { label: 'Where' }, type: { label: 'Type', cls: 'c-type' }, links: { label: 'Links' },
-  featureTitle: { label: 'Feature' }, progress: { label: 'Progress' }, checks: { label: 'Checks', cls: 'c-checks' },
+  featureTitle: { label: 'Feature' }, progress: { label: 'Progress' },
 };
 
 /** OP #750: the Owner column sits after Project, and only when several people own things (one person: the table is as it was). */
@@ -63,12 +63,17 @@ export const rowKeyOpens = (key: string): boolean => key === 'Enter' || key === 
 /** The chip under the title shows only when the table has a Feature column (CSS hides it while the column itself is visible). */
 export const featureChipUnderTitle = (columns: ColumnKey[]): boolean => columns.includes('feature');
 
+/** OP #784: where a title can be renamed. Only inside the task or feature window (the pencil sits next to the title there);
+ *  list rows, table rows and board cards show the title only. The screens read this, none decides for itself. */
+export type TitlePlace = 'window' | 'list';
+export const titleEditableIn = (place: TitlePlace): boolean => place === 'window';
+
 /** Row types (OP #712, part 2 of plan #700). The table holds one type at a time. Each type declares its own chips, columns and squeeze
  *  order here; the chip bar, click, touch and keyboard rules above are shared and written once. */
 export type RowType = 'task' | 'feature';
 
-/** The Features list's columns (owner's answer Q8): Feature, Project, Stage, Progress, Updated, Links. */
-export const FEATURE_LIST_COLUMNS: ColumnKey[] = ['featureTitle', 'project', 'stage', 'progress', 'checks', 'updated', 'links'];
+/** The Features list's columns (owner's answer Q8): Feature, Project, Stage, Progress, Status, Updated, Links. */
+export const FEATURE_LIST_COLUMNS: ColumnKey[] = ['featureTitle', 'project', 'stage', 'progress', 'status', 'updated', 'links'];
 
 export const ROW_TYPES: Record<RowType, { chips: TableChip[]; columns: ColumnKey[]; squeeze: { low: readonly string[]; mid: readonly string[] } }> = {
   task: { chips: LIST_CHIPS, columns: listColumns({ selecting: false, showStage: false }), squeeze: SQUEEZE },
@@ -77,4 +82,4 @@ export const ROW_TYPES: Record<RowType, { chips: TableChip[]; columns: ColumnKey
 };
 
 /** A feature row as the table reads it. */
-export interface FeatureRowData { id: number; ref: string; owner?: Owner | null; title: string; projectName: string; stageLabel: string; progress: string; /** OP #744: the checks of the latest commit, null for Live features. */ checks?: { state: string; text: string; detail: string; url: string | null } | null; updatedAt: string; links?: { label: string; href: string }[] }
+export interface FeatureRowData { id: number; ref: string; owner?: Owner | null; title: string; projectName: string; stageLabel: string; progress: string; /** OP #791: the one thing that matters now, from `featureStatus` (featurelistrules.ts). */ status?: { text: string; tone: string }; updatedAt: string; links?: { label: string; href: string }[] }
