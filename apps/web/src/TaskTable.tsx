@@ -67,7 +67,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
   onOpenFeature?: (featureId: number) => void;
 }) {
   const cell = (t: Task, keys: CardChip['key'][]) => chipsOf(t, now).filter((c) => keys.includes(c.key)).map((c) => <ChipEl key={c.key} c={c} running={hasLiveRun(t, now)} />);
-  const title = titleOf ?? ((t: Task) => <RenameTitle value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>);
+  const title = titleOf ?? ((t: Task) => <RenameTitle place="list" value={t.title} what={t.ref} save={renameApi.task(t.id)}><button type="button" className="tm-tt ttitle" aria-label={`Show details for ${t.ref} ${t.title}`}>{t.title}</button></RenameTitle>);
   const chipUnder = (t: Task): ReactNode => {
     const f = featureChipUnderTitle(columns) ? featureCellOf(t) : null;
     return f ? <span className="tm-featchip">{f.label}</span> : null;
