@@ -118,6 +118,9 @@ export const config = {
   notifyEmail: process.env.NOTIFY_EMAIL,
   notifyFrom: pick(process.env.NOTIFY_FROM, file.notifyFrom) || undefined,
   // How user-facing text and the CLAUDE.md block written into apps refer to the person who runs this instance.
+  // The GitHub login (and optionally numeric id) whose first sign-in claims user 1 when a single instance is converted to multi (conversion.ts).
+  ownerGithubLogin: (process.env.OWNER_GITHUB_LOGIN ?? '').trim() || undefined,
+  ownerGithubId: Number(process.env.OWNER_GITHUB_ID) > 0 ? Number(process.env.OWNER_GITHUB_ID) : null,
   ownerName: pick(process.env.OWNER_NAME, file.ownerName, 'the owner'),
   // single (default): one implicit user, id 1, admin auth. multi: hosted, many users (later tasks).
   mode: instanceMode,

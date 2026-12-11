@@ -1,4 +1,5 @@
 import { RUN_ON_GITHUB_ACTION } from '../taskrules.js';
+import { principalFor } from '../orgs.js';
 import { memoryStatus, startMemoryRefresh } from '../projectmemorywire.js';
 import { measureLines } from '../filemeasure.js';
 import { taskExtras } from '../taskextras.js';
@@ -36,6 +37,7 @@ import { NotFound, currentUserId, scope, type Scope } from '../scope.js';
 import type { BulkOutcome } from '../service.js';
 import { unpackSession } from '../githubapp.js';
 import { freshLoginEnabled } from '../previewfresh.js';
+import { passwordLoginOpen } from '../passwordlogin.js';
 import { SESSION_COOKIE, clearCookie, cookie as ghCookie } from './githubauth.js';
 import { revokeAllTokens } from '../account.js';
 import { pgAccountStore } from '../accountstore.js';
@@ -167,7 +169,12 @@ admin.use(csrfGuard);
 const S = (res: Response) => res.locals.scope as Scope;
 const fail = (res: Response, err: unknown) => res.status(err instanceof NotFound ? 404 : err instanceof Refused ? 403 : 400).json({ error: (err as Error).message });
 
-admin.post('/login', (req, res) => {
+admin.post('/login', async (req, res) => {
+  // A converted instance (conversion.ts): after the owner claims the account with GitHub the web password login is off.
+  if (config.mode === 'multi' && !(await passwordLoginOpen().catch(() => false))) {
+    res.status(403).json({ error: 'Password sign-in is off on this instance. Sign in with GitHub.' });
+    return;
+  }
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   // The same login for everyone; a preview also accepts its test password.
   const ok = safeEqual(password, config.adminPassword) || (config.previewTestPassword !== null && safeEqual(password, config.previewTestPassword));
@@ -199,7 +206,9 @@ admin.get('/me', async (req, res) => {
   const user = (config.mode === 'multi' || freshLoginEnabled(config.environment)) && userId !== null && userId !== 1 ? await pgAccountStore.profile(userId).catch(() => null) : null;
   // A hosted (or fresh preview) user with no project yet starts at the first-run journey (/welcome).
   const needsSetup = user !== null && userId !== null && (await scope(userId).projects.list().catch(() => [1])).length === 0;
-  res.json({ signedIn: userId !== null, mode: config.mode, user: user ? { login: user.login, name: user.name } : null, needsSetup });
+  // OP #750: who "Mine" means, and whether this person owns the org (then the Owner filter starts on All).
+  const p = userId !== null ? await principalFor(userId).catch(() => null) : null;
+  res.json({ signedIn: userId !== null, mode: config.mode, user: user ? { login: user.login, name: user.name } : null, needsSetup, userId, projectOwner: !p || p.orgRole !== null });
 });
 
 // Kill switch (T15): revoke every token of one user (their connections and Claude connector tokens), pause their tasks.
@@ -432,9 +441,42 @@ admin.get('/limits', async (_req, res) => {
 
 admin.post('/limits', async (req, res) => {
   try {
-    const b = (req.body ?? {}) as { instance?: boolean; userId?: number; limits?: unknown };
+    const b = (req.body ?? {}) as { instance?: boolean; userId?: number; orgId?: number; limits?: unknown };
+    const l = S(res).limits;
+    // Raising limits for others (or the whole instance) is the instance owner's; anyone may only touch their own row.
+    if ((b.instance === true || Number.isInteger(b.userId) || Number.isInteger(b.orgId)) && !l.isOwner()) {
+      res.status(403).json({ error: 'Only the owner of this instance can change limits for others.' });
+      return;
+    }
+    if (Number.isInteger(b.orgId)) {
+      res.json({ limits: await l.overrideOrg(b.orgId!, b.limits) });
+      return;
+    }
     const target = b.instance === true ? null : Number.isInteger(b.userId) ? b.userId! : undefined;
-    res.json({ limits: await S(res).limits.override(b.limits, target) });
+    res.json({ limits: await l.override(b.limits, target) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+// Owner view (OP #727): new users, the limits, and the kill switch (new work refused while on; nothing running is stopped).
+admin.get('/owner/signups', async (req, res) => {
+  try {
+    const l = S(res).limits;
+    if (!l.isOwner()) { res.status(403).json({ error: 'Only the owner of this instance can see this.' }); return; }
+    res.json(await l.signups(Number(req.query.days) || 30));
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+admin.post('/owner/kill-switch', async (req, res) => {
+  try {
+    const l = S(res).limits;
+    if (!l.isOwner()) { res.status(403).json({ error: 'Only the owner of this instance can use the kill switch.' }); return; }
+    const b = (req.body ?? {}) as { on?: unknown; reason?: unknown };
+    if (typeof b.on !== 'boolean') { res.status(400).json({ error: 'Say on: true or on: false.' }); return; }
+    res.json({ killSwitch: await l.setKill(b.on, typeof b.reason === 'string' ? b.reason : '') });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

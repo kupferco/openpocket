@@ -15,12 +15,16 @@ export interface UserLimits {
   progressPerTask: number;
   progressKeepDays: number;
   monthlyTasks: number;
+  /** Preview versions one user keeps running on preview hosts, across all their projects. */
+  warmSlots: number;
+  /** Sign-up attempts one address may make per hour. */
+  signupsPerHour: number;
 }
 
 export const DEFAULT_LIMITS: UserLimits = {
   projects: 5,
   concurrentRuns: 2,
-  tasksPerDay: 30,
+  tasksPerDay: 20,
   backlog: 50,
   prodDeploysPerHour: 6,
   mcpPerMinute: 60,
@@ -29,11 +33,15 @@ export const DEFAULT_LIMITS: UserLimits = {
   progressPerTask: 500,
   progressKeepDays: 14,
   monthlyTasks: 100,
+  warmSlots: 2,
+  signupsPerHour: 10,
 };
 
 export const LIMIT_KEYS = Object.keys(DEFAULT_LIMITS) as (keyof UserLimits)[];
 export const INSTANCE_KEY = 'user_limits';
 export const userKey = (userId: number) => `user_limits:${userId}`;
+export const orgKey = (orgId: number) => `user_limits:org:${orgId}`;
+export const KILL_KEY = 'kill_switch';
 
 // Keeps only known keys with whole numbers of at least 1 (0 would silently block everything).
 export function cleanOverride(raw: unknown): Partial<UserLimits> {
@@ -46,10 +54,27 @@ export function cleanOverride(raw: unknown): Partial<UserLimits> {
   return out;
 }
 
-// Defaults, then the instance row, then the user's own row.
-export function resolveLimits(instance?: unknown, user?: unknown): UserLimits {
-  return { ...DEFAULT_LIMITS, ...cleanOverride(instance), ...cleanOverride(user) };
+// Defaults, then the instance row, then the org's row, then the user's own row (the most specific wins).
+export function resolveLimits(instance?: unknown, user?: unknown, org?: unknown): UserLimits {
+  return { ...DEFAULT_LIMITS, ...cleanOverride(instance), ...cleanOverride(org), ...cleanOverride(user) };
 }
+
+// The global kill switch: new work is refused while it is on, nothing already running is stopped.
+export interface KillSwitch { on: boolean; reason: string; since: string | null }
+export function parseKill(raw: unknown): KillSwitch {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return { on: o.on === true, reason: typeof o.reason === 'string' ? o.reason.slice(0, 300) : '', since: typeof o.since === 'string' ? o.since : null };
+}
+export const killMessage = (k: KillSwitch) =>
+  `New work is paused on this instance${k.reason ? `: ${k.reason}` : ''}. Nothing was started. Try again later.`;
+
+// Warm preview versions a user may still add on top of the ones their other projects already hold.
+export function warmRoom(l: UserLimits, usedElsewhere: number): number {
+  return Math.max(0, l.warmSlots - Math.max(0, usedElsewhere));
+}
+
+export const signupRateMessage = (limit: number, wait: number) =>
+  `Too many sign-up attempts from this address: the limit is ${limit} an hour. Try again in ${Math.ceil(wait / 60)} minutes.`;
 
 export const monthOf = (now: Date) => now.toISOString().slice(0, 7);
 
@@ -63,7 +88,7 @@ export interface Counts {
   monthlyTasks: number;
 }
 
-export type LimitName = 'projects' | 'concurrent_runs' | 'tasks_per_day' | 'backlog' | 'prod_deploys' | 'open_tasks' | 'brief_length' | 'monthly_cap' | 'mcp_rate';
+export type LimitName = 'kill_switch' | 'projects' | 'concurrent_runs' | 'tasks_per_day' | 'backlog' | 'prod_deploys' | 'open_tasks' | 'brief_length' | 'monthly_cap' | 'mcp_rate';
 
 export class LimitError extends Error {
   constructor(public limit: LimitName, message: string) {
@@ -119,10 +144,10 @@ export function monthlyHint(used: number, l: UserLimits): string | null {
 
 // A sliding one-minute window per user for MCP requests. In memory: each instance counts its own.
 export class RateWindow {
-  private hits = new Map<number, number[]>();
+  private hits = new Map<number | string, number[]>();
   constructor(private windowMs = 60_000) {}
   // Returns seconds to wait when over the limit (and does not count the refused call), else null.
-  take(userId: number, limit: number, now = Date.now()): number | null {
+  take(userId: number | string, limit: number, now = Date.now()): number | null {
     const recent = (this.hits.get(userId) ?? []).filter((t) => now - t < this.windowMs);
     if (recent.length >= limit) {
       this.hits.set(userId, recent);

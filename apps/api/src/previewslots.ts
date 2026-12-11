@@ -10,6 +10,7 @@ import { needsOwnDatabase } from './sharedpreview.js';
 import { previewDbUrl, queuePreviewDatabase, databaseSourceFor } from './sharedpreviewwire.js';
 import { holdForDatabase } from './sharedpreview.js';
 import { getSettings } from './repos/settings.js';
+import { warmRoomFor } from './userlimitsdb.js';
 import { decrypt, encrypt, sign } from './crypto.js';
 import { checkPreviewSecretName, sealTo, type Sealed } from './previewsecrets.js';
 import { tunnelOf } from './livepreview.js';
@@ -166,8 +167,11 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
     if (!p || !settings) continue;
     const tasks = await versionTasks(pid);
     const mine = allSlots.filter((s) => s.projectId === pid);
+    // Per-user cap (OP #727): this project's warm versions plus the user's others stay within the user's limit.
+    const room = await warmRoomFor(Number((await pool.query('SELECT user_id FROM projects WHERE id = $1', [pid])).rows[0]?.user_id), pid);
+    const projectWarm = room === null ? (settings.preview_warm_slots as number) : Math.min(settings.preview_warm_slots as number, room);
     const plan: Plan = planHost({
-      tasks, slots: mine, projectWarm: settings.preview_warm_slots as number, hostMax: m.preview_max_slots ?? 0,
+      tasks, slots: mine, projectWarm, hostMax: m.preview_max_slots ?? 0,
       usedByOtherProjects: allSlots.filter((s) => s.projectId !== pid && alive(s)).length,
       asked: mine.filter((s) => s.state !== 'warm' && s.state !== 'starting' && s.openedAt !== null && now - s.openedAt < 60_000).map((s) => s.taskId), now,
     });

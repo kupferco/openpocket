@@ -1,11 +1,11 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
-import type { ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
+import type { FeatureTaskFact, ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
 
 export interface Release {
   id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
   prNumber: number | null; headSha: string | null; stagingState: string | null; prodState: string | null;
-  targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; qaAt: string | null; createdAt: string; runsMachine: string | null; runsAgent: string | null; previewChoice: string | null;
+  targetBranch: string | null; mergeSha: string | null; deploySha: string | null; goingOutAt: string | null; goOutRequestedAt: string | null; stagingRequestedAt: string | null; stagingMergeSha: string | null; qaByUserId: number | null; createdByUserId: number | null; qaAt: string | null; createdAt: string; runsMachine: string | null; runsAgent: string | null; previewChoice: string | null;
 }
 export interface ReleaseTask { id: number; releaseId: number; taskId: number; state: ReleaseTaskState; mergeSha: string | null; mergedAt: string | null; position: number }
 export interface ReleaseEvent { id: number; releaseId: number; kind: ReleaseEventKind; taskId: number | null; actorUserId: number | null; reason: string | null; body: string | null; createdAt: string }
@@ -19,7 +19,7 @@ function rel(r: Row): Release {
   return {
     id: Number(r.id), projectId: Number(r.project_id), number: r.number, title: r.title, state: r.state, stage: r.stage, branch: r.branch,
     prNumber: r.pr_number, headSha: r.head_sha, stagingState: r.staging_state, prodState: r.prod_state, targetBranch: r.target_branch,
-    mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!, runsMachine: r.runs_machine ?? null, runsAgent: r.runs_agent ?? null, previewChoice: r.preview_choice ?? null,
+    mergeSha: r.merge_sha, deploySha: r.deploy_sha, goingOutAt: iso(r.going_out_at), goOutRequestedAt: iso(r.go_out_requested_at), stagingRequestedAt: iso(r.staging_requested_at), stagingMergeSha: r.staging_merge_sha, qaByUserId: num(r.qa_by_user_id), createdByUserId: num(r.created_by_user_id), qaAt: iso(r.qa_at), createdAt: iso(r.created_at)!, runsMachine: r.runs_machine ?? null, runsAgent: r.runs_agent ?? null, previewChoice: r.preview_choice ?? null,
   };
 }
 const rt = (r: Row): ReleaseTask => ({ id: Number(r.id), releaseId: Number(r.release_id), taskId: Number(r.task_id), state: r.state, mergeSha: r.merge_sha, mergedAt: iso(r.merged_at), position: r.position });
@@ -93,6 +93,24 @@ export async function countReleaseTasks(releaseIds: number[]): Promise<Map<numbe
       WHERE rt.release_id = ANY($1) AND t.state <> 'closed' AND t.archive_override IS DISTINCT FROM 'archived'
       GROUP BY rt.release_id`, [releaseIds]);
   for (const r of rows) out.set(Number(r.release_id), { total: Number(r.total), in: Number(r.in_feature), notStarted: Number(r.not_started) });
+  return out;
+}
+
+/** OP #778: the one "tasks of a feature": every task linked by `release_tasks` or by `tasks.release_id`, once each (`place` is null when only the second link exists). */
+export async function featureTaskFacts(releaseIds: number[], q: Q = pool): Promise<Map<number, FeatureTaskFact[]>> {
+  const out = new Map<number, FeatureTaskFact[]>();
+  if (!releaseIds.length) return out;
+  const { rows } = await q.query(
+    `SELECT x.release_id, x.place, t.state, t.archive_override FROM (
+        SELECT rt.release_id, rt.task_id, rt.state AS place FROM release_tasks rt
+        UNION ALL
+        SELECT t.release_id, t.id, NULL FROM tasks t WHERE t.release_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM release_tasks o WHERE o.task_id = t.id AND o.release_id = t.release_id)
+      ) x JOIN tasks t ON t.id = x.task_id WHERE x.release_id = ANY($1)`, [releaseIds]);
+  for (const r of rows) {
+    const id = Number(r.release_id);
+    (out.get(id) ?? out.set(id, []).get(id)!).push({ state: r.state as string, archiveOverride: (r.archive_override as string | null) ?? null, place: (r.place as ReleaseTaskState | null) ?? null });
+  }
   return out;
 }
 
