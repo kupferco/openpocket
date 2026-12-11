@@ -38,7 +38,7 @@ export function waitsOf(t: WaitSource, find: (id: number) => WaitTarget | null |
     const b = find(id);
     if (b && isLive(b)) return [];
     // A wait for "merged" is over once the pull request is in main, live or not.
-    const mergedOnly = kind === 'deps' ? (t.dependsOn ?? []).find((d) => d.taskId === id)?.criterion === 'after_merged' : !!t.afterMerged;
+    const mergedOnly = kind === 'deps' ? (t.dependsOn ?? []).find((d) => d.taskId === id)?.criterion === 'after_merged' || (t.dependsOn ?? []).find((d) => d.taskId === id)?.criterion === 'after_in_feature' : !!t.afterMerged;
     if (b && mergedOnly && isMerged(b)) return [];
     return [{ id, number: b?.number ?? id, ref: b?.ref ?? null, title: b?.title ?? '', state: b?.stage ?? 'Awaiting', mergedOnly }];
   }).sort((a, b) => rank(a.state) - rank(b.state) || a.id - b.id);
@@ -66,7 +66,7 @@ export function attachWaits<T extends WaitTask>(tasks: T[], also: WaitTask[] = [
   const byId = new Map<number, WaitTarget>();
   for (const t of [...also, ...tasks]) byId.set(t.id, { id: t.id, number: t.number, ref: (t as { ref?: string | null }).ref ?? null, title: t.title, state: t.state, prodState: t.prodState, stage: t.status.stage });
   return tasks.map((t) => {
-    const waits = waitsOf({ state: t.state, dependsOn: t.dependsOn, deployAfter: t.deployAfter?.ids, sendAfter: t.sendAfter?.ids, afterMerged: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_merged', waitReason: t.waitReason }, (id) => byId.get(id));
+    const waits = waitsOf({ state: t.state, dependsOn: t.dependsOn, deployAfter: t.deployAfter?.ids, sendAfter: t.sendAfter?.ids, afterMerged: (t.deployAfter ?? t.sendAfter)?.criterion === 'after_merged' || (t.deployAfter ?? t.sendAfter)?.criterion === 'after_in_feature', waitReason: t.waitReason }, (id) => byId.get(id));
     return { ...t, waits, waitsLine: waitsLine(waits) };
   });
 }
