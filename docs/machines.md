@@ -147,3 +147,15 @@ Not in this part: one session per feature (resume), project memory, change-sized
 On an owner's own machine, all tasks of a feature share one Claude Code session. The job carries `featureId` and `session` (`mode` resume, fresh or compact, `id`, `seed`, `header`, `keep`), decided by `featuresession.ts`; the agent only obeys: `--resume <id>` for a resume, `/compact` first for a compact, the seed in the prompt for a fresh session, one header line (task, branch, base) for a resumed one. The result reports `session { id, contextTokens, resumed }`; OpenPocket keeps it in `feature_sessions` (a cache: deleting a row costs one cold start). Size is the only reset: compact at 120,000 context tokens, a fresh session at 170,000 (settings `session_soft_tokens`, `session_hard_tokens`). A resume the CLI refuses runs once more fresh, with the seed. A feature's session is per machine; another machine, or a second task of the feature running while the first holds the session, starts fresh (the second does not write its id back). GitHub runs never resume.
 
 **Signed agent updates** (OP #724, agent 1.12.0; `docs/agent-signing.md`, `scripts/agent-sign.mjs`). The agent installs an update only with an Ed25519 signature from a key in `TRUSTED_KEYS`; the private key stays off the server. No key set up = no updates accepted.
+
+## Preview Worker and route table (OP #798, plan #781)
+
+Preview addresses go through one Cloudflare Worker on `*.<TUNNEL_DOMAIN>`, not straight to a machine's tunnel (setup and deploy: `docs/hosted-deployment.md`, "The preview Worker").
+The address of a version is always `t<n>--<code>.<domain>` (task) or `f<n>--<code>.<domain>` (feature), computed from names (`previewaddress.ts`, never from a reported URL).
+Behind it the table `preview_routes` (one row per version, written with `setRoute`, rules in `previewroute.ts`) says where it runs: a machine (its tunnel name, `runners.tunnel_hostname`) or any https origin
+(Cloud Run, Vercel). The Worker asks `GET /preview-route?host=` (signed, cached 30 s), checks the `op_preview` cookie, adds `noindex` and `frame-ancestors`, rewrites `Location` and cookie `Domain`, and shows a
+"starting" page when no target is up. It also serves the version switcher for every project, built from the same rows, so a project with only cloud previews has one too.
+
+- A machine target is fetched at its stable tunnel name with the original address in `X-Forwarded-Host`; the agent proxy reading that header instead of `Host` (and the per-address DNS and ingress going away) is plan step 4, not done yet. Until then the agent's own per-address names keep working for projects without routes.
+- The signed link from `/api/projects/:id/preview-open` goes to the Worker (key derived from `ENCRYPTION_KEY`) for a project that has routes, and to the agent's proxy as before for one that has none.
+- A hosting provider is a route target by being in `ROUTE_PROVIDERS` (machine, Cloud Run, Vercel today), the same list onboarding offers; nothing is added by hand.
