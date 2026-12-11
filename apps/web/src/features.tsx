@@ -386,7 +386,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle place="window" value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}

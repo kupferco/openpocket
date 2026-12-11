@@ -63,6 +63,11 @@ export const rowKeyOpens = (key: string): boolean => key === 'Enter' || key === 
 /** The chip under the title shows only when the table has a Feature column (CSS hides it while the column itself is visible). */
 export const featureChipUnderTitle = (columns: ColumnKey[]): boolean => columns.includes('feature');
 
+/** OP #784: where a title can be renamed. Only inside the task or feature window (the pencil sits next to the title there);
+ *  list rows, table rows and board cards show the title only. The screens read this, none decides for itself. */
+export type TitlePlace = 'window' | 'list';
+export const titleEditableIn = (place: TitlePlace): boolean => place === 'window';
+
 /** Row types (OP #712, part 2 of plan #700). The table holds one type at a time. Each type declares its own chips, columns and squeeze
  *  order here; the chip bar, click, touch and keyboard rules above are shared and written once. */
 export type RowType = 'task' | 'feature';
