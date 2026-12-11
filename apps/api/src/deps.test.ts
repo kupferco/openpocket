@@ -144,3 +144,17 @@ test('readyNow fires when a task first becomes Ready or on staging', () => {
   assert.equal(readyNow('ready', 'ready'), false);
   assert.equal(readyNow('working', 'fixing'), false);
 });
+
+test('after_in_feature is met once merged into the feature, and blocked like the others', () => {
+  const d = { taskId: 47, criterion: 'after_in_feature' as const };
+  assert.equal(checkDep(d, b({ state: 'preview_ready', statusKey: 'ready' })).kind, 'waiting');
+  assert.equal(checkDep(d, b({ state: 'preview_ready', statusKey: 'ready', inFeature: true })).kind, 'met');
+  assert.equal(checkDep(d, b({ state: 'closed' })).kind, 'blocked');
+  assert.equal(checkDep(d, b({ state: 'failed' })).kind, 'blocked');
+  assert.equal(checkDep(d, b({ archiveOverride: 'archived' })).kind, 'blocked');
+});
+
+test('blockers in the same feature default to after_in_feature, others to after_live', () => {
+  const deps = normalizeDeps([{ task_id: 1 }, { task_id: 2 }, { task_id: 3, criterion: 'after_live' }], new Set([1, 3]));
+  assert.deepEqual(deps.map((x) => x.criterion), ['after_in_feature', 'after_live', 'after_live']);
+});

@@ -139,3 +139,10 @@ test('mixed wording', () => {
   assert.equal(deployAfterLine([2, 3], 'after_live', [2]), 'Deploys after OP-3 is live and OP-2 is merged');
   assert.equal(deployAfterLine([2], 'after_live', [2]), 'Deploys after OP-2 is merged');
 });
+
+test('after_in_feature is met when merged into the feature', () => {
+  assert.equal(checkAfter(5, { id: 5, state: 'preview_ready' }, 'after_in_feature').kind, 'waiting');
+  assert.equal(checkAfter(5, { id: 5, state: 'preview_ready', inFeature: true }, 'after_in_feature').kind, 'met');
+  assert.equal(checkAfter(5, { id: 5, state: 'closed' }, 'after_in_feature').kind, 'blocked');
+  assert.equal(sendAfterLine([5], 'after_in_feature'), 'Follow-up waits for OP-5 to be merged into the feature');
+});

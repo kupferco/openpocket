@@ -42,3 +42,9 @@ test('a merged-only wait ends at merge and reads "to be merged"', () => {
   assert.equal(waitsLine(w), 'Waits for OP-501 Guides, needs you to be merged');
   assert.equal(waitsLine(waitsOf({ state: 'awaiting', dependsOn: [], deployAfter: [501], afterMerged: true }, f)), 'Approved, deploys after OP-501 Guides, needs you to be merged');
 });
+
+test('a wait for the feature merge says so', () => {
+  const t = (stage: string): WaitTarget => ({ id: 7, number: 7, ref: 'OP-7', title: 'First', state: 'preview_ready', stage }) as WaitTarget;
+  const w = waitsOf({ state: 'awaiting', dependsOn: [{ taskId: 7, criterion: 'after_in_feature' }] }, () => t('Review'));
+  assert.equal(waitsLine(w), 'Waits for OP-7 First, review to be merged into the feature');
+});
