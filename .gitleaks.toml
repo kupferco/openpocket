@@ -16,3 +16,9 @@ regexes = ['''ENCRYPTION_KEY=dGVzdC1rZXktdGVzdC1rZXktdGVzdC1rZXktMTIzNDU=''']
 description = "Fake Vercel token in the first-run test (tok_1234567890, not a real token)"
 paths = ['''apps/api/src/firstrun\.test\.ts''']
 regexes = ['''tok_1234567890''']
+
+[[allowlists]]
+description = "Sec-WebSocket-Key is a public handshake nonce (RFC 6455), never a secret"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''(?i)Sec-WebSocket-Key['"]?\s*[:=]\s*['"][A-Za-z0-9+/=]+['"]''']
