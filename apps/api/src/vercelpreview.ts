@@ -48,3 +48,8 @@ export function vercelFromDeployments(deps: Deployment[]): VercelPreview | null 
 export const pickVercel = (fromDeployments: VercelPreview | null, fromComments: VercelPreview | null): VercelPreview | null => fromDeployments ?? fromComments;
 
 export const vercelFailureNote = (v: VercelPreview): string => `The Vercel build failed${v.inspectUrl ? `: ${v.inspectUrl}` : ''}`;
+
+// One rule for which link a task shows: a Vercel link is read only for a project whose previews are on Vercel.
+// Any other project (a Cloud Run app, OpenPocket itself) may have a Vercel project that serves something else,
+// such as the public landing page, and its link would open that instead of the app the task built.
+export const readsVercelPreview = (previewKind: string | null | undefined): boolean => previewKind === 'vercel';
