@@ -25,7 +25,7 @@ import { guessPreview, labelChange, needsPreview, previewLabelFor, previewSettin
 import { classifyChange, runsSomewhere, type Classified } from './changetype.js';
 import { config } from './config.js';
 import { failureFromLog, fullLog, latestMachineRun, machineRunById, openMachineRun, pruneLogs, runLogUrl, type MachineRun } from './machinerun.js';
-import { cancelTaskJobs, markWaiting, placeRun, queueJob, recordMachine, retryable, takeLostJobs, triedMachines, hasOpenJob, queuedJobs, moveJob, releaseForStop, latestLostJob, type LostJob } from './machines.js';
+import { cancelTaskJobs, githubMachine, markWaiting, placeRun, queueJob, recordMachine, retryable, takeLostJobs, triedMachines, hasOpenJob, queuedJobs, moveJob, releaseForStop, latestLostJob, type LostJob } from './machines.js';
 import { lostPlan, machineHappened, placeName } from './machinerelease.js';
 import { possessive } from './owner.js';
 import { pool } from './db.js';
@@ -228,7 +228,7 @@ export async function pickCoder(project: Project, task: Task, op: 'start' | 'con
   });
 }
 
-async function dispatchClaudeActions(project: Project, task: Task, text: string, requestIds: number[], op: 'start' | 'continue' = 'continue', exclude: number[] = []): Promise<void> {
+async function dispatchClaudeActions(project: Project, task: Task, text: string, requestIds: number[], op: 'start' | 'continue' = 'continue', exclude: number[] = [], onGithub = false): Promise<void> {
   const coder = await pickCoder(project, task, op);
   await recordCoder(task.id, { coder: coder.coder, model: coder.model || null, note: coder.fallback ?? '' });
   if (coder.fallback && (task.coder === 'grok')) await updateTask(task.id, { lastNote: coder.fallback });
@@ -242,7 +242,10 @@ async function dispatchClaudeActions(project: Project, task: Task, text: string,
   let checks: ChecksMode = 'full';
   // Where does this run go (machines.ts, placement.ts)? A local machine takes it as a leased job; GitHub is today's dispatch.
   if (!config.isPreview) {
-    const placed = await placeRun(project.id, task.id, exclude);
+    // OP #771: "Run it on GitHub instead" skips the list for this one run; the project's and the feature's setting stay.
+    const gh = onGithub ? await githubMachine(project.id) : null;
+    if (onGithub && !gh) throw new Error('GitHub is not available as a machine for this project.');
+    const placed = gh ? ({ kind: 'machine', machine: gh } as const) : await placeRun(project.id, task.id, exclude);
     if (placed.kind === 'none') throw new Error(placed.reason);
     if (placed.kind !== 'wait' || placed.machine) model = modelFor(placed.machine);
     // OP #557: fast mode. The machine's session runs the cheap checks, or none, between rounds (never for database/workflow tasks).
@@ -5468,6 +5471,25 @@ async function finishOrphanedStop(taskId: number): Promise<boolean> {
   await finishRound(taskId, { outcome: 'stopped', detail: 'It had not started on the machine yet' });
   await startQueued(taskId);
   return true;
+}
+
+// OP #771: "Run it on GitHub instead". The queued run leaves the offline machine and goes to GitHub Actions once.
+export async function runOnGithubInstead(taskId: number): Promise<string> {
+  const task = await getTask(taskId);
+  if (!task) throw new Error(missingTask(taskId));
+  const project = await getProject(task.projectId);
+  const job = (await queuedJobs()).find((j) => j.taskId === taskId);
+  if (!project || !job) return `${task.ref} has no run waiting for a machine.`;
+  await moveJob(job.id);
+  await addRound({ taskId, kind: 'machine', brief: `Run on GitHub instead: ${task.machineOffline?.name ?? 'the machine'} was offline` });
+  try {
+    await dispatchClaudeActions(project, task, String(job.payload.brief ?? ''), (job.payload.requestIds as number[] | undefined) ?? [], job.op, [], true);
+  } catch (err) {
+    await updateTask(taskId, { runActive: false, lastNote: `Couldn't start the run on GitHub: ${(err as Error).message}`.slice(0, 200) });
+    throw err;
+  }
+  await updateTask(taskId, { waitReason: null, lastNote: 'Running on GitHub instead' });
+  return `${task.ref} is running on GitHub instead of ${task.machineOffline?.name ?? 'the machine'}.`;
 }
 
 // "Run again" on a task Stuck after its machine was lost: the same instructions, placed again from the top.

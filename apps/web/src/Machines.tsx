@@ -1,6 +1,7 @@
 import { idRef } from '../../api/src/taskref';
 import { useEffect, useState } from 'react';
 import { api, type AsleepChoice, type CurrentRun, type Machine, type Pairing, type PreviewSlot, type Placement, type Preset, type Project } from './api';
+import { DefaultMachine } from './defaultmachine';
 import { titleCase } from './tasks';
 
 const STATUS: Record<Machine['status'], string> = { online: 'Online', busy: 'Busy', asleep: 'Asleep', offline: 'Offline', disabled: 'Switched off' };
@@ -107,7 +108,7 @@ export function MachinesPage() {
       <section className="card" aria-labelledby="m-place">
         <h2 id="m-place">Where each project runs</h2>
         <p className="muted small">The same choice is in each project: Admin → Projects → General → Where tasks run.</p>
-        {projects.length === 0 ? <p className="muted">No projects yet.</p> : projects.map((p) => <PlacementRow key={p.id} project={p} />)}
+        {projects.length === 0 ? <p className="muted">No projects yet.</p> : projects.map((p) => <PlacementRow key={p.id} project={p} machines={machines} onSaved={load} />)}
       </section>
     </div>
   );
@@ -170,6 +171,7 @@ function MachineCard({ m, projects, onChange, onPair }: { m: Machine; projects: 
             <label><input type="checkbox" checked={m.allowBrowser} onChange={(e) => void set({ allowBrowser: e.target.checked })} /> A browser</label>
             <p className="muted small">Off by default. The production database is never reachable from a task.</p>
           </fieldset>
+          {m.kind === 'local_agent' && <p className="muted small" data-default-for>{m.defaultFor?.length ? `Default machine for: ${m.defaultFor.map((p) => p.name).join(', ')}` : 'Not the default machine of any project.'}</p>}
           <fieldset className="machine-allow">
             <legend>Projects this machine may see</legend>
             {projects.length === 0 && <p className="muted small">No projects yet.</p>}
@@ -291,7 +293,7 @@ function WarmSlots({ project }: { project: Project }) {
   return <label className="small">Previews kept ready for {project.name} <input type="number" min={1} max={20} aria-label={`Warm versions of ${project.name}`} value={n} onChange={(e) => { const v = Number(e.target.value); setN(v); if (Number.isInteger(v) && v >= 1 && v <= 20) void api.saveProjectSettings(project.id, { preview_warm_slots: v }); }} /></label>;
 }
 
-function PlacementRow({ project }: { project: Project }) {
+function PlacementRow({ project, machines, onSaved }: { project: Project; machines: Machine[]; onSaved: () => void }) {
   const [p, setP] = useState<Placement | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => void api.placement(project.id).then(setP, (e: Error) => setErr(e.message)), [project.id]);
@@ -308,6 +310,7 @@ function PlacementRow({ project }: { project: Project }) {
           {p.asleepChoices.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </div>
+      <DefaultMachine projectId={project.id} projectName={project.name} placement={p} machines={machines} onChange={(x) => { setP(x); onSaved(); }} />
       <p className="muted small">{p.presets.find((x) => x.id === p.preset)?.text}</p>
       {err && <p className="error" role="alert">{err}</p>}
     </div>

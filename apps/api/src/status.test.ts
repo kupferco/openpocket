@@ -467,6 +467,7 @@ test('running checks say the deploy waits when approved', () => {
 test('card chips: where, type and links only; no link, no chip', () => {
   const none = { stage: null, runsOn: null, agentLogUrl: null, actionsUrl: null, kindLabel: null, previewUrl: null, prUrl: null, reviewUrl: null, risk: null };
   assert.deepEqual(cardChips({ ...none, stage: 'coding', runsOn: 'Demo Mac', agentLogUrl: '/run-log?task=1' }).map((c) => c.label), ['Agent: Demo Mac']);
+  assert.deepEqual(cardChips({ ...none, stage: 'coding', runsOn: 'Demo Mac', runsOnWaiting: 'Waiting: Demo Mac offline' }).map((c) => c.label), ['Waiting: Demo Mac offline']);
   assert.deepEqual(cardChips({ ...none, stage: 'coding', actionsUrl: 'https://gh/run' }).map((c) => c.label), ['Agent: GitHub']);
   assert.deepEqual(cardChips({ ...none, stage: 'previewing', actionsUrl: 'https://gh/run', kindLabel: 'Preview' }).map((c) => c.label), ['GitHub', 'Preview']);
   // Stages without a run still say where the work happens: GitHub, or the machine by name.
@@ -514,4 +515,17 @@ test('OP #666: a task whose preview cannot start can be approved only after the 
   const chosen = s({ ...stuck, approveWithoutPreview: true });
   assert.equal(chosen.key, 'ready');
   assert.equal(s({ ...stuck, approveWithoutPreview: true, checks: 'failed' }).key !== 'ready', true);
+});
+
+test('a run queued on an offline machine says so and is never Coding (OP #771)', () => {
+  const short = s({ state: 'queued', runActive: true, jobOpen: true, machineOffline: { name: 'Demo Mac', long: false } });
+  assert.equal(short.key, 'awaiting');
+  assert.equal(short.reason, 'Waiting: Demo Mac is offline');
+  assert.equal(short.activity, null);
+  const long = s({ state: 'queued', runActive: true, jobOpen: true, machineOffline: { name: 'Demo Mac', long: true } });
+  assert.equal(long.key, 'blocked');
+  assert.equal(long.waiting, 'Waiting: Demo Mac is offline');
+  assert.match(long.next, /Run it on GitHub instead/);
+  // Once the machine has started it, there is no queued job on an offline machine and the task is Coding again.
+  assert.equal(s({ state: 'working', runActive: true, jobOpen: true, machineOffline: null }).key, 'working');
 });

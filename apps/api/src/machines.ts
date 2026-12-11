@@ -8,7 +8,7 @@ import { ensureOrg, orgRole } from './repos/orgs.js';
 import { can, type Role } from './permissions.js';
 import { livePreview, NO_LIVE, tunnelOf, type LivePreview, type TunnelReport } from './livepreview.js';
 import { currentRunsByMachine, type CurrentRun } from './machinerun.js';
-import { ASLEEP_CHOICES, PRESETS, machineStatus, place, type AsleepChoice, type Machine, type MachineKind, type MachineStatus, type Placement, type Preset } from './placement.js';
+import { ASLEEP_CHOICES, PRESETS, defaultToPlacement, machineStatus, place, projectDefault, type ProjectDefault, type AsleepChoice, type Machine, type MachineKind, type MachineStatus, type Placement, type Preset } from './placement.js';
 import { SILENT_MS, START_SLACK_MS, judgeBeat, orphanedAtStop, type ReleaseWhy } from './machinerelease.js';
 import { isRunModel, type RunModel } from './models.js';
 import { assignmentFor, isHeld, recordOpens, recordSlots, retrySlot, slotsOf, stopSlot, type PreviewAssignment } from './previewslots.js';
@@ -66,6 +66,8 @@ export interface MachineView {
   lastRestart: { bootAt: string | null; agentStartedAt: string | null; service: string | null } | null;
   // What runs on it now, with links to the tasks and their live logs (OP #528).
   currentRuns: CurrentRun[];
+  /** OP #774: the projects that use this machine as their default. */
+  defaultFor: { id: number; name: string }[];
 }
 
 interface Row {
@@ -106,7 +108,7 @@ const toView = (r: Row, now: number, runs: CurrentRun[] = [], slots: MachineView
   model: isRunModel(r.model) ? r.model : null,
   allowedProjects: (r.allowed_projects ?? []).map(Number), servesPreviews: !!r.serves_previews, previewProjects: (r.preview_projects ?? []).map(Number), previewMaxSlots: clampHostSlots(r.preview_max_slots), slots: slotSettings({ perProject: r.slots_per_project ?? undefined, diskGb: r.slot_disk_gb ?? undefined, idleDays: r.slot_idle_days ?? undefined }), warm: parseWarmReport(r.load?.warm), previewSlots: slots, previewAddresses: addresses, ownerUserId: r.owner_user_id ? Number(r.owner_user_id) : null, ownerName: r.owner_name,
   paired: r.kind === 'github_actions' || !!r.credential_hash, lastSeenAt: r.last_seen_at?.toISOString() ?? null, agentVersion: r.agent_version, load: r.load, tunnel: tunnelOf(r.load), awake: awakeOf(r.load), power: powerOf(r.load), lastRestart: restartOf(r.load),
-  currentRuns: runs,
+  currentRuns: runs, defaultFor: [],
 });
 
 // The org's GitHub machine always exists: made here on first look.
@@ -133,10 +135,23 @@ async function requireManage(userId: number): Promise<number> {
 export async function listMachines(userId: number, now = Date.now()): Promise<MachineView[]> {
   const { orgId } = await actor(userId);
   const runs = await currentRunsByMachine(orgId);
+  const defaults = await defaultsByMachine(orgId, now);
   return Promise.all((await orgMachines(orgId)).map(async (r) => {
     const slots = r.serves_previews ? await slotView(Number(r.id)) : [];
-    return toView(r, now, runs.get(Number(r.id)) ?? [], slots, r.serves_previews ? await addressesOf((r.preview_projects ?? []).map(Number)) : []);
+    return { ...toView(r, now, runs.get(Number(r.id)) ?? [], slots, r.serves_previews ? await addressesOf((r.preview_projects ?? []).map(Number)) : []), defaultFor: defaults.get(Number(r.id)) ?? [] };
   }));
+}
+
+// Which projects have each own machine as their default (OP #774).
+async function defaultsByMachine(orgId: number, now: number): Promise<Map<number, { id: number; name: string }[]>> {
+  const out = new Map<number, { id: number; name: string }[]>();
+  const { rows } = await pool.query<{ id: string; name: string; placement_preset: Preset; placement_list: string[] | null }>('SELECT id, name, placement_preset, placement_list FROM projects WHERE org_id = $1 ORDER BY id', [orgId]);
+  const machines = (await orgMachines(orgId)).map((r) => toMachine(r));
+  for (const p of rows) {
+    const d = projectDefault({ preset: p.placement_preset, list: p.placement_list ? p.placement_list.map(Number) : null, machines, projectId: Number(p.id), now });
+    if (d.machineId !== null) out.set(d.machineId, [...(out.get(d.machineId) ?? []), { id: Number(p.id), name: p.name }]);
+  }
+  return out;
 }
 
 async function slotView(machineId: number): Promise<MachineView['previewSlots']> {
@@ -310,12 +325,29 @@ export async function removeMachine(userId: number, id: number): Promise<void> {
 
 // ---- project placement settings -------------------------------------------------------------------------------
 
-export interface ProjectPlacement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: typeof PRESETS; asleepChoices: typeof ASLEEP_CHOICES }
+export interface ProjectPlacement { preset: Preset; list: number[] | null; asleep: AsleepChoice; presets: typeof PRESETS; asleepChoices: typeof ASLEEP_CHOICES; /** OP #774: the project's default machine and whether GitHub is the fallback. */ default: ProjectDefault & { label: string } }
 
 export async function getProjectPlacement(projectId: number): Promise<ProjectPlacement> {
   const { rows } = await pool.query<{ placement_preset: Preset; placement_list: string[] | null; asleep_choice: AsleepChoice }>('SELECT placement_preset, placement_list, asleep_choice FROM projects WHERE id = $1', [projectId]);
   const r = rows[0];
-  return { preset: r?.placement_preset ?? 'always_github', list: r?.placement_list ? r.placement_list.map(Number) : null, asleep: r?.asleep_choice ?? 'wait_then_fall', presets: PRESETS, asleepChoices: ASLEEP_CHOICES };
+  const preset = r?.placement_preset ?? 'always_github';
+  const list = r?.placement_list ? r.placement_list.map(Number) : null;
+  const machines = await loadMachines(projectId).catch(() => [] as Machine[]);
+  const def = projectDefault({ preset, list, machines, projectId, now: Date.now() });
+  const label = machines.find((m) => m.id === def.machineId)?.name ?? 'GitHub';
+  return { preset, list, asleep: r?.asleep_choice ?? 'wait_then_fall', presets: PRESETS, asleepChoices: ASLEEP_CHOICES, default: { ...def, label } };
+}
+
+/** OP #774: pick the project's default machine (null = GitHub) and whether GitHub is the fallback; written as the existing preset and list. */
+export async function setProjectDefaultMachine(userId: number, projectId: number, machineId: number | null, fallback: boolean): Promise<ProjectPlacement> {
+  await requireManage(userId);
+  const machines = await loadMachines(projectId);
+  if (machineId !== null) {
+    const m = machines.find((x) => x.id === machineId);
+    if (!m || m.kind !== 'local_agent' || m.disabled || !m.allowedProjects.includes(projectId)) throw new Error('That machine may not run this project. Allow it on the Machines page first.');
+  }
+  const github = machines.find((m) => m.kind === 'github_actions' && !m.disabled)?.id ?? null;
+  return setProjectPlacement(userId, projectId, defaultToPlacement(machineId, fallback, github));
 }
 
 export async function setProjectPlacement(userId: number, projectId: number, p: { preset?: Preset; list?: number[] | null; asleep?: AsleepChoice }): Promise<ProjectPlacement> {
@@ -351,6 +383,11 @@ export async function loadMachines(projectId: number): Promise<Machine[]> {
 }
 
 // Where does this run go? Real instances only: preview and staging copies never reach real machines.
+// The built-in GitHub machine of a project's org, for a run that must go there whatever the list says (OP #771).
+export async function githubMachine(projectId: number): Promise<Machine | null> {
+  return (await loadMachines(projectId)).find((m) => m.kind === 'github_actions' && !m.disabled) ?? null;
+}
+
 export async function placeRun(projectId: number, taskId: number, exclude: number[] = [], now = Date.now()): Promise<Placement> {
   const pp = await getProjectPlacement(projectId);
   const t = await pool.query<{ asleep_choice: AsleepChoice | null; machine_wait_since: Date | null }>('SELECT asleep_choice, machine_wait_since FROM tasks WHERE id = $1', [taskId]);

@@ -920,6 +920,7 @@ function TaskActions({ task, onDone }: { task: Task; onDone: (message: string) =
       if (reason !== null) void run(async () => (await api.archiveTask(task.id, reason)).text);
     },
     manual_done: () => ask(`Have you done the manual step for ${ref}? Anything that stopped because of it starts again by itself.`, () => api.manualDone(task.id)),
+    run_on_github: () => void run(async () => (await api.runOnGithub(task.id)).text),
     retry_stuck: () => void run(async () => (await api.retryStuck(task.id)).text),
     rerun_preview: () => void run(async () => (await api.rerunPreview(task.id)).text),
     start_now: () => ask(`Start ${ref} now, without waiting for ${depsLabel(task.dependsOn ?? [])}?`, () => api.startNow(task.id)),
