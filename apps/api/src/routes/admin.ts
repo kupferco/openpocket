@@ -1,3 +1,4 @@
+import { RUN_ON_GITHUB_ACTION } from '../taskrules.js';
 import { principalFor } from '../orgs.js';
 import { profileKeyRoutes } from './profilekey.js';
 import { memoryStatus, startMemoryRefresh } from '../projectmemorywire.js';
@@ -521,6 +522,11 @@ admin.put('/projects/:id/placement', async (req, res) => {
   const b = placementBody.safeParse(req.body ?? {});
   if (!b.success) return void res.status(400).json({ error: 'Bad placement' });
   try { res.json(await S(res).machines.setPlacement(Number(req.params.id), b.data)); } catch (err) { machineErr(res, err); }
+});
+admin.put('/projects/:id/default-machine', async (req, res) => {
+  const b = z.object({ machineId: z.number().int().nullable(), fallback: z.boolean() }).safeParse(req.body ?? {});
+  if (!b.success) return void res.status(400).json({ error: 'Bad default machine' });
+  try { res.json(await S(res).machines.setDefaultMachine(Number(req.params.id), b.data.machineId, b.data.fallback)); } catch (err) { machineErr(res, err); }
 });
 admin.put('/tasks/:id/asleep', async (req, res) => {
   const v = (req.body as { choice?: unknown })?.choice;
@@ -1078,6 +1084,7 @@ admin.post('/tasks/:id/stop', act(async (id, _body, sc) => {
 admin.post('/tasks/:id/archive', act(async (id, body, sc) => ({ text: await sc.svc.archiveTask(id, typeof body.reason === 'string' ? body.reason : null) })));
 admin.post('/tasks/:id/unarchive', act(async (id, _body, sc) => ({ text: await sc.svc.unarchiveTask(id) })));
 
+admin.post(`/tasks/:id/${RUN_ON_GITHUB_ACTION.path}`, act(async (id, _body, sc) => ({ text: await sc.svc.runOnGithubInstead(id) })));
 admin.post('/tasks/:id/rerun-preview', act(async (id, _body, sc) => ({ text: await sc.svc.rerunPreview(id) })));
 // The task's preview switch (OP #534): { preview: true | false | null }, null = back to the guess.
 admin.post('/tasks/:id/rename', act(async (id, body, sc) => ({ text: await sc.svc.renameTask(id, body.title) })));
