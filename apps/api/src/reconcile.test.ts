@@ -111,3 +111,36 @@ test('OP #742: a new feature branch (no task in it) or one with a task still wai
   const waiting = featureReconcile({ ...base, tasks: [{ taskId: 1, ref: 'OP-1', state: 'in_feature', mergedIntoFeature: null }, { taskId: 2, ref: 'OP-2', state: 'waiting', mergedIntoFeature: null }] });
   assert.ok(!waiting.some((x) => x.kind === 'contained'));
 });
+
+// ---- OP #804: tasks follow GitHub -------------------------------------------------------------------------------------
+import { taskReconcile } from './reconcile.js';
+const stored = { state: 'pr_open', checks: 'running', checksDetail: null, conflicts: false };
+const open = { state: 'open' as const, merged: false };
+
+test('a task whose run finished and passed leaves Checking', () => {
+  const d = taskReconcile(stored, { pr: open, checks: 'passed', checksDetail: null, conflicts: false });
+  assert.equal(d.checks, 'passed');
+  assert.equal(d.changed, true);
+});
+test('a failed run shows the failing checks', () => {
+  const d = taskReconcile(stored, { pr: open, checks: 'failed', checksDetail: 'unit', conflicts: false });
+  assert.deepEqual([d.checks, d.checksDetail], ['failed', 'unit']);
+});
+test('a merged pull request moves the stage; a closed one too', () => {
+  assert.equal(taskReconcile(stored, { pr: { state: 'closed', merged: true }, checks: 'unread', checksDetail: null, conflicts: null }).stageChanged, 'merged');
+  assert.equal(taskReconcile(stored, { pr: { state: 'closed', merged: false }, checks: 'unread', checksDetail: null, conflicts: null }).stageChanged, 'closed');
+  assert.equal(taskReconcile({ ...stored, state: 'merged' }, { pr: { state: 'closed', merged: true }, checks: 'unread', checksDetail: null, conflicts: null }).changed, false);
+});
+test('unreadable GitHub keeps the last state', () => {
+  assert.equal(taskReconcile(stored, { pr: null, checks: 'unread', checksDetail: null, conflicts: null }).changed, false);
+  const d = taskReconcile({ ...stored, conflicts: true }, { pr: open, checks: 'unread', checksDetail: null, conflicts: null });
+  assert.deepEqual([d.checks, d.conflicts, d.changed], ['running', true, false]);
+});
+test('a stale conflict flag clears when GitHub says mergeable', () => {
+  const d = taskReconcile({ ...stored, checks: 'passed', conflicts: true }, { pr: open, checks: 'passed', checksDetail: null, conflicts: false });
+  assert.equal(d.conflicts, false);
+  assert.equal(d.changed, true);
+});
+test('no runs at all is nothing to wait for', () => {
+  assert.equal(taskReconcile(stored, { pr: open, checks: 'none', checksDetail: null, conflicts: false }).checks, null);
+});
