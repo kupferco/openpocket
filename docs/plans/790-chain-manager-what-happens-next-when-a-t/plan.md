@@ -7,6 +7,17 @@
 
 Planning only. No app code is changed by this document.
 
+## Owner decisions
+
+These answers (9 Dec 2026, see the answers under Open questions) override the assumptions and any text below that says otherwise:
+
+- No UI work now. The board stays exactly as it is: a waiting task just says "Waiting". Showing chains is a later task.
+- No on/off switch. The chain manager is a framework feature that is simply there: you configure rules ("this task goes after that one, on this rule") and it runs them. No `chains_auto` setting, no per-feature switch.
+- One new file, `chains.ts`, that uses the existing lifecycle code without changing it. Other code asks the manager what happens next.
+- Completely decoupled from the production train (off by default, OP #648, ignored here; the owner thinks it should be deleted, a separate matter) and from autopilot. Autopilot may use chains; the manager knows nothing about it.
+- Who may approve what (agents included) is out of scope.
+- Build in few, big tasks, all in the one existing feature.
+
 ## Summary
 
 Today "what runs next" is decided in about a dozen places. Some are central (one event, one handler), most are loops in the sweep or calls buried inside the function that finishes something. This plan proposes one **chain table** (`chains.ts`, pure data: "when X happens, do Y, then Z") read by one function (the **chain manager**), with one database row per step so a step never runs twice and never stops silently, and with every open chain shown on the board. Every existing chain moves into the table, one by one. The first thing built on it is the owner's case: approving a feature to production when `main` clashes with it creates the "bring main into the feature" task by itself, approves it into the feature when its checks pass, and carries on with the deploy.
@@ -77,7 +88,7 @@ One file, `chains.ts`, pure data plus a type check, like `lifecycle.ts`:
 'task.clash'    -> [ 'send_back_to_fix', 'wait_checks', 'approve_again_if_owner_had' ]
 ```
 
-A **step** is a named function with one input (the event, the previous step's result) and one output: `done`, `wait` (not yet, look again) or `stop` (with a plain reason). Steps are small and reuse today's code (`checkAwaitingTask` and the others become steps; the claims stay). The table says order and conditions (`only if settings.chain_auto`), never code. A test fails if a step name in the table has no function, or a function is used by no entry, and a second test greps for the old direct calls (`deps.taskApproved`, `releaseDependentsOf` called outside the manager) like `gates.test.ts` does.
+A **step** is a named function with one input (the event, the previous step's result) and one output: `done`, `wait` (not yet, look again) or `stop` (with a plain reason). Steps are small and reuse today's code (`checkAwaitingTask` and the others become steps; the claims stay). The table says order and conditions never code. A test fails if a step name in the table has no function, or a function is used by no entry, and a second test greps for the old direct calls (`deps.taskApproved`, `releaseDependentsOf` called outside the manager) like `gates.test.ts` does.
 
 ### 2.4 How a step is recorded (never twice, never silent)
 
@@ -85,15 +96,7 @@ One new table `chain_steps` (additive, `IF NOT EXISTS`): `id, chain_id, event_ki
 
 ### 2.5 When a step fails
 
-Stop, and tell the owner in plain words, once (`announce`, existing notification rules). The step is `stopped` with a `reason` ("Checks failed on OP-750", "The conflict cannot keep both sides: a.ts"), the chain shows as stopped on the board, and the subject (task or feature) is left where it is, never in a half state. A button on the chain, "Run it again" (re-run the failed step) or "Cancel the chain". Hiccups (GitHub unreachable, run cancelled) follow the existing rule of one quiet retry before stopping. Special cases are not special: the owner-only steps (`::openpocket-manual::`) are a `stop` with the owner's step text.
-
-### 2.6 How it is shown
-
-On the board, a chain is a line on the card of its subject, in the existing Status column: "Chain: bring main into the feature (2 of 4): waiting for checks". Stopped chains are in Needs action with the reason. The feature page and the task window get a "Chain" block in History and in the right panel. No new screens in the first slice.
-
-### 2.7 Switching it off
-
-Per project, one setting `chains_auto` (default on after the soak, the first slice off by default) in the existing settings table (`settings.ts`): off means steps that create or approve things become `stop` with "Needs you" and the owner does them by hand, as today. A feature can opt out on its page (one switch, stored per feature). Org locks work like the other settings.
+Stop, and tell the owner in plain words, once (`announce`, existing notification rules). The step is `stopped` with a `reason` ("Checks failed on OP-750", "The conflict cannot keep both sides: a.ts"), the chain shows as stopped on the board, and the subject (task or feature) is left where it is, never in a half state. Hiccups (GitHub unreachable, run cancelled) follow the existing rule of one quiet retry before stopping. Special cases are not special: the owner-only steps (`::openpocket-manual::`) are a `stop` with the owner's step text.
 
 ## 3. The first use: approve a feature to production while main clashes
 
@@ -103,11 +106,11 @@ Through the manager:
 
 1. Owner taps Next. `feature.approved` -> steps: check the feature's checks, try the plain merge of `main` into the feature branch (as today).
 2. Clean merge: carry on, checks run once on the merged head, the feature goes out (unchanged).
-3. Conflict: the event `feature.clash` fires. Steps: **create the task** "Bring main into feature OP-F31" (a normal task in that feature, on its own branch, brief: merge main, resolve keeping both sides, run the checks); **wait for its checks** (`task.ready`); **approve it into the feature** with the agent member (same limits as autopilot, never on the never-bypass list, `neverauto.ts` files stop the chain); **resume the deploy** (`feature.approved` again, the owner's earlier approval is kept as the `resume_deploy` idea, cleared by new commits).
+3. Conflict: the event `feature.clash` fires. Steps: **create the task** "Bring main into feature OP-F31" (a normal task in that feature, on its own branch, brief: merge main, resolve keeping both sides, run the checks); **wait for its checks** (`task.ready`); **approve it into the feature** when its checks pass (a conflict on files in `neverauto.ts` stops the chain); **resume the deploy** (`feature.approved` again, the owner's earlier approval is kept as the `resume_deploy` idea, cleared by new commits).
 4. It **stops and tells the owner** when the fix cannot keep both sides (a file on the never-mechanical list, or the session says so), when checks fail, or when the second attempt would be needed (one try only in the first slice).
-5. Every step is on the feature page as a chain with its state; the task it created is an ordinary task, visible, with the chain badge.
+5. Every step is recorded in `chain_steps` and History; the task it created is an ordinary task. The board is unchanged (a waiting task says "Waiting").
 
-Everything uses existing code: `bringIn`, `sendBackConflict`, `approveIntoFeature`, `goOut`, the autopilot agent member.
+Everything uses existing code: `bringIn`, `sendBackConflict`, `approveIntoFeature`, `goOut`.
 
 ## 4. Overlaps with other plans (raised as questions)
 
@@ -121,61 +124,60 @@ Everything uses existing code: `bringIn`, `sendBackConflict`, `approveIntoFeatur
 1. Foundation: `chains.ts`, `chain_steps` table, `runChains`, the step runner, the sweep net, tests; the event intake calls it. No chain moves yet; one unused demo entry in tests.
 2. Move the existing chains in: awaiting / deploy after / send after / scheduled / file hold (1 to 6) and "approve into feature releases waiters" (7), with the table as the only caller; the old direct calls and the old sweep loops are removed (tests grep for them).
 3. First use: clash on going out creates the "bring main into the feature" task, approves it, resumes the deploy; stops and tells the owner on a never-both-sides conflict or failing checks.
-4. Show it: chain line on cards, "Chain" block on the feature page and task window, Needs action for stopped chains, Run again / Cancel (visual, after 3).
-5. Later, one at a time if the owner wants: clash fix for single tasks (8, 9, 13), the prod train (12), autopilot (15).
+4. Later, one at a time if the owner wants: showing chains on the board, clash fix for single tasks (8, 9, 13).
 
 ## Open questions
 ### Q1. Which existing chains should move into the table first?
 Context: moving all of them at once is a large change; moving the wrong ones first leaves two systems side by side.
 Assumed: First the awaiting family (dependencies, deploy after, send after, scheduled, file hold) and approve-into-feature, then the feature clash as the first new use; the train and autopilot stay as they are.
 Type: technical
-Answer: _open_
+Answer: The waiting types first (dependencies, deploy after, send after, scheduled, file hold, approve-into-feature release), then the feature clash as the first new use. The production train is off by default (OP #648) and is ignored; autopilot stays as it is.
 
 ### Q2. When a step fails, should it retry once or stop at once?
 Context: a hiccup (GitHub unreachable) is common; a real failure (checks red, a conflict that cannot keep both sides) is not helped by a retry.
 Assumed: Retry once quietly only for hiccups (GitHub unreachable, cancelled run); stop at once for real failures and tell the owner.
 Type: technical
-Answer: _open_
+Answer: Yes. Retry once quietly for hiccups only (GitHub unreachable, cancelled run); stop at once for real failures and tell the owner.
 
 ### Q3. How should a chain be shown on the board?
 Context: the simplest is a text line on the card of the task or feature plus a block in History; a separate "Chains" tab would be a new concept.
 Assumed: A line on the card and the feature page ("Chain: bring main into the feature, step 2 of 4"), stopped chains in Needs action; no new tab.
 Type: business
-Answer: _open_
+Answer: No UI work now. Keep the board exactly as it is: a waiting task just says "Waiting". Showing chains is a later task.
 
 ### Q4. How is it switched off, and what is the default?
 Context: steps that create and approve tasks by themselves act without a tap; you may want to keep control per project or per feature.
 Assumed: One project setting `chains_auto` plus a switch on each feature; off for the first slice, on by default after a soak; when off, the chain stops at the step and asks you.
 Type: business
-Answer: _open_
+Answer: No on/off. The chain manager is a framework feature that is simply there: you configure rules ("this task goes after that one, on this rule") and it runs them. No `chains_auto` setting and no per-feature switch.
 
 ### Q5. Should the chain table live next to the lifecycle rules of plan #366?
 Context: `lifecycle.ts` says which state follows which event; the chain table says what to start next. Two tables for one idea can drift.
 Assumed: A separate `chains.ts` that imports `lifecycle.ts` for event names and states, with one shared test that every event appears in both; no merged file.
 Type: technical
-Answer: _open_
+Answer: Yes, one new file, `chains.ts`, that uses the existing lifecycle code without changing it. Other code asks the manager what happens next.
 
 ### Q6. Do the prod train (plan #645) and autopilot move into the manager later, or stay separate?
 Context: both have their own state machine and counters; forcing them in early adds risk to the deploy path.
 Assumed: Stay separate for now; the manager only starts a deploy (`feature.approved`, `deploy_after`) and listens to `deploy.finished`.
 Type: technical
-Answer: _open_
+Answer: The chain manager is completely decoupled from the train and from autopilot. Autopilot may use chains, but the manager knows nothing about it. The owner also thinks the train should be deleted (separate matter, not part of this plan).
 
 ### Q7. For the first use, may the agent approve the "bring main into the feature" task by itself?
 Context: it is a merge into a feature branch without a human tap. It would use the agent member with the same limits as autopilot, and stop on files on the never-mechanical list.
 Assumed: Yes, only when the feature's owner already approved the feature to production, and never for the never-bypass files; otherwise it stops and asks.
 Type: business
-Answer: _open_
+Answer: Out of scope. The chain manager is separate from autopilot and from the conflict manager; who may approve what is not decided here.
 
 ### Q8. Should a chain also tell the owner of a task that is waiting when the task it waits for is closed or failed?
 Context: today the waiting task gets "could not start", but the person who closed the other task hears nothing about what it blocked.
 Assumed: Yes, one plain line in the notification of the close: "OP-n was waiting for this; it is now blocked."
 Type: business
-Answer: _open_
+Answer: Yes, one notice through the existing notification route, only when a waiting task is released or can no longer run.
 
 ## Suggested tasks
 
-1. Chain manager foundation: `chains.ts` table, `chain_steps` table, `runChains` and the step runner, the sweep net, the event intake calls it, tests (no behaviour change).
-2. Move the awaiting chains into the table: dependencies, deploy after, send after, scheduled tasks, file holds and approve-into-feature release, old direct calls and sweep loops removed, guard tests (after 1).
-3. First use, clash when a feature goes to production: create the "bring main into the feature" task, approve it into the feature, resume the deploy, stop and tell the owner on a never-both-sides conflict or failing checks (after 2).
-4. Show chains on the board: chain line on cards, Chain block on the feature page and task window, stopped chains in Needs action, Run again and Cancel, `chains_auto` switches (visual, after 3).
+All in the one existing feature. No UI, no on/off switch.
+
+1. Chain manager foundation and the waiting types: `chains.ts` table (uses `lifecycle.ts` without changing it), `chain_steps` table, `runChains` and the step runner, one retry for hiccups only, the sweep net, the event intake calls it; move dependencies, deploy after, send after, scheduled tasks, file holds and approve-into-feature release into the table, old direct calls and sweep loops removed, guard tests. One notice through the existing route when a waiting task is released or can no longer run. The board stays as it is.
+2. First use, clash when a feature goes to production: create the "bring main into the feature" task, approve it into the feature when its checks pass, resume the deploy; stop and tell the owner on a never-both-sides conflict or failing checks (after 1).
