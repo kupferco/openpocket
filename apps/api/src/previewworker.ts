@@ -60,6 +60,7 @@ export async function handle(req: Request, env: WorkerEnv, deps: WorkerDeps): Pr
   if (ck) headers.set('cookie', ck); else headers.delete('cookie');
   headers.set('X-Forwarded-Host', host); // a machine's proxy routes by this; a Cloud Run or Vercel origin ignores it
   headers.set('X-Forwarded-Proto', 'https');
+  for (const [k, v] of Object.entries(a.headers ?? {})) headers.set(k, v); // the target's own gate (Vercel deployment protection bypass)
   const r = await deps.fetch(new Request(upstream.toString(), { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body, redirect: 'manual' }));
   if ((r as Response & { webSocket?: unknown }).webSocket) return r; // hot-reload socket: handed through untouched
 

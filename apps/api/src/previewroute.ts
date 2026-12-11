@@ -6,9 +6,26 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { fixedHost, parseHost, versionHost } from './previewaddress.js';
 
 export const ROUTE_CACHE_SECONDS = 30;
-// A hosting provider becomes a route target by being listed here, which is the same list onboarding offers. No manual adding of hosts.
-export const ROUTE_PROVIDERS = ['machine', 'cloudrun', 'vercel'] as const;
-export type RouteProvider = (typeof ROUTE_PROVIDERS)[number];
+// A hosting provider becomes a route target by being listed here, which is the same list onboarding offers (OP #799). No manual adding of hosts:
+// a reported preview address is matched to its provider by `hostPattern`, and `needsBypass` says it gates previews (Vercel deployment protection).
+export const PROVIDERS = {
+  machine: { hostPattern: null, needsBypass: false },
+  cloudrun: { hostPattern: /\.run\.app$/i, needsBypass: false },
+  vercel: { hostPattern: /\.vercel\.app$/i, needsBypass: true },
+} as const satisfies Record<string, { hostPattern: RegExp | null; needsBypass: boolean }>;
+export type RouteProvider = keyof typeof PROVIDERS;
+export const ROUTE_PROVIDERS = Object.keys(PROVIDERS) as RouteProvider[];
+// Which provider a reported preview address belongs to. Null: not a known provider, the reported link stays as it is.
+export function providerOfUrl(url: string | null | undefined): RouteProvider | null {
+  const origin = cleanOrigin(url);
+  if (!origin) return null;
+  const h = new URL(origin).hostname;
+  return ROUTE_PROVIDERS.find((p) => PROVIDERS[p].hostPattern?.test(h)) ?? null;
+}
+// Vercel deployment protection: the Worker sends the project's bypass secret, which OpenPocket derives (never stored) and sets once on the Vercel project.
+export const VERCEL_BYPASS_HEADER = 'x-vercel-protection-bypass';
+export const vercelBypassSecret = (master: string, projectId: number): string => createHmac('sha256', master).update(`openpocket:vercel-bypass:v1:${projectId}`).digest('hex').slice(0, 32);
+export const targetHeaders = (provider: RouteProvider, secret: string | null): Record<string, string> => (PROVIDERS[provider].needsBypass && secret ? { [VERCEL_BYPASS_HEADER]: secret } : {});
 export const providerKind = (p: RouteProvider): 'machine' | 'url' => (p === 'machine' ? 'machine' : 'url');
 
 export interface RouteRow {
@@ -21,12 +38,13 @@ export interface RouteRow {
   targetUrl: string | null; // url: the https origin
   up: boolean;
   title?: string | null;
+  headers?: Record<string, string>; // sent to the target (Vercel bypass)
 }
 export const routeHost = (label: string, number: number, domain: string): string => versionHost(label, number, domain);
 
 export type Target = { kind: 'machine'; host: string } | { kind: 'url'; origin: string };
 export type RouteAnswer =
-  | { status: 'ok'; host: string; projectId: number; target: Target; label: string; number: number }
+  | { status: 'ok'; host: string; projectId: number; target: Target; headers?: Record<string, string>; label: string; number: number }
   | { status: 'starting'; host: string; projectId: number; label: string; number: number }
   | { status: 'switcher'; host: string; projectId: number; label: string; versions: { host: string; label: string; number: number; title: string; up: boolean }[] }
   | { status: 'unknown' };
@@ -61,7 +79,7 @@ export function resolveRoute(hostHeader: string | undefined, domain: string, row
   const row = mine.find((r) => r.number === m.number);
   if (!row) return { status: 'unknown' };
   const target = row.up ? targetOf(row) : null;
-  return target ? { status: 'ok', host: row.host, projectId: row.projectId, target, label: m.label, number: m.number } : { status: 'starting', host: row.host, projectId: row.projectId, label: m.label, number: m.number };
+  return target ? { status: 'ok', host: row.host, projectId: row.projectId, target, ...(row.headers && Object.keys(row.headers).length ? { headers: row.headers } : {}), label: m.label, number: m.number } : { status: 'starting', host: row.host, projectId: row.projectId, label: m.label, number: m.number };
 }
 const FEATURE_BASE = 100_000_000;
 export const versionName = (n: number): string => (n > FEATURE_BASE ? `Feature ${n - FEATURE_BASE}` : `Task ${n}`);

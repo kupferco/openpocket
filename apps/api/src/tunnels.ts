@@ -4,7 +4,6 @@
 import { randomBytes } from 'node:crypto';
 import { config } from './config.js';
 import { pool } from './db.js';
-import { dnsNames, ingressFor } from './previewaddress.js';
 
 export const PROXY_PORT = 47821;
 const API = 'https://api.cloudflare.com/client/v4';
@@ -41,24 +40,18 @@ export async function ensureTunnel(machineId: number, f: Fetch = fetch): Promise
   return { mode: 'named', hostname, token };
 }
 
-// ---- the preview host's fixed addresses (OP #552, plan #475 phase 3) ----
-// A preview host's tunnel carries one wildcard ingress for the whole preview domain (the agent proxy routes by hostname) and one
-// proxied DNS name per address: the project's fixed address and each listed version. Idempotent: names that exist are left alone.
-export async function ensurePreviewRoutes(machineId: number, projects: { label: string; versions: number[] }[], f: Fetch = fetch): Promise<{ domain: string; names: string[] } | null> {
-  if (!tunnelsConfigured()) return null;
-  const { accountId, zoneId, domain } = config.cloudflare;
-  const cur = (await pool.query<{ tunnel_id: string | null; preview_ingress: boolean }>('SELECT tunnel_id, preview_ingress FROM runners WHERE id = $1', [machineId])).rows[0];
-  if (!cur?.tunnel_id) return null;
-  if (!cur.preview_ingress) {
-    // The wildcard replaces the machine's single-name rule: its own `m<n>-...` address is covered by it.
-    await cf(f, 'PUT', `/accounts/${accountId}/cfd_tunnel/${cur.tunnel_id}/configurations`, { config: { ingress: ingressFor(domain, PROXY_PORT) } });
-    await pool.query('UPDATE runners SET preview_ingress = TRUE WHERE id = $1', [machineId]);
+// ---- the preview host's stable internal name (OP #799, plan #781 step 4) ----
+// A machine is reached by the preview Worker through its one stable tunnel name (`m<id>-...`, made in ensureTunnel). There is no DNS record
+// and no tunnel ingress per address any more: the addresses are one wildcard to the Worker, and a route row says which machine serves a version.
+// Tunnels that still carry the older wildcard ingress are put back to the single-name rule once. Idempotent.
+export async function ensureMachineIngress(machineId: number, f: Fetch = fetch): Promise<boolean> {
+  if (!tunnelsConfigured()) return false;
+  const { accountId } = config.cloudflare;
+  const cur = (await pool.query<{ tunnel_id: string | null; tunnel_hostname: string | null; preview_ingress: boolean }>('SELECT tunnel_id, tunnel_hostname, preview_ingress FROM runners WHERE id = $1', [machineId])).rows[0];
+  if (!cur?.tunnel_id || !cur.tunnel_hostname) return false;
+  if (cur.preview_ingress) {
+    await cf(f, 'PUT', `/accounts/${accountId}/cfd_tunnel/${cur.tunnel_id}/configurations`, { config: { ingress: [{ hostname: cur.tunnel_hostname, service: `http://localhost:${PROXY_PORT}` }, { service: 'http_status:404' }] } });
+    await pool.query('UPDATE runners SET preview_ingress = FALSE WHERE id = $1', [machineId]);
   }
-  const names = dnsNames({ domain, projects });
-  for (const name of names) {
-    const found = await cf<{ id: string }[]>(f, 'GET', `/zones/${zoneId}/dns_records?type=CNAME&name=${encodeURIComponent(name)}`);
-    if (found.length) continue;
-    await cf(f, 'POST', `/zones/${zoneId}/dns_records`, { type: 'CNAME', name, content: `${cur.tunnel_id}.cfargotunnel.com`, proxied: true });
-  }
-  return { domain, names };
+  return true;
 }

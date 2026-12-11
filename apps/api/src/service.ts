@@ -38,6 +38,8 @@ import { settleProd } from './sweep.js';
 import { CLOSED_UNMERGED_REASON, shouldAutoArchiveClosed, DEPLOY_NOT_STARTED, archiveBlocker, markLiveBlocker, closeBlocker, mergedNotLive, MERGED_NOT_LIVE, noPreview, spoken } from './status.js';
 import { cadRules } from './cad.js';
 import { screenshotBriefRules, wantsScreenshotRules } from './screenshots.js';
+import { routeForReport } from './previewroutewire.js';
+import { vercelBypassFor } from './vercelbypass.js';
 import { pickVercel, readsVercelPreview, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
 import { changedFileLinks, fallbackLines, firebaseChannelUrl } from './previewlink.js';
 import * as github from './github.js';
@@ -3784,7 +3786,8 @@ export async function setPreviewChoice(taskId: number, choice: boolean | null): 
   return `${task.ref} ${text}. ${what}`;
 }
 
-export async function previewReady(task: Task, url: string, sha?: string | null): Promise<void> {
+export async function previewReady(task: Task, urlIn: string, sha?: string | null): Promise<void> {
+  let url = urlIn;
   const project = (await getProject(task.projectId))!;
   // OP #534: which commit this preview shows. The report's sha, else the PR's head now (the newest push cancels older previews).
   const builtFrom = sha ?? (task.branch && !config.isPreview ? await github.headSha(repoOf(project), task.branch).catch(() => null) : null) ?? task.headSha;
@@ -3795,6 +3798,9 @@ export async function previewReady(task: Task, url: string, sha?: string | null)
   // Nothing to look at in the preview (docs, repo or workflow changes only): say review, not preview.
   const review = task.codeChanged === false || task.changeType === 'repo' || task.changeType === 'pipeline';
   const rev = Date.now().toString(36);
+  // OP #799: the report fills the version's route target; the task's link is the fixed address (the same through a toggle). Without the preview domain, or for an address of no known provider, the reported link stays.
+  const reported = url;
+  url = (await routeForReport(task, reported, { vercelBypass: vercelBypassFor })) ?? reported;
   await updateTask(task.id, { state: task.state === 'stopped' ? undefined : 'preview_ready', previewUrl: url, linkRev: rev, lastNote: 'Preview deployed', notifiedAt: new Date(), ...(builtFrom ? { previewSha: builtFrom } : {}) });
   await noteLatestWork(task.id, { previewUrl: url });
   // The preview is up: read the checks again now, so the stage never stays on Checking after the work is done.

@@ -94,3 +94,18 @@ test('OP #798 the Workers free plan alerts at 60 percent of the daily cap, never
   assert.match(workerUsageAlert(60_000) ?? '', /60%/);
   assert.match(workerUsageAlert(100_000) ?? '', /paid/);
 });
+
+test('OP #799: a reported address finds its provider by the registry, Vercel gets the bypass header', async () => {
+  const { providerOfUrl, targetHeaders, vercelBypassSecret, VERCEL_BYPASS_HEADER, resolveRoute: rr } = await import('./previewroute.js');
+  assert.equal(providerOfUrl('https://viber-preview-12-abc.a.run.app'), 'cloudrun');
+  assert.equal(providerOfUrl('https://app-git-feat-x-team.vercel.app/x'), 'vercel');
+  assert.equal(providerOfUrl('https://example.com'), null);
+  assert.equal(providerOfUrl('http://x.vercel.app'), null);
+  const s = vercelBypassSecret('master', 7);
+  assert.equal(s.length, 32);
+  assert.notEqual(s, vercelBypassSecret('master', 8));
+  assert.deepEqual(targetHeaders('vercel', s), { [VERCEL_BYPASS_HEADER]: s });
+  assert.deepEqual(targetHeaders('cloudrun', s), {});
+  const a = rr('t5--op.p.example.com', 'p.example.com', [{ host: 't5--op.p.example.com', projectId: 1, label: 'op', number: 5, provider: 'vercel', machineHost: null, targetUrl: 'https://a.vercel.app', up: true, headers: targetHeaders('vercel', s) }]);
+  assert.equal(a.status === 'ok' && a.headers?.[VERCEL_BYPASS_HEADER], s);
+});

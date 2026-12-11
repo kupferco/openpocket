@@ -1,5 +1,7 @@
 // OP #763: where each task's preview lives, read from the owner's choice and the machine that serves the project, and the one
 // switch (cloud / machine). The decision is `previewPlace`; the words are in taskrules. Nothing is created in the cloud for a local preview.
+import { moveRoute } from './previewroutewire.js';
+import { hostFor } from './previewslots.js';
 import { previewPlace, cloudStep, type PreviewPlace } from './previewplace.js';
 import { hostState } from './fastmodewire.js';
 import { getTask, updateTask, type Task } from './repos/tasks.js';
@@ -44,6 +46,9 @@ export async function setTaskPreviewPlace(taskId: number, choice: unknown): Prom
     return service.requestGithubPreview(task.id);
   }
   if (step === 'delete') {
+    // OP #799: the link stays; only the route goes back to the machine (a database write, no deploy).
+    const host = await hostFor(task.projectId).catch(() => null);
+    if (host) await moveRoute(task, 'machine', { runnerId: host.machineId }).catch((e: Error) => console.error(`route of task ${task.id}`, e.message));
     await addRound({ taskId: task.id, kind: 'machine', brief: 'Preview moved back to the machine; the cloud preview is deleted', outcome: 'done' });
     return service.dropGithubPreview(task.id);
   }
