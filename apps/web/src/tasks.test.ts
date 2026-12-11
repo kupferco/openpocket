@@ -712,3 +712,11 @@ test('approveOutcome: a conflict result is not merged; the row reads Fixing a co
   const plain = { ...t, feature: { ...feature, fixingConflict: false } } as Task;
   assert.equal(stageName(plain, now), 'Coding');
 });
+
+test('a task waiting long for an offline machine offers "Run it on GitHub instead" (OP #771)', () => {
+  const waiting = task('blocked', { state: 'queued', machineOffline: { name: 'Demo Mac', long: true } });
+  assert.equal(actionsFor(waiting)[0], 'run_on_github');
+  assert.equal(ACTION_LABEL.run_on_github, 'Run it on GitHub instead');
+  const brief = task('awaiting', { state: 'queued', machineOffline: { name: 'Demo Mac', long: false } });
+  assert.ok(!actionsFor(brief).includes('run_on_github'));
+});
