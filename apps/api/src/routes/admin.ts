@@ -34,6 +34,7 @@ import { SETTING_DEFS } from '../settings.js';
 import { pushStagingSync, readStagingStatus, syncStagingNow } from '../stagingsync.js';
 import { sketchCards } from '../sketchboard.js';
 import { sendBackText } from '../sendback.js';
+import { reconcileOnOpen } from '../reconcileopen.js';
 import { NotFound, currentUserId, scope, type Scope } from '../scope.js';
 import type { BulkOutcome } from '../service.js';
 import { unpackSession } from '../githubapp.js';
@@ -1016,6 +1017,21 @@ admin.get('/tasks', async (req, res) => {
   const out = [];
   for (const { plan: _plan, ...rest } of attachWaits(tasks)) out.push({ ...rest, ...(extras.get(rest.id) ?? {}) });
   res.json(out);
+});
+
+// OP #804: the page that is open asks for the items it shows to be read from GitHub (bounded wait, minimum gap per item).
+// Only items the person may see are read; the page then loads the list again.
+admin.post('/reconcile', async (req, res) => {
+  try {
+    const sc = S(res);
+    const b = (req.body ?? {}) as { taskIds?: unknown; featureIds?: unknown };
+    const nums = (v: unknown): number[] => (Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 60) : []);
+    const taskIds: number[] = [];
+    for (const id of nums(b.taskIds)) if (await sc.tasks.get(id).catch(() => null)) taskIds.push(id);
+    const featureIds: number[] = [];
+    for (const id of nums(b.featureIds)) if (await sc.features.get(id).then(() => true).catch(() => false)) featureIds.push(id);
+    res.json(await reconcileOnOpen({ taskIds, featureIds }));
+  } catch (err) { fail(res, err); }
 });
 
 // The Sketches area: open and kept sketches as thumbnail cards. Not tasks: no number, no notifications.

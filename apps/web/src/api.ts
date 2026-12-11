@@ -564,6 +564,7 @@ export const api = {
   rotateNotifyTopic: () => call<NotifyChannels>('/notify-channels/rotate', { method: 'POST' }),
   saveNotifyChannels: (p: { email?: string | null; whatsapp?: string | null; enhancedSecurity?: boolean }) => call<NotifyChannels>('/notify-channels', { method: 'PUT', body: JSON.stringify(p) }),
   notifyTest: () => call('/notify-test', { method: 'POST' }),
+  reconcile: (items: { taskIds?: number[]; featureIds?: number[] }) => call<{ read: number; changed: number; timedOut: boolean }>('/reconcile', { method: 'POST', body: JSON.stringify(items) }),
   tasks: async () => { const list = await call<Task[]>('/tasks'); for (const t of list) rememberRef(t.id, t.ref); return list; },
   resolveRef: (ref: string) => call<{ taskId: number; ref: string | null }>(`/refs/${encodeURIComponent(ref)}`),
   resolveFeatureRef: (ref: string) => call<{ featureId: number; ref: string }>(`/feature-refs/${encodeURIComponent(ref)}`),
