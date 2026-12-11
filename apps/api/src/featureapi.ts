@@ -12,9 +12,9 @@ import { taskExtras } from './taskextras.js';
 import { loadOwners, taskOwnerId } from './repos/owners.js';
 import { mayActOnOwned, OWNER_DENIED, type Owner } from './owners.js';
 import { attachWaits } from './waits.js';
-import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
+import { getRelease, getReleaseTask, updateRelease, addReleaseEvent, deleteRelease, removeTaskFromRelease, listReleaseEvents, listReleaseTasks, releaseTaskPlaces, countReleaseTasks, listReleases, releaseOfTask, type Release } from './repos/releases.js';
 import { setSettings } from './repos/settings.js';
-import { getProjectPlacement, loadMachines } from './machines.js';
+import { loadMachines } from './machines.js';
 import { AGENTS, DEFAULT_AGENT, DEFAULT_MACHINE, agentOf, checkRunsWith, runsWithLock } from './featureruns.js';
 import * as engine from './releaseengine.js';
 import { realDeps } from './releasewire.js';
@@ -24,10 +24,10 @@ import { projectFeatureVerdicts } from './conflictenginewire.js';
 import { createSwr } from './swr.js';
 import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
-import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, taskInFeatureClash, fixingFeatureClash, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
 import { previewPlace, type PreviewPlace } from './previewplace.js';
-import { effectiveMachine, machineStatus, type MachineStatus } from './placement.js';
+import { machineStatus, type MachineStatus } from './placement.js';
 import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
 import { PREVIEW_ON_LABEL } from './previewrule.js';
 import { config } from './config.js';
@@ -50,6 +50,8 @@ export interface FeatureTaskView {
   statusLabel: string;
   /** Waiting for the owner's decision: waiting and ready for review (taskrules `featureTaskWaitsForOwner`). */
   waitsForOwner: boolean;
+  /** OP #785: in a clash with the feature right now (taskrules `taskInFeatureClash`). */
+  clash: boolean;
 }
 /** One reader for the process: the checks of a branch head are kept for a few seconds and shared (OP #744). */
 const checksReader = createChecksReader({ runsForSha: github.runsForSha, failedJobLabel: github.failedJobLabel });
@@ -70,11 +72,11 @@ export interface FeatureView {
   prUrl: string | null;
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
   checks?: FeatureChecksView | null;
+  /** OP #791: what the Status column reads, for open features only (one batched read per project). */
+  statusTasks?: { ref: string; place: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string; activityKey: string | null; waiting: string | null; checks: string | null; conflicts: boolean; previewDeploy: string | null }[];
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
-  /** OP #774: true when the feature has no choice of its own and follows the project default; `machineLabel` is then the default's name. */
-  inherited: boolean;
   machines: { key: string; label: string; sub: string; available: boolean; status?: string }[];
   /** OP #763: where the feature preview lives (machine or cloud), what to say about it and whether to offer the cloud. */
   previewPlace: PreviewPlace;
@@ -142,13 +144,6 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return o;
   };
 
-  // The project's default machine, read once per project for this request (OP #774).
-  const defaults = new Map<number, Promise<{ key: string }>>();
-  const projectDefaultOf = (projectId: number): Promise<{ key: string }> => {
-    if (!defaults.has(projectId)) defaults.set(projectId, getProjectPlacement(projectId).then((p) => p.default, () => ({ key: DEFAULT_MACHINE })));
-    return defaults.get(projectId)!;
-  };
-
   const view = async (r: Release, projectName: string, code: string | null, repo: { repoOwner: string; repoName: string }, counts?: { total: number; in: number; notStarted: number }): Promise<FeatureView> => {
     const { repoOwner, repoName } = repo;
     const c = counts ?? (await countReleaseTasks([r.id])).get(r.id) ?? { total: 0, in: 0, notStarted: 0 };
@@ -156,7 +151,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     return {
       id: r.id, number: r.number, ref: featureRef(code, r.number), projectId: r.projectId, projectName, title: r.title, state: r.state, stage: r.stage, stageLabel: STAGE_WORDS[r.stage]?.label ?? r.stage,
       tasksIn: c.in, tasksTotal: c.total, notStarted: c.notStarted, going: r.state === 'going_out', prodState: r.prodState, createdAt: r.createdAt,
-      runsMachine: effectiveMachine(r.runsMachine, await projectDefaultOf(r.projectId)).key, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
+      runsMachine: r.runsMachine ?? DEFAULT_MACHINE, runsAgent: r.runsAgent ?? DEFAULT_AGENT, owner,
       prUrl: featurePrUrl({ repoOwner, repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }),
     };
   };
@@ -168,12 +163,11 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       { key: 'github', label: 'GitHub', sub: 'Built on GitHub Actions', available: true },
       { key: 'cloud', label: 'Cloud', sub: 'OpenPocket cloud agent, not connected yet', available: false },
     ];
-    const def = await projectDefaultOf(r.projectId);
-    const { key: machine, inherited } = effectiveMachine(r.runsMachine, def);
+    const machine = r.runsMachine ?? DEFAULT_MACHINE;
     const agent = agentOf(r.runsAgent);
     const chosen = machines.find((m) => m.key === machine);
     const place = previewPlace({ choice: r.previewChoice === 'cloud' || r.previewChoice === 'machine' ? r.previewChoice : null, machineKey: machine, machineLabel: chosen?.label ?? 'GitHub', machineStatus: (chosen?.status as MachineStatus | undefined) ?? null });
-    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', inherited, agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
+    return { previewPlace: place, machine, agent: agent.id, machineLabel: chosen?.label ?? 'GitHub', agentLabel: agent.label, machines, agents: AGENTS.map((a) => ({ id: a.id, label: a.label, connected: a.connected })), locked: runsWithLock(tasks) };
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
@@ -187,10 +181,10 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       const shown = active[0] ?? [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
       // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
       const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
-      const jobLabel = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
-      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: jobLabel ? `${jobLabel}.` : null };
+      const failLabel = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
+      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: failLabel ? `${failLabel}.` : null };
     };
-    return factsCache.peek(`${project.id}@${sha}`, load).value ?? { runUrl: null, pending: [], failure: null }; // never waits on GitHub
+    return factsCache.peek(`${project.id}@${sha}@${r.prodState}`, load).value ?? { runUrl: null, pending: [], failure: null }; // never waits on GitHub
   };
   /** The checks of a feature's branch head (OP #740, #744): cached, and a page waits for GitHub at most CHECKS_WAIT_MS. */
   const branchChecks = async (r: Release, project: Project): Promise<FeatureChecksView | null> =>
@@ -216,6 +210,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const waited = attachWaits(full, await getTasksByIds(need));
     const extras = await taskExtras(full);
     const rows = waited.map(({ plan: _plan, ...rest }) => ({ ...rest, ...(extras.get(rest.id) ?? {}) }) as Record<string, unknown>);
+    const allEvents = await listReleaseEvents(r.id);
     for (const rt of rts) {
       const t = byId.get(rt.taskId);
       if (!t) continue;
@@ -224,6 +219,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
         taskId: t.id, ref: t.ref, title: t.title, state: rt.state, kind: t.kind ?? null, mergeSha: rt.mergeSha, updatedAt: t.updatedAt, runActive: Boolean(t.runActive || t.state === 'working' || t.state === 'queued'),
         actions: featureTaskActions({ featureOpen: open, state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
         statusLabel: t.status.label, waitsForOwner: featureTaskWaitsForOwner({ state: rt.state, statusKey: t.status.key, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }),
+        clash: open && taskInFeatureClash({ state: rt.state, conflicts: t.conflicts, fixing: fixingFeatureClash({ state: rt.state, runActive: Boolean(t.runActive), events: allEvents.filter((e) => e.taskId === t.id), now: Date.now(), createdAt: (id) => allEvents.find((e) => e.id === id)?.createdAt ?? '' }) }),
       });
     }
     const rules = { useStaging: fs.useStaging, requireQa: fs.requireQa };
@@ -259,7 +255,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       rules: { ...rules, checksMode: fs.checksMode },
       path: ids.map((s, i) => ({ id: s, label: STAGE_WORDS[s]?.label ?? s, note: stageNote(s, rules), current: i === at, done: i < at })),
       tasks, rows,
-      events: (await listReleaseEvents(r.id)).map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
+      events: allEvents.map((e) => ({ id: e.id, kind: e.kind, taskId: e.taskId, actorUserId: e.actorUserId, reason: e.reason, body: e.body, createdAt: e.createdAt })),
       next: r.state === 'open' && nextId ? { label: nextLabel(nextId, rules), held, approvable: approval.approvable, stateText: approval.stateText, ...(nextId === 'live' && approval.approvable ? { button: approveButton({ label: nextLabel(nextId, rules), held, checks: checksShown && checksShown.state !== 'unknown' ? checksShown.state : 'none', checksUrl: checksShown?.url ?? null }) } : {}) } : null,
       canBack: false, // Back needs staging (part 2): from Building there is nothing earlier.
       canRevert: r.state === 'live' || (r.state === 'going_out' && r.prodState === 'live'),
@@ -299,7 +295,14 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       for (const p of projects) {
         const rs = await listReleases(p.id);
         const counts = await countReleaseTasks(rs.map((r) => r.id)); // one grouped query per project, not one per feature
-        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p) })));
+        const openIds = rs.filter((r) => r.state === 'open' || r.state === 'going_out').map((r) => r.id);
+        const places = await releaseTaskPlaces(openIds);
+        const taskById = new Map((await getTasksByIds([...new Set([...places.values()].flat().map((x) => x.taskId))])).map((t) => [t.id, t]));
+        const taskFacts = (id: number): FeatureView["statusTasks"] => (places.get(id) ?? []).flatMap((x) => {
+          const t = taskById.get(x.taskId);
+          return t ? [{ ref: t.ref, place: x.state, statusKey: t.status.key, activityKey: t.status.activity?.key ?? null, waiting: t.status.waiting, checks: t.checks ?? null, conflicts: Boolean(t.conflicts), previewDeploy: t.previewDeploy ?? null }] : [];
+        });
+        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p), statusTasks: taskFacts(r.id) })));
         out.push(...rows);
       }
       return out;

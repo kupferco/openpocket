@@ -369,7 +369,7 @@ test('board: a live run or running checks are the only In progress', () => {
   assert.equal(boardGroup(s({ state: 'working', runActive: true })), 'In progress');
   assert.equal(boardGroup(s({ state: 'pr_open', checks: 'running' })), 'In progress');
   assert.equal(boardGroup(s({ state: 'awaiting' })), 'Awaiting');
-  assert.equal(boardGroup(s({ state: 'backlog' })), 'Needs action');
+  assert.equal(boardGroup(s({ state: 'backlog' })), 'Backlog');
   assert.equal(boardGroup(s({ state: 'prod_queued' })), 'Going live');
 });
 
@@ -391,10 +391,10 @@ test('set and forget: an automatic wait is Awaiting with its reason, never Needs
   assert.equal(boardGroup(s({ state: 'failed' })), 'Needs action');
 });
 
-test('a parked task is in Needs action and shows its reason', () => {
+test('a parked task is in the Backlog and shows its reason', () => {
   const st = taskStatus({ state: 'backlog', parked: true, backlogReason: 'wait for the real shop' } as Parameters<typeof taskStatus>[0]);
   assert.equal(st.key, 'backlog');
-  assert.equal(boardGroup(st), 'Needs action');
+  assert.equal(boardGroup(st), 'Backlog');
   assert.match(st.reason ?? '', /wait for the real shop/);
 });
 
