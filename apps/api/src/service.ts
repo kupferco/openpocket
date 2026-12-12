@@ -38,9 +38,12 @@ import { settleProd } from './sweep.js';
 import { CLOSED_UNMERGED_REASON, shouldAutoArchiveClosed, DEPLOY_NOT_STARTED, archiveBlocker, markLiveBlocker, closeBlocker, mergedNotLive, MERGED_NOT_LIVE, noPreview, spoken } from './status.js';
 import { cadRules } from './cad.js';
 import { screenshotBriefRules, wantsScreenshotRules } from './screenshots.js';
+import { routeForReport } from './previewroutewire.js';
+import { vercelBypassFor } from './vercelbypass.js';
 import { pickVercel, readsVercelPreview, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
 import { changedFileLinks, fallbackLines, firebaseChannelUrl } from './previewlink.js';
 import * as github from './github.js';
+import { taskReconcile } from './reconcile.js';
 import { checksValue, checksChanged, mayReadChecks, STALE_CHECKS_MS, recheckAfterPreview } from './checkstate.js';
 import { promote as promoteFlow } from './promote.js';
 import { PRODUCTION_BRANCH } from './vercelapi.js';
@@ -1381,14 +1384,22 @@ export async function reconcileChecks(taskId: number): Promise<'failed' | 'runni
   const repo = repoOf(project);
   // By branch, then by the stored PR number: the same lookup the rest of the task uses.
   const pr = await github.findTaskPull(repo, task.branch, task.prNumber);
-  if (!pr || pr.state !== 'open') return 'skipped';
-  const ci = await github.readChecks(repo, pr.headSha);
-  if (!ci) return 'skipped'; // GitHub did not answer: the stored value stands
-  const checks = checksValue(ci);
-  const next = { checks, detail: ci.failed.join(', ') || null, deploy: ci.deploy ?? null };
-  if (checksChanged(task, next)) {
-    await updateTask(task.id, { checks, checksDetail: next.detail, previewDeploy: next.deploy });
-    console.log(`task ${task.id}: checks ${task.checks ?? 'none'} -> ${checks ?? 'none'} (read from GitHub for ${pr.headSha.slice(0, 7)})`);
+  if (!pr) return 'skipped';
+  // OP #804: one pure rule (reconcile.ts) says what GitHub's pull request, checks and mergeable flag mean for the stored row.
+  const open = pr.state === 'open';
+  const ci = open ? await github.readChecks(repo, pr.headSha) : null; // null: GitHub did not answer, the stored value stands
+  const conflictsRead = open ? await github.hasConflicts(repo, pr.number).catch(() => null) : null;
+  const derived = taskReconcile(
+    { state: task.state, checks: task.checks, checksDetail: task.checksDetail, conflicts: task.conflicts },
+    { pr: { state: pr.state, merged: pr.merged }, checks: !open ? 'unread' : ci ? (checksValue(ci) ?? 'none') : 'unread', checksDetail: ci?.failed.join(', ') || null, conflicts: conflictsRead },
+  );
+  if (derived.stageChanged) { await refresh(task.id); return 'skipped'; } // merged or closed on GitHub: the full refresh moves the stage
+  if (!ci) return 'skipped';
+  const checks = derived.checks;
+  const next = { checks, detail: derived.checksDetail, deploy: ci.deploy ?? null };
+  if (checksChanged(task, next) || derived.conflicts !== task.conflicts) {
+    await updateTask(task.id, { checks, checksDetail: next.detail, previewDeploy: next.deploy, conflicts: derived.conflicts });
+    console.log(`task ${task.id}: checks ${task.checks ?? 'none'} -> ${checks ?? 'none'}, conflicts ${task.conflicts} -> ${derived.conflicts} (read from GitHub for ${pr.headSha.slice(0, 7)})`);
   }
   const now = (await getTask(task.id))!;
   await noteFailure(now, project, now.conflicts);
@@ -3775,7 +3786,8 @@ export async function setPreviewChoice(taskId: number, choice: boolean | null): 
   return `${task.ref} ${text}. ${what}`;
 }
 
-export async function previewReady(task: Task, url: string, sha?: string | null): Promise<void> {
+export async function previewReady(task: Task, urlIn: string, sha?: string | null): Promise<void> {
+  let url = urlIn;
   const project = (await getProject(task.projectId))!;
   // OP #534: which commit this preview shows. The report's sha, else the PR's head now (the newest push cancels older previews).
   const builtFrom = sha ?? (task.branch && !config.isPreview ? await github.headSha(repoOf(project), task.branch).catch(() => null) : null) ?? task.headSha;
@@ -3786,6 +3798,9 @@ export async function previewReady(task: Task, url: string, sha?: string | null)
   // Nothing to look at in the preview (docs, repo or workflow changes only): say review, not preview.
   const review = task.codeChanged === false || task.changeType === 'repo' || task.changeType === 'pipeline';
   const rev = Date.now().toString(36);
+  // OP #799: the report fills the version's route target; the task's link is the fixed address (the same through a toggle). Without the preview domain, or for an address of no known provider, the reported link stays.
+  const reported = url;
+  url = (await routeForReport(task, reported, { vercelBypass: vercelBypassFor })) ?? reported;
   await updateTask(task.id, { state: task.state === 'stopped' ? undefined : 'preview_ready', previewUrl: url, linkRev: rev, lastNote: 'Preview deployed', notifiedAt: new Date(), ...(builtFrom ? { previewSha: builtFrom } : {}) });
   await noteLatestWork(task.id, { previewUrl: url });
   // The preview is up: read the checks again now, so the stage never stays on Checking after the work is done.

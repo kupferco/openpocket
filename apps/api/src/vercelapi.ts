@@ -96,6 +96,11 @@ export class VercelApi {
     return n;
   }
 
+  /** Deployment protection (OP #799): sets the project's "Protection Bypass for Automation" secret, so the preview Worker can open protected previews. */
+  async setProtectionBypass(projectId: string, secret: string): Promise<void> {
+    await this.call('PATCH', `/v1/projects/${encodeURIComponent(projectId)}/protection-bypass`, {}, { revoke: false, generate: { secret } });
+  }
+
   /** Removes a Preview variable scoped to one git branch (and only that one). Already gone is fine. */
   async deleteBranchEnv(projectId: string, key: string, gitBranch: string): Promise<number> {
     const hits = (await this.listEnv(projectId)).filter((e) => e.key === key && e.gitBranch === gitBranch && e.target.includes('preview'));

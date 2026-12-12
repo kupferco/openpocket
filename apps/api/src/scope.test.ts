@@ -85,6 +85,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'GET /projects/:id/settings': ['projects.get', 'projects.settings'], 'PUT /projects/:id/settings': ['projects.get', 'projects.queuedForProdCount', 'projects.setSettings'],
   'DELETE /projects/:id': ['projects.remove'],
   'GET /tasks': ['tasks.list'],
+  'POST /reconcile': ['tasks.get', 'features.get'],
   'GET /sketches': ['sketches.list'], // sketchCards filters on the scope's userId, same rule as sketches.list
   'POST /sketches/:id/keep': ['sketches.keep'],
   'POST /sketches/:id/make-real': ['sketches.makeReal'],

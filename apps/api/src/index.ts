@@ -60,7 +60,7 @@ import { syncActionsRuns } from './actionsusage.js';
 import { pgJobStore, registerHandler, runDueJobs } from './jobstore.js';
 import { mcpBlocked, signupBlocked } from './userlimitsdb.js';
 import { previewRouteRoutes } from './routes/previewroute.js';
-import { checkWorkerUsage } from './previewroutewire.js';
+import { checkWorkerUsage, rewriteStoredLinks } from './previewroutewire.js';
 import { healthReport, markSweepDone, sendHealthAlert } from './healthwire.js';
 import { currentUserId } from './scope.js';
 
@@ -255,6 +255,8 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
 await startPurge();
 if (!config.isPreview) {
   await ensureTrainJobs().catch((err: unknown) => console.error('prod train jobs check failed', err));
+  // OP #799: open tasks' stored run.app / vercel.app links move to the fixed address once (idempotent).
+  await rewriteStoredLinks().catch((err: unknown) => console.error('preview link rewrite failed', err));
   await healFeatureMergedTasks().catch((err: unknown) => console.error('merged-into-feature correction at start failed', err));
   await reconcileFeatures().catch((err: unknown) => console.error('feature reconcile at start failed', err));
   // One-off cleanup of existing closed tasks, then kept up by the sweep job.
