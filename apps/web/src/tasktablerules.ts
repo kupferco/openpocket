@@ -82,4 +82,4 @@ export const ROW_TYPES: Record<RowType, { chips: TableChip[]; columns: ColumnKey
 };
 
 /** A feature row as the table reads it. */
-export interface FeatureRowData { id: number; ref: string; owner?: Owner | null; title: string; projectName: string; stageLabel: string; progress: string; /** OP #791: the one thing that matters now, from `featureStatus` (featurelistrules.ts). */ status?: { text: string; tone: string }; updatedAt: string; links?: { label: string; href: string }[] }
+export interface FeatureRowData { id: number; ref: string; owner?: Owner | null; title: string; projectName: string; stageLabel: string; progress: string; /** OP #791: the one thing that matters now, from `featureStatus` (featurelistrules.ts). */ status?: { text: string; tone: string; /** OP #806: where the text really happens (`statusLink`); plain text without one. */ href?: string | null }; updatedAt: string; links?: { label: string; href: string }[] }

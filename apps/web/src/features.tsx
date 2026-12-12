@@ -1,12 +1,14 @@
 // Features UI (OP #558, plan #554 part 4): the Features tab, the feature screen, the reason sheet, New feature, Add task, and the
 // feature picker and selector used by New task and the task drawer. The UI says Feature; the code and tables say release.
 // Built only from ui/ui.tsx. The sketch wins over the plan's written UI section (feature screen sketch N7FaN1zgCbVq).
+import { useGithubSync } from './githubsync';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ownerMatches, showOwners, ownersIn, type Owner, type OwnerFilter } from '../../api/src/owners';
 import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type Project, type Task, type TaskFeature } from './api';
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { OwnerChip, ShowOwners, TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
 import { featureOutcome } from '../../api/src/taskrules';
+import { statusLink } from '../../api/src/statuslink';
 import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featureStatus, featuresInScope, featureClashNotice } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, withOwnerColumn, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
@@ -362,8 +364,12 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
   const [movingTo, setMovingTo] = useState<BoardPlace | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const now = useTick();
+  const fRef = useRef<FeatureDetail | null>(null);
+  fRef.current = f;
   const load = useCallback(() => { void api.feature(id).then((d) => { setF(d); setErr(null); setUpdatedAt(Date.now()); }, (e: Error) => setErr(e.message)); }, [id]);
   useEffect(load, [load]);
+  // OP #804: this feature and its open tasks follow GitHub while the page is open.
+  const gh = useGithubSync(() => ({ featureIds: [id], taskIds: (fRef.current?.tasks ?? []).map((t) => t.taskId) }), load);
   useLive({ task: () => load(), open: () => load() });
   useVisiblePoll(load, POLL_BUSY_MS * 2);
   const reading = f?.checks?.state === 'unknown';
@@ -389,7 +395,7 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
     <div className="ft">
       <button type="button" className="tm-backbtn" onClick={onBack}><Icon n="back" size={20} />Features</button>
       <header className="ft-head">
-        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span></span><h1 className="tm-large"><RenameTitle place="window" value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
+        <div><span className="ft-eyebrow">{f.ref} · {f.projectName} · {showOwner && f.owner && <><OwnerChip owner={f.owner} plain /> · </>}<span className="muted updated" aria-live="off">{gh.syncing ? <><span className="spinner" aria-hidden="true" /> Updating from GitHub</> : updatedAgo(updatedAt, now)}</span> <button type="button" className="linkbtn" disabled={gh.syncing} onClick={() => void gh.syncNow().then(load)}>Refresh</button></span><h1 className="tm-large"><RenameTitle place="window" value={f.title} what={f.ref} save={renameApi.feature(f.id)} onSaved={(m) => { onMessage(m); load(); }} clickToEdit>{f.title}</RenameTitle></h1></div>
         <div className="ft-chips"><FeatureMoveMenu moves={featureMoves(f, now)} saving={movingTo !== null} onMove={(to) => { setMovingTo(to); setErr(null); void api.featureBoard(f.id, to).then((r) => { onMessage(r.text); load(); }, (e: Error) => setErr(e.message)).finally(() => setMovingTo(null)); }} label="Move…" /><Chip className={`ft-pill ${f.pill.tone}`}>{f.pill.label}</Chip><Chip>{f.runsWith.machineLabel} · {f.runsWith.agentLabel}</Chip>{f.previewUrl ? <a href={f.previewUrl} target="_blank" rel="noreferrer"><Chip icon="link">Preview whole feature</Chip></a> : <Chip icon="link" tip="The whole feature gets a preview once more than one task is merged and the preview machine is up.">Preview whole feature</Chip>}{f.prUrl && <a href={f.prUrl} target="_blank" rel="noreferrer"><Chip icon="link">Pull request</Chip></a>}</div>
       </header>
       {err && <p className="ft-err" role="alert">{err}</p>}
@@ -527,7 +533,7 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: featureStatus(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
+    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: statusWithLink(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0, busy: !!moving[f.id],
     menu: <FeatureMoveMenu moves={featureMoves(f, now)} saving={!!moving[f.id]} onMove={(to) => move(f, to)} />,
   }));
@@ -619,4 +625,11 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>
   );
+}
+
+/** OP #806: the Status text with its link, from the one `statusLink` rule (a task's own links come with the list). */
+function statusWithLink(f: FeatureView) {
+  const st = featureStatus(f);
+  const tasks = Object.fromEntries((f.statusTasks ?? []).map((t) => [t.ref, { href: t.href, runUrl: t.runUrl, prUrl: t.prUrl }]));
+  return { ...st, href: statusLink(st.target, { checksUrl: f.checksUrl ?? null, deployUrl: f.deployUrl ?? null, tasks }) };
 }

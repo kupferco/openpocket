@@ -4,6 +4,7 @@
 // a feature with `tasksTotal = 1`. Needs action and Awaiting are not feature chips.
 import { featureHasWork, featureIsBacklog, readyForFeatureReview } from '../../api/src/taskrules';
 import { chipCounts, rowsFor, type TableChip } from './tasktablerules';
+import type { StatusTarget } from '../../api/src/statuslink';
 import { movesFor, type BoardPlace, type MoveInput } from '../../api/src/featuremove';
 
 export type FeatureListStage = 'building' | 'deploying' | 'live';
@@ -130,8 +131,9 @@ export interface FeatureStatusInput extends FeatureListInput {
   statusTasks?: FeatureStatusTask[];
 }
 export type FeatureStatusTone = 'act' | 'run' | 'wait' | 'done' | 'idle';
-export interface FeatureStatus { text: string; tone: FeatureStatusTone }
+export interface FeatureStatus { text: string; tone: FeatureStatusTone; /** OP #806: what the text is about, for `statusLink`. */ target?: StatusTarget }
 
+const task = (t: { ref: string }): StatusTarget => ({ kind: 'task', ref: t.ref });
 const CODING_ACTIVITY = ['agent', 'followup', 'fix'];
 
 /**
@@ -146,30 +148,30 @@ export function featureStatus(f: FeatureStatusInput): FeatureStatus {
   if (f.state === 'closed') return { text: 'Closed', tone: 'idle' };
   const checks = f.checks?.state;
   // 1. The owner must act.
-  if (f.prodState === 'failed') return { text: 'Deploy failed: retry the deploy', tone: 'act' };
+  if (f.prodState === 'failed') return { text: 'Deploy failed: retry the deploy', tone: 'act', target: { kind: 'deploy' } };
   const clash = tasks.find((t) => t.conflicts || /merge conflict/i.test(t.waiting ?? ''));
-  if (clash) return { text: `${clash.ref}: Fix merge conflict (clash with main)`, tone: 'act' };
-  if (checks === 'failed') return { text: `Checks failed${f.checks?.failedJob ? `: ${f.checks.failedJob}` : ''}`, tone: 'act' };
+  if (clash) return { text: `${clash.ref}: Fix merge conflict (clash with main)`, tone: 'act', target: task(clash) };
+  if (checks === 'failed') return { text: `Checks failed${f.checks?.failedJob ? `: ${f.checks.failedJob}` : ''}`, tone: 'act', target: { kind: 'checks' } };
   const badTask = tasks.find((t) => t.checks === 'failed');
-  if (badTask) return { text: `${badTask.ref}: checks failed`, tone: 'act' };
-  if (f.prodState === 'approval') return { text: 'Deploy waits for your approval on GitHub', tone: 'act' };
+  if (badTask) return { text: `${badTask.ref}: checks failed`, tone: 'act', target: { kind: 'checks', ref: badTask.ref } };
+  if (f.prodState === 'approval') return { text: 'Deploy waits for your approval on GitHub', tone: 'act', target: { kind: 'deploy' } };
   const review = tasks.find((t) => t.place === 'waiting' && readyForFeatureReview({ statusKey: t.statusKey, previewDeploy: t.previewDeploy, checks: t.checks, conflicts: t.conflicts }));
-  if (review) return { text: `${review.ref}: awaiting approval`, tone: 'act' };
+  if (review) return { text: `${review.ref}: awaiting approval`, tone: 'act', target: task(review) };
   const allIn = tasks.length > 0 && tasks.length === (f.tasksTotal ?? 0) && tasks.every((t) => t.place === 'in_feature' && !CODING_ACTIVITY.includes(t.activityKey ?? '') && t.statusKey !== 'working' && t.statusKey !== 'awaiting' && !t.waiting);
   if (f.state === 'open' && !f.going && allIn && (checks === undefined || checks === 'passed' || checks === 'none' || checks === 'unknown') && !f.prodState) return { text: 'Ready to approve', tone: 'act' };
   // 2. Something is running.
-  if (f.prodState === 'deploying' || f.prodState === 'schema') return { text: 'Deploying', tone: 'run' };
-  if (f.prodState === 'checking' || checks === 'running') return { text: 'Checks running', tone: 'run' };
+  if (f.prodState === 'deploying' || f.prodState === 'schema') return { text: 'Deploying', tone: 'run', target: { kind: 'deploy' } };
+  if (f.prodState === 'checking' || checks === 'running') return { text: 'Checks running', tone: 'run', target: { kind: 'checks' } };
   const checking = tasks.find((t) => t.activityKey === 'checks');
-  if (checking) return { text: `${checking.ref}: Checks running`, tone: 'run' };
+  if (checking) return { text: `${checking.ref}: Checks running`, tone: 'run', target: { kind: 'checks', ref: checking.ref } };
   const coding = tasks.find((t) => CODING_ACTIVITY.includes(t.activityKey ?? '') || (t.statusKey === 'working' && !t.activityKey));
-  if (coding) return { text: `${coding.ref}: Coding`, tone: 'run' };
+  if (coding) return { text: `${coding.ref}: Coding`, tone: 'run', target: { kind: 'coding', ref: coding.ref } };
   // 3. It waits for something.
   const waits = tasks.find((t) => t.waiting && (t.statusKey === 'awaiting' || t.statusKey === 'blocked' || t.statusKey === 'paused'));
-  if (waits) return { text: `${waits.ref}: ${waits.waiting}`, tone: 'wait' };
+  if (waits) return { text: `${waits.ref}: ${waits.waiting}`, tone: 'wait', target: task(waits) };
   if (f.going) return { text: 'Waiting for its turn to go out', tone: 'wait' };
   const stuck = tasks.find((t) => t.waiting);
-  if (stuck) return { text: `${stuck.ref}: ${stuck.waiting}`, tone: 'wait' };
+  if (stuck) return { text: `${stuck.ref}: ${stuck.waiting}`, tone: 'wait', target: task(stuck) };
   if (!f.tasksTotal) return { text: 'No tasks yet', tone: 'idle' };
   if (featureInBacklog(f)) return { text: 'Not started', tone: 'idle' };
   return { text: f.stage ? f.stage.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : 'Building', tone: 'idle' };

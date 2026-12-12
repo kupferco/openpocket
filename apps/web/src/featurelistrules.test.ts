@@ -116,7 +116,7 @@ const tk = (o: Partial<FeatureStatusTask> = {}): FeatureStatusTask => ({ ref: 'O
 const fs = (o: Partial<Parameters<typeof featureStatus>[0]> = {}, tasks: FeatureStatusTask[] = [tk()]) => featureStatus({ ...f(), tasksTotal: tasks.length, statusTasks: tasks, ...o });
 
 test('feature status: an agent is coding', () => {
-  assert.deepEqual(fs({}, [tk({ statusKey: 'working', activityKey: 'agent' })]), { text: 'OP-12: Coding', tone: 'run' });
+  assert.deepEqual(fs({}, [tk({ statusKey: 'working', activityKey: 'agent' })]), { text: 'OP-12: Coding', tone: 'run', target: { kind: 'coding', ref: 'OP-12' } });
 });
 test('feature status: checks are running (the feature, or one task)', () => {
   assert.equal(fs({ checks: { state: 'running' } }).text, 'Checks running');
@@ -136,7 +136,7 @@ test('feature status: a clash with main and failed checks say so in words', () =
   assert.equal(fs({}, [tk({ checks: 'failed', statusKey: 'fixing' })]).text, 'OP-12: checks failed');
 });
 test('feature status: deploying, failed deploy and live', () => {
-  assert.deepEqual(fs({ state: 'going_out', going: true, prodState: 'deploying' }), { text: 'Deploying', tone: 'run' });
+  assert.deepEqual(fs({ state: 'going_out', going: true, prodState: 'deploying' }), { text: 'Deploying', tone: 'run', target: { kind: 'deploy' } });
   assert.equal(fs({ state: 'going_out', going: true, prodState: 'failed' }).tone, 'act');
   assert.deepEqual(fs({ state: 'live' }), { text: 'Live', tone: 'done' });
 });
@@ -197,4 +197,9 @@ test('OP #805: a move by hand puts the feature in that tab and back', async () =
   assert.deepEqual(featureMoves(work, NOW), ['backlog', 'archive']);
   assert.deepEqual(featureMoves({ ...work, state: 'going_out', going: true }, NOW), []);
   assert.deepEqual(featureMoves({ ...work, statusTasks: [{ ref: 'OP-1', place: 'in_feature', statusKey: 'working', activityKey: 'agent', waiting: null, checks: null, conflicts: false }] }, NOW), []);
+});
+
+test('feature status: the target says where the text happens (OP #806)', () => {
+  assert.deepEqual(fs({}, [tk({ statusKey: 'working', activityKey: 'checks' })]).target, { kind: 'checks', ref: 'OP-12' });
+  assert.deepEqual(fs({ prodState: 'checking' }).target, { kind: 'checks' });
 });
