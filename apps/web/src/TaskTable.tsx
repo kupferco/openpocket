@@ -79,7 +79,7 @@ export function TaskTable({ columns, rows, onOpen, now = Date.now(), before, tit
       case 'owner': return <OwnerChip owner={f.owner} />;
       case 'stage': return f.stageLabel;
       case 'progress': return f.progress;
-      case 'status': return f.status ? <span className={`ft-status ${f.status.tone}`}>{f.status.text}</span> : null;
+      case 'status': return f.status ? <span className={`ft-status ${f.status.tone}`}>{f.status.href ? <a href={f.status.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{f.status.text}</a> : f.status.text}</span> : null;
       case 'updated': return updatedLine({ updatedAt: f.updatedAt } as Task);
       case 'links': return <>{f.links?.map((l) => <a key={l.href} className="bd-chip link" href={l.href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{l.label}</a>)}{menu && <span className="ft-rowmenu" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{menu}</span>}</>;
       default: return null;

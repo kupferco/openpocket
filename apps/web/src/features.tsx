@@ -8,6 +8,7 @@ import { api, type FeatureDetail, type FeatureTaskView, type FeatureView, type P
 import type { GoingOutAction, GoingOutBox } from '../../api/src/featurepage';
 import { OwnerChip, ShowOwners, TableChips, TaskTable, type TableRow, type FeatureTableRow } from './TaskTable';
 import { featureOutcome } from '../../api/src/taskrules';
+import { statusLink } from '../../api/src/statuslink';
 import { FEATURE_ARCHIVE_NOTE, FEATURE_LIST_SCOPES, type FeatureScope, defaultFeatureChip, featureChipCounts, featureProgressLabel, featureRowsFor, featureScopeCounts, featureStatus, featuresInScope, featureClashNotice } from './featurelistrules';
 import { FEATURE_COLUMNS, ROW_TYPES, withOwnerColumn, chipCounts, rowsFor, type TableChip } from './tasktablerules';
 import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns';
@@ -532,7 +533,7 @@ export function FeaturesList({ project, projects, owner: ownerFilter, meId, onOw
   const inScope = scope === 'active' ? featureRowsFor(chipKey, all, now) : featuresInScope(scope, all, now);
   const shown = inScope.filter(matches);
   const rows: FeatureTableRow[] = shown.map((f, i) => ({
-    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: featureStatus(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
+    feature: { id: f.id, ref: f.ref, owner: f.owner, title: f.title, projectName: f.projectName, stageLabel: scope === 'archive' ? featureOutcome(f.state) ?? f.stageLabel : f.stageLabel, progress: featureProgressLabel(f.tasksIn, f.tasksTotal), status: statusWithLink(f), updatedAt: f.createdAt, links: f.prUrl ? [{ label: 'PR', href: f.prUrl }] : undefined },
     grey: f.state === 'closed', first: i === 0, busy: !!moving[f.id],
     menu: <FeatureMoveMenu moves={featureMoves(f, now)} saving={!!moving[f.id]} onMove={(to) => move(f, to)} />,
   }));
@@ -624,4 +625,11 @@ export function TaskFeatureSelector({ taskId, projectId, onMessage }: { taskId: 
       {err && <p className="ft-err" role="alert">{err}</p>}
     </div>
   );
+}
+
+/** OP #806: the Status text with its link, from the one `statusLink` rule (a task's own links come with the list). */
+function statusWithLink(f: FeatureView) {
+  const st = featureStatus(f);
+  const tasks = Object.fromEntries((f.statusTasks ?? []).map((t) => [t.ref, { href: t.href, runUrl: t.runUrl, prUrl: t.prUrl }]));
+  return { ...st, href: statusLink(st.target, { checksUrl: f.checksUrl ?? null, deployUrl: f.deployUrl ?? null, tasks }) };
 }

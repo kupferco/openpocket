@@ -24,8 +24,9 @@ import { projectFeatureVerdicts } from './conflictenginewire.js';
 import { createSwr } from './swr.js';
 import { warningLine, type FeatureVerdict } from './conflictengine.js';
 import { approveButton, featureApproval, reconcileChecks, deleteGate, frontOfQueue, goFirstOverlap, goFirstWarning, goingOutBox, headerPill, releaseQueue, type ApproveButton, type DeleteGate, type GoingOutBox, type QueueView } from './featurepage.js';
-import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, taskInFeatureClash, fixingFeatureClash, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
+import { featureRef, parseFeatureRef, featureTaskActions, featureTaskWaitsForOwner, taskHref, taskInFeatureClash, fixingFeatureClash, readyForFeatureReview, type FeatureTaskAction } from './taskrules.js';
 import { featurePrUrl } from './featurepr.js';
+import { checksLinkOf } from './statuslink.js';
 import { previewPlace, type PreviewPlace } from './previewplace.js';
 import { effectiveMachine, machineStatus, type MachineStatus } from './placement.js';
 import { GITHUB_PREVIEW_LABEL } from './fastmode.js';
@@ -74,7 +75,9 @@ export interface FeatureView {
   /** OP #744: the checks of the feature branch's latest commit; null for Live and closed features. */
   checks?: FeatureChecksView | null;
   /** OP #791: what the Status column reads, for open features only (one batched read per project). */
-  statusTasks?: { ref: string; place: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string; activityKey: string | null; waiting: string | null; checks: string | null; conflicts: boolean; previewDeploy: string | null }[];
+  /** OP #806: where the Status text links to (`statuslink.ts`): the feature's checks run (never a cleanup or skipped run, else the PR's Checks tab) and its production run. */
+  checksUrl?: string | null; deployUrl?: string | null;
+  statusTasks?: { href: string; runUrl: string | null; prUrl: string | null; ref: string; place: 'waiting' | 'in_feature' | 'rejected' | 'taken_out'; statusKey: string; activityKey: string | null; waiting: string | null; checks: string | null; conflicts: boolean; previewDeploy: string | null }[];
 }
 export interface RunsWith {
   machine: string; agent: string; machineLabel: string; agentLabel: string;
@@ -182,9 +185,10 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
   };
 
   /** What GitHub is doing for this feature: the run page and the names of runs still going. Never throws; empty facts when GitHub can not be read. */
-  const githubFacts = async (r: Release, project: Project): Promise<{ runUrl: string | null; pending: string[]; failure: string | null }> => {
+  const githubFacts = async (r: Release, project: Project, checksRunning = false): Promise<{ runUrl: string | null; pending: string[]; failure: string | null }> => {
     const failedOut = r.state === 'open' && r.prodState === 'failed' && !!r.deploySha;
-    const sha = r.state === 'going_out' || failedOut ? r.deploySha : r.prodState === 'checking' ? r.headSha : null;
+    const deploying = r.state === 'going_out' || failedOut;
+    const sha = deploying ? r.deploySha : r.prodState === 'checking' || (checksRunning && r.state === 'open') ? r.headSha : null;
     if (!sha) return { runUrl: null, pending: [], failure: null };
     const load = async () => {
       const runs = (await github.runsForSha({ owner: project.repoOwner, name: project.repoName }, sha)) ?? [];
@@ -193,9 +197,18 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
       // OP #778: a failed going-live run names its failing job the same way a task run does (`failedJobLabel`, "unit: Run tests failed").
       const bad = r.prodState === 'failed' ? [...runs].filter((x) => x.status === 'completed' && x.conclusion !== 'success').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] : undefined;
       const failLabel = bad?.id ? await github.failedJobLabel({ owner: project.repoOwner, name: project.repoName }, bad.id).catch(() => null) : null;
-      return { runUrl: (bad ?? shown)?.url ?? null, pending: active.map((x) => x.name), failure: failLabel ? `${failLabel}.` : null };
+      // OP #806: while the checks run, "Open run" is the checks run of the head commit (`statuslink.ts`), never the newest run (a skipped Cleanup).
+      const runUrl = deploying ? (bad ?? shown)?.url ?? null : checksLinkOf(runs, featurePrUrl({ repoOwner: project.repoOwner, repoName: project.repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }));
+      return { runUrl, pending: active.map((x) => x.name), failure: failLabel ? `${failLabel}.` : null };
     };
     return factsCache.peek(`${project.id}@${sha}@${r.prodState}`, load).value ?? { runUrl: null, pending: [], failure: null }; // never waits on GitHub
+  };
+  /** OP #806: the two links the Status text can point at, from the same facts as the feature page's Open run button. */
+  const statusUrls = async (r: Release, project: Project, prUrl: string | null, checksRunning: boolean): Promise<{ checksUrl: string | null; deployUrl: string | null }> => {
+    if (r.state === 'live' || r.state === 'closed') return { checksUrl: null, deployUrl: null };
+    const live = await githubFacts(r, project, checksRunning);
+    const deploying = r.state === 'going_out' || (r.state === 'open' && r.prodState === 'failed' && !!r.deploySha);
+    return { checksUrl: deploying ? (prUrl ? `${prUrl.replace(/\/+$/, '')}/checks` : null) : live.runUrl ?? (prUrl ? `${prUrl.replace(/\/+$/, '')}/checks` : null), deployUrl: deploying ? live.runUrl : null };
   };
   /** The checks of a feature's branch head (OP #740, #744): cached, and a page waits for GitHub at most CHECKS_WAIT_MS. */
   const branchChecks = async (r: Release, project: Project): Promise<FeatureChecksView | null> =>
@@ -311,9 +324,13 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
         const taskById = new Map((await getTasksByIds([...new Set([...places.values()].flat().map((x) => x.taskId))])).map((t) => [t.id, t]));
         const taskFacts = (id: number): FeatureView["statusTasks"] => (places.get(id) ?? []).flatMap((x) => {
           const t = taskById.get(x.taskId);
-          return t ? [{ ref: t.ref, place: x.state, statusKey: t.status.key, activityKey: t.status.activity?.key ?? null, waiting: t.status.waiting, checks: t.checks ?? null, conflicts: Boolean(t.conflicts), previewDeploy: t.previewDeploy ?? null }] : [];
+          return t ? [{ ref: t.ref, place: x.state, statusKey: t.status.key, activityKey: t.status.activity?.key ?? null, waiting: t.status.waiting, checks: t.checks ?? null, conflicts: Boolean(t.conflicts), previewDeploy: t.previewDeploy ?? null, href: taskHref(t), runUrl: t.runUrl ?? null, prUrl: t.prUrl ?? null }] : [];
         });
-        const rows = await Promise.all(rs.map(async (r) => ({ ...(await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 })), checks: await branchChecks(r, p), statusTasks: taskFacts(r.id) })));
+        const rows = await Promise.all(rs.map(async (r) => {
+          const v = await view(r, p.name, p.code, p, counts.get(r.id) ?? { total: 0, in: 0, notStarted: 0 });
+          const checks = await branchChecks(r, p);
+          return { ...v, checks, statusTasks: taskFacts(r.id), ...(await statusUrls(r, p, v.prUrl, checks?.state === 'running')) };
+        }));
         out.push(...rows);
       }
       return out;
