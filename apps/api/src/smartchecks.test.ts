@@ -111,7 +111,7 @@ test('pipelines: light passes are recorded and reused, the final round runs only
 test('preview reports carry the commit they were built from', () => {
   for (const f of ['../../../.github/workflows/deploy.yml', '../../../templates/deploy-cloudrun.yml', '../../../templates/preview-callback.yml', '../../../templates/static-preview.yml']) {
     const y = readFileSync(new URL(f, import.meta.url), 'utf8');
-    const at = y.indexOf('/hooks/preview');
+    const at = y.search(/\/hooks\/preview(?![-\w])/);
     assert.ok(at > 0, f);
     assert.match(y.slice(Math.max(0, at - 600), at + 400), /sha/, `${f}: preview report has sha`);
   }
