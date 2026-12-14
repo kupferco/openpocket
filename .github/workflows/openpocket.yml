@@ -97,9 +97,25 @@ jobs:
               git merge --abort 2>/dev/null || true
             fi
           fi
+          INTO="$BASE"
+          # OP #818: the pull request may target another branch (a feature branch, or the branch this task builds on). Its conflicts
+          # exist only against that branch, so it is brought in too, after the default branch.
+          if [ "$CONFLICT" = false ] && [ -n "$FROM" ] && [ "$FROM" != "$BASE" ] && git fetch origin "$FROM" 2>&1; then
+            if git merge --no-edit -m "OpenPocket #${{ inputs.task_id }}: merge $FROM into $BRANCH" "origin/$FROM"; then
+              START="$(git rev-parse HEAD)"
+              [ "$START" = "${{ steps.branch.outputs.start }}" ] || MERGED=true
+            elif [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              CONFLICT=true
+              INTO="$FROM"
+              git diff --name-only --diff-filter=U > "$RUNNER_TEMP/openpocket-conflicts.txt"
+            else
+              git merge --abort 2>/dev/null || true
+            fi
+          fi
           echo "start=$START" >> "$GITHUB_OUTPUT"
           echo "conflict=$CONFLICT" >> "$GITHUB_OUTPUT"
           echo "merged=$MERGED" >> "$GITHUB_OUTPUT"
+          echo "into=$INTO" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         with:
@@ -395,7 +411,7 @@ jobs:
             following CLAUDE.md, in particular its section on sessions started by OpenPocket.
             If the brief is a follow-up, the earlier work is already on this branch: read it with
             git log and git diff ${{ github.event.repository.default_branch }}... before changing anything.
-            ${{ steps.merge.outputs.conflict == 'true' && format('FIRST, before anything else: the branch is in the middle of merging {0} and these files conflict: see git status. Resolve every conflict keeping both sides behaviour, run the repo checks, and commit the merge with the subject "OpenPocket #{1}: merge {0} into {2}". Then do the brief.', github.event.repository.default_branch, inputs.task_id, inputs.branch) || '' }}
+            ${{ steps.merge.outputs.conflict == 'true' && format('FIRST, before anything else: the branch is in the middle of merging {0} and these files conflict: see git status. Resolve every conflict keeping both sides behaviour, run the repo checks, and commit the merge with the subject "OpenPocket #{1}: merge {0} into {2}". Then do the brief.', steps.merge.outputs.into || github.event.repository.default_branch, inputs.task_id, inputs.branch) || '' }}
             You are already on the branch ${{ inputs.branch }}. Commit your work to it. Do not push,
             do not open a pull request, do not merge: the workflow does that after you finish.
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: " followed by what the commit does.
@@ -483,7 +499,7 @@ jobs:
             following CLAUDE.md, in particular its section on sessions started by OpenPocket.
             If the brief is a follow-up, the earlier work is already on this branch: read it with
             git log and git diff ${{ github.event.repository.default_branch }}... before changing anything.
-            ${{ steps.merge.outputs.conflict == 'true' && format('FIRST, before anything else: the branch is in the middle of merging {0} and these files conflict: see git status. Resolve every conflict keeping both sides behaviour, run the repo checks, and commit the merge with the subject "OpenPocket #{1}: merge {0} into {2}". Then do the brief.', github.event.repository.default_branch, inputs.task_id, inputs.branch) || '' }}
+            ${{ steps.merge.outputs.conflict == 'true' && format('FIRST, before anything else: the branch is in the middle of merging {0} and these files conflict: see git status. Resolve every conflict keeping both sides behaviour, run the repo checks, and commit the merge with the subject "OpenPocket #{1}: merge {0} into {2}". Then do the brief.', steps.merge.outputs.into || github.event.repository.default_branch, inputs.task_id, inputs.branch) || '' }}
             You are already on the branch ${{ inputs.branch }}. Commit your work to it. Do not push,
             do not open a pull request, do not merge: the workflow does that after you finish.
             Start every commit message subject with "OpenPocket #${{ inputs.task_id }}: " followed by what the commit does.
