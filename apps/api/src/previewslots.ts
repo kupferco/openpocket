@@ -1,5 +1,6 @@
 // The database side of preview hosts (OP #551, plan #475 phases 1 and 5): who serves what, slot rows, what the agent is
 // told in each heartbeat, preview secrets. The rules are in previewhost.ts; nothing here decides policy.
+import { routedOpenLink } from './previewroutewire.js';
 import { pool } from './db.js';
 import { testPassword } from './testuser.js';
 import { clampHostSlots, dropdown, isServed, listedVersions, parseSlotReport, planHost, previewLink, type Plan, type Slot, type VersionTask } from './previewhost.js';
@@ -306,6 +307,9 @@ async function collectDb(out: PreviewAssignment, projectId: number, tasks: Versi
 // preview host, no preview domain, or the host's tunnel is not up. The agent swaps the token for an 8-hour cookie.
 export async function previewOpenLink(projectId: number, userId: number, i: { task?: number | string | null; path?: string | null } = {}, now = Date.now()): Promise<{ url: string } | { error: string }> {
   if (!config.cloudflare.domain) return { error: 'Fixed preview addresses need the preview domain (TUNNEL_DOMAIN and the Cloudflare settings).' };
+  // A project with routes goes through the preview Worker, whatever runs behind it (OP #798).
+  const routed = await routedOpenLink(projectId, userId, i, now);
+  if (routed) return routed;
   const host = await hostFor(projectId);
   if (!host) return { error: 'No machine serves previews of this project.' };
   const m = (await pool.query<{ credential_hash: string | null }>('SELECT credential_hash FROM runners WHERE id = $1', [host.machineId])).rows[0];

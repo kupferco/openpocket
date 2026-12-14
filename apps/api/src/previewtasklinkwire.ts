@@ -1,22 +1,16 @@
 // The database and GitHub side of task links from the preview host (OP #553, plan #475 tasks 7 and 9). The rules are in
-// previewtasklink.ts and previewhost.ts; this reads slots, writes the task's link and the repo variable.
+// previewtasklink.ts and previewhost.ts; this reads slots, marks tasks Ready and writes the repo variable (OP #800: it writes no link of its own).
 import { pool } from './db.js';
 import { config } from './config.js';
 import { getTask, updateTask } from './repos/tasks.js';
 import { getProject } from './repos/projects.js';
 import * as github from './github.js';
-import { projectLabel } from './previewaddress.js';
+import { previewAddressOf } from './previewroutewire.js';
 import { tunnelOf } from './livepreview.js';
 import { listedVersions } from './previewhost.js';
 import { slotsOf, versionTasks } from './previewslots.js';
-import { PREVIEW_HOST_VARIABLE, hostLink, hostOnline, hostPreview, isHostLink } from './previewtasklink.js';
+import { PREVIEW_HOST_VARIABLE, hostOnline, hostPreview } from './previewtasklink.js';
 import { fastHostVariable } from './fastmode.js';
-
-const label = async (projectId: number): Promise<string> => {
-  const row = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [projectId])).rows[0];
-  const codes = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE lower(code) = lower($1)', [row?.code ?? ''])).rows.map((r) => r.code);
-  return projectLabel(row?.code ?? null, projectId, codes);
-};
 
 export interface Host { id: number; name: string; projects: number[]; online: boolean }
 export async function previewHosts(now = Date.now()): Promise<Host[]> {
@@ -25,8 +19,8 @@ export async function previewHosts(now = Date.now()): Promise<Host[]> {
   return rows.map((r) => ({ id: Number(r.id), name: r.name, projects: (r.preview_projects ?? []).map(Number), online: hostOnline({ tunnelUp: tunnelOf(r.load)?.state === 'up', lastSeenAt: r.last_seen_at?.getTime() ?? null, now }) }));
 }
 
-// After a heartbeat: every open task of a served project whose version is warm on the branch head gets the host's link and is
-// Ready (plan: "Ready when the slot is warm or the GitHub preview exists"); one that is not up yet says why. The next-heartbeat
+// After a heartbeat: every open task of a served project whose version is warm on the branch head is Ready (OP #800: the link is the
+// one computed address, the same as for a cloud preview; this only marks the task Ready); one that is not up yet says why. The next-heartbeat
 // plan (`planHost`) already warms Ready and Needs-action tasks first, which is the pre-warm.
 export async function syncHostPreviews(machineId: number, previewReady: (task: NonNullable<Awaited<ReturnType<typeof getTask>>>, url: string, sha?: string | null) => Promise<void>): Promise<number> {
   const domain = config.cloudflare.domain;
@@ -36,16 +30,15 @@ export async function syncHostPreviews(machineId: number, previewReady: (task: N
   let changed = 0;
   const slots = await slotsOf(machineId);
   for (const pid of host.projects) {
-    const lab = await label(pid);
     for (const v of listedVersions(await versionTasks(pid)).filter((x) => !x.feature)) {
       const raw = (await pool.query<{ state: string; preview_url: string | null; preview_sha: string | null; head_sha: string | null; preview_host_note: string | null }>(
         'SELECT state, preview_url, preview_sha, head_sha, preview_host_note FROM tasks WHERE id = $1', [v.taskId])).rows[0];
       if (!raw || !['pr_open', 'preview_ready'].includes(raw.state)) continue;
       const slot = slots.find((s) => s.projectId === pid && s.taskId === v.taskId);
-      const github = raw.preview_url && !isHostLink(raw.preview_url, domain) ? raw.preview_url : null;
-      const d = hostPreview({ served: true, hostOnline: true, slot: slot?.state ?? null, slotSha: slot?.sha ?? null, headSha: raw.head_sha, githubUrl: github, hostName: host.name });
+      const d = hostPreview({ served: true, hostOnline: true, slot: slot?.state ?? null, slotSha: slot?.sha ?? null, headSha: raw.head_sha, githubUrl: null, hostName: host.name });
       if (d.source === 'host') {
-        const url = hostLink({ label: lab, domain, taskNumber: v.ref ?? v.number });
+        const url = await previewAddressOf(pid, v.taskId);
+        if (!url) continue;
         const sha = slot?.sha ?? raw.head_sha;
         if (raw.preview_url !== url || (sha && raw.preview_sha !== sha) || raw.preview_host_note) {
           const task = await getTask(v.taskId);
@@ -54,7 +47,7 @@ export async function syncHostPreviews(machineId: number, previewReady: (task: N
           await updateTask(v.taskId, { previewHostNote: null });
           changed++;
         }
-      } else if ((d.reason ?? null) !== raw.preview_host_note && !github) {
+      } else if ((d.reason ?? null) !== raw.preview_host_note) {
         await updateTask(v.taskId, { previewHostNote: d.reason });
         changed++;
       }
@@ -84,21 +77,9 @@ export async function syncPreviewHostVariables(now = Date.now()): Promise<number
       await github.setVariable({ owner: project.repoOwner, name: project.repoName }, PREVIEW_HOST_VARIABLE, want);
       await pool.query('UPDATE projects SET preview_host_var = $2 WHERE id = $1', [pid, want]);
       n++;
-      if (want === '0') await dropHostLinks(pid);
     } catch (err) { console.error(`preview host variable of project ${pid}`, (err as Error).message); }
   }
   return n;
-}
-
-// The host went offline: tasks that only have the host's link lose it, and the GitHub preview is asked for (the variable is 0 now).
-async function dropHostLinks(projectId: number): Promise<void> {
-  const domain = config.cloudflare.domain;
-  const { rows } = await pool.query<{ id: string; preview_url: string | null }>(`SELECT id, preview_url FROM tasks WHERE project_id = $1 AND state IN ('pr_open', 'preview_ready') AND preview_url IS NOT NULL`, [projectId]);
-  for (const t of rows.filter((x) => isHostLink(x.preview_url, domain))) {
-    await updateTask(Number(t.id), { previewUrl: null, previewSha: null, state: 'pr_open', previewHostNote: 'The preview host is offline, a GitHub preview is being built', lastNote: 'Preview host offline, falling back to GitHub' });
-    const { rerunPreview } = await import('./service.js');
-    await rerunPreview(Number(t.id)).catch((err: Error) => console.error(`fallback preview of task ${t.id}`, err.message));
-  }
 }
 
 // Onboarding and re-sync: the variable is set for the project right away (a served project's value, else "0" so nothing is skipped).

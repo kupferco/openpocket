@@ -1814,3 +1814,20 @@ CREATE TABLE IF NOT EXISTS plan_pending_answers (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (task_id, question_id)
 );
+
+-- Preview routes (OP #798, plan #781; previewroute.ts). One row per preview version: its own address (host, computed from names) and where it runs.
+-- The preview Worker asks the app for these rows (GET /preview-route), so moving a preview is a write here, never a deploy.
+CREATE TABLE IF NOT EXISTS preview_routes (
+  host        TEXT PRIMARY KEY,
+  project_id  BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  label       TEXT NOT NULL,
+  number      BIGINT NOT NULL,
+  provider    TEXT NOT NULL CHECK (provider IN ('machine','cloudrun','vercel')),
+  runner_id   BIGINT REFERENCES runners(id) ON DELETE SET NULL,
+  target_url  TEXT,
+  up          BOOLEAN NOT NULL DEFAULT FALSE,
+  title       TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS preview_routes_by_label ON preview_routes (label);
+CREATE INDEX IF NOT EXISTS preview_routes_by_project ON preview_routes (project_id);

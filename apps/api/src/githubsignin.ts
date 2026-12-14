@@ -6,6 +6,8 @@ import { STACK_FILES, withStackBlock } from './stackrules.js';
 export interface StoredConnection { accessToken: string; refreshToken: string | null; expiresAt: Date | null }
 
 export interface AppStore {
+  // True when an account for this GitHub user exists already (signing in to it is never a sign-up).
+  userExists?(u: GithubUser): Promise<boolean>;
   // Creates or finds the user by GitHub id; `active` is false for users being deleted.
   upsertUser(u: GithubUser): Promise<{ userId: number; active: boolean }>;
   // Replaces the user's github connection (tokens encrypted by the store).
@@ -63,9 +65,14 @@ export function userToken(app: GithubApp, store: AppStore, userId: number, now =
 export interface SignedIn { userId: number; installations: Installation[] }
 
 // The code from GitHub's callback -> a user, a stored connection and the installations they can use.
-export async function completeSignIn(app: GithubApp, store: AppStore, code: string, redirectUri: string, verifier?: string): Promise<SignedIn> {
+// `newAccountGate` is asked only when this sign-in would create a NEW account; a message refuses it (OP #796).
+export async function completeSignIn(app: GithubApp, store: AppStore, code: string, redirectUri: string, verifier?: string, newAccountGate?: () => Promise<string | null>): Promise<SignedIn> {
   const tokens = await app.exchangeCode(code, redirectUri, verifier);
   const gh = await app.getUser(tokens.accessToken);
+  if (newAccountGate && store.userExists && !(await store.userExists(gh))) {
+    const msg = await newAccountGate();
+    if (msg) throw new GithubAppError('signup_limit', msg);
+  }
   const { userId, active } = await store.upsertUser(gh);
   if (!active) throw new GithubAppError('inactive', 'This account cannot sign in');
   await store.saveConnection(userId, tokens, gh.id);
