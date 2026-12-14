@@ -127,6 +127,7 @@ function FeatureTasks({ f, tasks, onAct }: { f: FeatureDetail; tasks: Task[]; on
   });
   return (
     <>
+      {all.some((r) => r.rt.actions.includes('approve')) && <p className="ft-note">Approving a task into the feature runs nothing. It only adds the task’s work to the feature branch.</p>}
       <TableChips chips={chipCounts(FEATURE_CHIPS, all, (r) => r.key)} active={stage} onPick={setStage} label="Stage" />
       {rows.length === 0 ? <p className="ft-note">No tasks match. Pick another stage.</p> : <TaskTable columns={FEATURE_COLUMNS} rows={rows} onOpen={(t) => nav.openTask(t.id)} />}
     </>
@@ -420,12 +421,16 @@ export function FeatureScreen({ id, onBack, onMessage }: { id: number; onBack: (
             </div>
             {f.next && !f.next.approvable && f.next.stateText && <p className="ft-note" role="status" data-testid="feature-state">{f.next.stateText}</p>}
             {f.next?.approvable && f.next.held && <p className="ft-note">{f.next.held}</p>}
-            {f.checks && (f.state === 'open' || f.state === 'going_out') && (
-              <p className={`ft-note ft-checks ${f.checks.state}`} role="status" aria-live="polite" title={f.checks.detail}>
-                <span className={`ft-dot ${f.checks.state}`} aria-hidden />
-                <b>Checks: </b>{f.checks.url ? <a href={f.checks.url} target="_blank" rel="noreferrer">{f.checks.text}</a> : f.checks.text}
-                <span className="ft-sub"> · {f.checks.failedJob ?? f.checks.detail}</span>
-              </p>
+            {f.approveSteps && f.state !== 'closed' && (
+              <div className="ft-steps" aria-label="What happens when the feature is approved" data-testid="approve-steps">
+                <p className="ft-note">{f.approveSteps.intro}</p>
+                <ol>
+                  {f.approveSteps.steps.map((s) => (
+                    <li key={s.id} className={s.state}><span className={`ft-dot ${s.state === 'done' ? 'ok' : s.state === 'failed' ? 'failed' : s.state === 'running' ? 'running' : ''}`} aria-hidden="true" />
+                      {s.label} <span className="ft-sub">· {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.text}</a> : s.text}</span></li>
+                  ))}
+                </ol>
+              </div>
             )}
             {f.canRevert && <p className="ft-note">Revert adds a commit that undoes the feature and deploys the previous state. The feature reopens as Building.</p>}
           </section>

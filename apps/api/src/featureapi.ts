@@ -1,5 +1,6 @@
 // Features UI and tools (OP #558, plan #554 part 4): the one place the web, the REST routes and MCP read and change features.
 // The engine (releaseengine.ts) does the work; this checks who may, shapes what the screens need and keeps the words plain.
+import { approveSteps, type ApproveSteps } from './approvesteps.js';
 import { featureWaitingLine, showsChecks, type FeatureChecksView } from './featurechecks.js';
 import { createChecksReader } from './featurechecksread.js';
 import { loadMembers } from './repos/approvals.js';
@@ -99,6 +100,8 @@ export interface FeatureDetail extends FeatureView {
   runsWith: RunsWith;
   /** OP #684: the one GitHub status box inside the Live step (null when there is nothing to say), the header pill, the release queue, the Go first warning and the Delete feature gate. */
   goingOut: GoingOutBox | null;
+  /** OP #811: the steps that happen on approval, with their state now. */
+  approveSteps?: ApproveSteps;
   pill: { label: string; tone: 'accent' | 'amber' | 'red' | 'plain' };
   queue: QueueView;
   goFirstWarning: string | null;
@@ -261,6 +264,7 @@ export function featuresFor(userId: number, orgId: number | undefined, sc: { req
     const ov = await overlapOf(r);
     return {
       ...(await view(r, project.name, project.code, project)), checks: checksShown,
+      approveSteps: approveSteps({ state: r.state, prodState: r.prodState, requested: Boolean(r.goOutRequestedAt), boxKind: box?.kind ?? null, checks: checksShown ? { state: checksShown.state, url: checksShown.url } : null, runUrl: live.runUrl, prUrl: featurePrUrl({ repoOwner: project.repoOwner, repoName: project.repoName, branch: r.branch, prNumber: r.prNumber, headSha: r.headSha }) }),
       goingOut: box, pill: headerPill(STAGE_WORDS[r.stage]?.label ?? r.stage, box, r.state), queue, goFirstWarning: warning, overlap: ov,
       deleteGate: deleteGate({ state: r.state, taskCount: openRts.filter((x) => !x.gone).length }),
       rules: { ...rules, checksMode: fs.checksMode },
