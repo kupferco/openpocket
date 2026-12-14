@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { pool } from '../db.js';
-import type { FeatureTaskFact, ReleaseEventKind, ReleaseState, ReleaseTaskState } from '../releases.js';
+import { NOT_ARCHIVED_SQL, type FeatureTaskFact, type ReleaseEventKind, type ReleaseState, type ReleaseTaskState } from '../releases.js';
 
 export interface Release {
   id: number; projectId: number; number: number; title: string; state: ReleaseState; stage: string; branch: string;
@@ -274,7 +274,7 @@ export async function openTaskPullsOnDefaultBranch(): Promise<number[]> {
 export async function openTasksWithoutRelease(): Promise<number[]> {
   const { rows } = await pool.query(
     `SELECT t.id FROM tasks t
-      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.archive_override IS DISTINCT FROM 'archived' AND t.release_id IS NULL
+      WHERE t.state NOT IN ('merged','closed','prod_queued') AND t.${NOT_ARCHIVED_SQL} AND t.release_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM release_tasks rt WHERE rt.task_id = t.id)
       ORDER BY t.id`);
   return rows.map((r: Row) => Number(r.id));

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planCleanup, emptyFeatureExpired, type CleanupFeature, type CleanupTask } from './boardcleanup.js';
 import { boardGroup } from './status.js';
+import { NOT_ARCHIVED_SQL } from './releases.js';
 import { featureIsBacklog } from './taskrules.js';
 
 const f = (id: number, tasks: number, state = 'open'): CleanupFeature => ({ id, title: `F${id}`, state, tasks });
@@ -138,4 +139,14 @@ test('OP #768: the SQL delete honours the grace period too', () => {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'boardcleanup.ts'), 'utf8');
   const fn = src.slice(src.indexOf('export async function deleteEmptyFeatures'), src.indexOf('export async function sweepStaleAndEmpty'));
   assert.match(fn, /created_at < now\(\) - make_interval/);
+});
+
+// OP #819: an archived Backlog task got a new empty feature on every start (the cleanup made one, then detached it again).
+test('the cleanup and the backfill pick tasks with the same archive rule, so an archived Backlog task gets no feature', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const clean = readFileSync(join(here, 'boardcleanup.ts'), 'utf8');
+  const repo = readFileSync(join(here, 'repos', 'releases.ts'), 'utf8');
+  assert.match(clean, /WHERE state = 'backlog' AND \$\{NOT_ARCHIVED_SQL\}/);
+  assert.match(repo, /t\.\$\{NOT_ARCHIVED_SQL\} AND t\.release_id IS NULL/);
+  assert.equal(NOT_ARCHIVED_SQL, "archive_override IS DISTINCT FROM 'archived'");
 });

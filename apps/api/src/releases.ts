@@ -177,6 +177,9 @@ export function previousStage(r: Rules, current: string): string | null {
 export const taskIsGone = (t: { state: string; archiveOverride?: string | null }, rt?: ReleaseTaskState): boolean =>
   (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && rt !== 'in_feature';
 
+/** The SQL side of `taskIsGone`'s archive rule (alias `tasks`/`t` columns unqualified-safe): every query that decides a task needs a feature uses it, so they cannot disagree (OP #819). */
+export const NOT_ARCHIVED_SQL = "archive_override IS DISTINCT FROM 'archived'";
+
 /** One task of a feature, from either link (`release_tasks`, or only `tasks.release_id`: `place` is null then). */
 export interface FeatureTaskFact { state: string; archiveOverride?: string | null; place: ReleaseTaskState | null }
 
