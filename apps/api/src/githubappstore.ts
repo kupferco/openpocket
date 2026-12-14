@@ -13,6 +13,12 @@ const titleCase = (s: string) => s.split(/[-_\s]+/).filter(Boolean).map((w) => w
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
 
 export const pgAppStore: AppStore = {
+  async userExists(u) {
+    const { rows } = await pool.query(`SELECT 1 FROM users WHERE github_id = $1 LIMIT 1`, [u.id]);
+    if (rows.length) return true;
+    // The converted instance's owner takes user 1 on the first sign-in: that is not a new account.
+    return !!(config.mode === 'multi' && config.ownerGithubLogin && u.login.toLowerCase() === config.ownerGithubLogin.toLowerCase());
+  },
   async upsertUser(u) {
     // A converted single instance: the owner's first sign-in takes user 1 and all its data (conversion.ts). Everyone else is a new user.
     if (config.mode === 'multi' && config.ownerGithubLogin) {

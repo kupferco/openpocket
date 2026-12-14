@@ -11,6 +11,9 @@ import './firstrun.css';
 // horizontal timeline, read from real state, then the tooltip tour on the real board. /mock/first-run keeps
 // the same screens on made-up data (MockFirstRun.tsx); nothing made up is shown here.
 
+// The sign-up limit message from the server's redirect: only our own wording is shown (OP #796).
+export const limitNoteOf = (v: string | null): string => (v && v.startsWith('Too many sign-up attempts') ? v.slice(0, 200) : '');
+
 type GuideData = { title: string; body: string; provider: string | null; more: string | null };
 
 /** The guide (docs/guides/<id>.md) loaded on demand; nothing is fetched until `on` is true. */
@@ -188,6 +191,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
   const [error, setError] = useState('');
   const [run, setRun] = useState<Run>(null);
   const q = new URLSearchParams(location.search);
+  const limitNote = limitNoteOf(q.get('signup_limit'));
   const notice = q.get('install') === 'requested' ? 'GitHub asked an owner of that account to approve the install. Once they do, come back here.'
     : q.get('install') === 'failed' ? "We couldn't confirm the install with GitHub. Try Choose projects on GitHub again." : '';
 
@@ -262,6 +266,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
       <a className="back" href="/">← Back</a>
       <h2>Sign in with GitHub</h2>
       <p className="t">We use your GitHub account to know who you are. Nothing in your code changes.</p>
+      {limitNote && <p className="error" role="alert">{limitNote}</p>}
       {fr.signedIn
         ? <p className="okline">✓ Signed in as {fr.login}</p>
         : <button type="button" className="ghbtn" disabled={busy} onClick={() => void signIn()}>{GH_MARK}{fr.signInUrl ? 'Continue with GitHub' : 'Continue as a new test user'}</button>}
