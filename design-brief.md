@@ -1,3 +1,22 @@
+# Design brief: Terms and Privacy match the design system (task 794)
+
+## Goal
+The Terms of service and Privacy policy pages look like the sign-up screen: same tokens, type, spacing, colours, header and footer. Wording unchanged.
+
+## Decisions
+- Cause: `site/src/style.css` (the one stylesheet for legal pages, `/signup` and the landing, served at `/legal/style.css` by `apps/api/src/routes/landing.ts`) lacked the `--ctl` token and used older heading sizes (h1 without tight tracking, h2 1.05rem). The pages have no inline CSS.
+- Fix at the one central place: `site/src/style.css` only. No styles copied into the pages, `landing.ts` or `welcome.ts`.
+- `landing.test.ts` fails if the colour tokens (light and dark) differ from `apps/web/src/styles.css`.
+- Not touched: log in and sign up screens, journey footers (OP-754).
+- Mock route: `/terms` and `/privacy` (real pages, no fake data); both added to `.openpocket/screenshots.json`.
+
+## Not decided
+Nothing.
+
+---
+
+---
+
 # Design brief: onboarding journey matches the sketch (task 793)
 
 ## Goal

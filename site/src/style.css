@@ -1,6 +1,6 @@
 /* Same tokens as the app (apps/web/src/styles.css): colours, radius, type. Light and dark follow the device. */
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1b1b1a;--muted:#6d6b66;--line:#e4e2dc;--accent:#3b5bdb;--on-accent:#fff;--hover:rgba(0,0,0,.06);--radius:12px;color-scheme:light;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.45}
-@media (prefers-color-scheme:dark){:root{--bg:#121211;--card:#1c1c1b;--ink:#ecebe7;--muted:#9a9892;--line:#2e2e2c;--accent:#8ea5ff;--on-accent:#0b1030;--hover:rgba(255,255,255,.08);color-scheme:dark}}
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1b1b1a;--muted:#6d6b66;--line:#e4e2dc;--ctl:#9a978f;--accent:#3b5bdb;--on-accent:#fff;--hover:rgba(0,0,0,.06);--radius:12px;color-scheme:light;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.45}
+@media (prefers-color-scheme:dark){:root{--bg:#121211;--card:#1c1c1b;--ink:#ecebe7;--muted:#9a9892;--line:#2e2e2c;--ctl:#6b6a65;--accent:#8ea5ff;--on-accent:#0b1030;--hover:rgba(255,255,255,.08);color-scheme:dark}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink)}
 header,main,footer{max-width:42rem;margin:0 auto;padding:1rem 1.25rem}
@@ -10,8 +10,8 @@ header a:hover{color:var(--ink)}
 header .actions{display:flex;align-items:center;gap:1rem}
 header a.brand{font-weight:700;font-size:1rem;color:var(--ink)}
 main{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:1.5rem auto;padding:1.5rem 1.75rem}
-h1{font-size:1.5rem;line-height:1.2;margin:0 0 .5rem;font-weight:700}
-h2{font-size:1.05rem;margin:1.75rem 0 .4rem;font-weight:600}
+h1{font-size:1.5rem;line-height:1.2;margin:0 0 .5rem;font-weight:700;letter-spacing:-.02em}
+h2{font-size:1.1rem;margin:1.75rem 0 .4rem;font-weight:600}
 p,li{color:var(--ink)}
 .muted,p.muted{color:var(--muted);font-size:.9rem}
 a{color:var(--accent)}
