@@ -38,6 +38,8 @@ import { settleProd } from './sweep.js';
 import { CLOSED_UNMERGED_REASON, shouldAutoArchiveClosed, DEPLOY_NOT_STARTED, archiveBlocker, markLiveBlocker, closeBlocker, mergedNotLive, MERGED_NOT_LIVE, noPreview, spoken } from './status.js';
 import { cadRules } from './cad.js';
 import { screenshotBriefRules, wantsScreenshotRules } from './screenshots.js';
+import { routeForReport } from './previewroutewire.js';
+import { vercelBypassFor } from './vercelbypass.js';
 import { pickVercel, readsVercelPreview, vercelFailureNote, vercelFromComments, vercelFromDeployments } from './vercelpreview.js';
 import { changedFileLinks, fallbackLines, firebaseChannelUrl } from './previewlink.js';
 import * as github from './github.js';
@@ -3784,7 +3786,8 @@ export async function setPreviewChoice(taskId: number, choice: boolean | null): 
   return `${task.ref} ${text}. ${what}`;
 }
 
-export async function previewReady(task: Task, url: string, sha?: string | null): Promise<void> {
+export async function previewReady(task: Task, urlIn: string, sha?: string | null): Promise<void> {
+  let url = urlIn;
   const project = (await getProject(task.projectId))!;
   // OP #534: which commit this preview shows. The report's sha, else the PR's head now (the newest push cancels older previews).
   const builtFrom = sha ?? (task.branch && !config.isPreview ? await github.headSha(repoOf(project), task.branch).catch(() => null) : null) ?? task.headSha;
@@ -3794,8 +3797,13 @@ export async function previewReady(task: Task, url: string, sha?: string | null)
   const quiet = !first;
   // Nothing to look at in the preview (docs, repo or workflow changes only): say review, not preview.
   const review = task.codeChanged === false || task.changeType === 'repo' || task.changeType === 'pipeline';
+  // OP #800: a new build gets a new cache-bust; the same build reported again (a toggle, a route rewrite) keeps its rev (linkRev is left alone).
+  const newBuild = !builtFrom || task.previewSha !== builtFrom;
   const rev = Date.now().toString(36);
-  await updateTask(task.id, { state: task.state === 'stopped' ? undefined : 'preview_ready', previewUrl: url, linkRev: rev, lastNote: 'Preview deployed', notifiedAt: new Date(), ...(builtFrom ? { previewSha: builtFrom } : {}) });
+  // OP #799: the report fills the version's route target; the task's link is the fixed address (the same through a toggle). Without the preview domain, or for an address of no known provider, the reported link stays.
+  const reported = url;
+  url = (await routeForReport(task, reported, { vercelBypass: vercelBypassFor })) ?? reported;
+  await updateTask(task.id, { state: task.state === 'stopped' ? undefined : 'preview_ready', previewUrl: url, ...(newBuild ? { linkRev: rev } : {}), lastNote: 'Preview deployed', notifiedAt: new Date(), ...(builtFrom ? { previewSha: builtFrom } : {}) });
   await noteLatestWork(task.id, { previewUrl: url });
   // The preview is up: read the checks again now, so the stage never stays on Checking after the work is done.
   // Always, not only when the in-memory copy says running: it can be stale. The callback is sent while its own run is
@@ -4218,7 +4226,6 @@ export async function requestGithubPreview(taskId: number): Promise<string> {
     if (!(await github.addPullLabel(repo, pr.number, PREVIEW_ON_LABEL).catch(() => false))) throw new Error("GitHub wouldn't label the pull request");
     await updateTask(task.id, { previewLabel: PREVIEW_ON_LABEL });
   }
-  await updateTask(task.id, { previewHostNote: 'The preview is being built on GitHub, as you chose', lastNote: 'Preview requested on GitHub after the machine failed to start it' });
   return 'The preview is being built on GitHub. I will tell you when it is ready.';
 }
 
@@ -4229,7 +4236,6 @@ export async function dropGithubPreview(taskId: number): Promise<string> {
   if (config.isPreview) return 'The preview is not built here: this is a test copy of OpenPocket.';
   const pr = await github.findPull(repoOf(project), task.branch);
   if (pr && pr.state === 'open') await github.removePullLabel(repoOf(project), pr.number, GITHUB_PREVIEW_LABEL).catch(() => false);
-  await updateTask(task.id, { previewHostNote: null, lastNote: 'Preview moved back to the machine; the cloud preview is being deleted' });
   return 'The cloud preview is being deleted. The preview is on the machine again.';
 }
 

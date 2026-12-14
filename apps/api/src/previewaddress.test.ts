@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dnsNames, fixedHost, ingressFor, parseHost, previewHeaders, projectLabel, safePath, signPreviewToken, switcherUrl, verifyPreviewToken, versionHost } from './previewaddress.js';
+import { fixedHost, parseHost, previewHeaders, projectLabel, safePath, signPreviewToken, switcherUrl, verifyPreviewToken, versionHost } from './previewaddress.js';
 
 test('OP #552 names: a fixed address per project, one origin per version, and back again', () => {
   assert.equal(fixedHost('vib', 'Preview.Example.com'), 'vib.preview.example.com');
@@ -50,8 +50,3 @@ test('OP #552 headers: noindex always, framing only by the switcher and OpenPock
   assert.equal(h['Content-Security-Policy'], 'frame-ancestors https://vib.p.example.com https://op.example.run.app');
 });
 
-test('OP #552 Cloudflare: one wildcard ingress for the domain, a DNS name per address, sorted and unique', () => {
-  assert.deepEqual(ingressFor('p.example.com', 47821), [{ hostname: '*.p.example.com', service: 'http://localhost:47821' }, { service: 'http_status:404' }]);
-  assert.deepEqual(dnsNames({ domain: 'p.example.com', projects: [{ label: 'vib', versions: [475, 475, 12] }, { label: 'app', versions: [] }] }),
-    ['app.p.example.com', 't12--vib.p.example.com', 't475--vib.p.example.com', 'vib.p.example.com']);
-});

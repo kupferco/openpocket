@@ -1,0 +1,9 @@
+# The one preview Worker (OP #798, plan #781). Deployed ONCE with `npm run deploy:preview-worker`; never redeployed to change where a
+# preview goes (that is a row in the database). APP_URL, DOMAIN and the route are passed by the script; secrets are set by it too.
+name = "openpocket-preview"
+main = "../../apps/api/src/previewworker.ts"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+# routes = [{ pattern = "*.<TUNNEL_DOMAIN>/*", zone_name = "<TUNNEL_DOMAIN>" }]  (added by the script)
+# The app's own Worker is on `app.<domain>/*`: a more specific route, so Cloudflare picks it first and this one never sees the app.

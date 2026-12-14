@@ -234,11 +234,10 @@ applied on every start, so it must stay `IF NOT EXISTS` and additive.
   web screens and MCP tools for reset and the open log, a notification for a pending migration, the task card link, Ready from the host.
 - **Task links and Ready from the preview host** (OP #553, phases 5 and 6 of plan #475; `previewtasklink.ts` pure rules, `previewtasklinkwire.ts`, repo variable
   `OPENPOCKET_PREVIEW_HOST`, `preview_slots.stop_requested_at`, `tasks.preview_host_note`, `projects.preview_host_var`). A preview is built in one place. Each heartbeat
-  `syncHostPreviews` gives a task whose version is warm on the branch head the fixed address `?task=&path=` as its preview link (through `previewReady`, so Ready, notices
-  and `link_rev` work as before; `withPreviewPath` keeps the route in `path`); not up yet it says why ("starting on <machine>") as `No preview yet`, a GitHub preview that
-  exists still counts as Ready. Pre-warm is `planHost`'s: Ready and Needs-action tasks are warmed first. `syncPreviewHostVariables` (sweep, 1 min) writes the repo variable
+  `syncHostPreviews` marks a task whose version is warm on the branch head Ready (through `previewReady`) with the one computed address (`previewAddressOf`, OP #800: it writes no link of its own;
+  `link_rev` changes only for a new build, never for a toggle; `withPreviewPath` keeps the route in `path`); not up yet it says why ("starting on <machine>") as `No preview yet`, Pre-warm is `planHost`'s: Ready and Needs-action tasks are warmed first. `syncPreviewHostVariables` (sweep, 1 min) writes the repo variable
   `1` while a machine serves the project and is online (tunnel up, heartbeat under 3 min), else `0`; the `visual` job in `deploy.yml` and `templates/deploy-cloudrun.yml`
-  builds no preview for `1` and keeps task 534's rules otherwise. Going `0` removes the host link from tasks and asks GitHub for a preview (`dropHostLinks`). Onboarding
+  builds no preview for `1` and keeps task 534's rules otherwise. Going `0` changes only who builds the next preview; the task's link stays the same and the address shows the "not running yet" page until one is up (`dropHostLinks` is gone). Onboarding
   sets the variable (`0` for a project nobody serves). Admin Machines page: "Serves previews", projects, versions at once, warm versions per project, address, Reset preview data,
   and the running versions with Stop (stays stopped until someone opens it). Not yet: the cloud VM host.
 - **Local preview database on the machine** (OP #679, task 1 of plan #675; `previewDatabaseSource` in `taskrules.ts` is the one rule: none, neon, server, local; `status.ts` `previewDatabaseReason`;

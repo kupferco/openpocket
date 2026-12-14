@@ -164,6 +164,7 @@ const MATRIX: Record<string, string[] | typeof PUBLIC> = {
   'POST /run': ['tasks.get', 'svc.runFinished'],
   'POST /screenshots': ['tasks.get', 'tasks.update'],
   'POST /jobs': PUBLIC, // cron trigger for the durable job runner, hook secret only, touches no user data
+  'GET /preview-address': ['forRepo'],
   'POST /preview': ['tasks.findByBranch', 'svc.previewReady'],
   'POST /deploy': ['svc.deployReported'],
   'POST /progress': ['tasks.get', 'events.add'],
