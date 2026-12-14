@@ -358,7 +358,7 @@ export function buildPrompt(job, briefFile, prFile, mergeConflict, sessionMode =
     'following CLAUDE.md, in particular its section on sessions started by OpenPocket.',
     'If the brief is a follow-up, the earlier work is already on this branch: read it with',
     `git log and git diff ${p.defaultBranch}... before changing anything.`,
-    mergeConflict ? `FIRST, before anything else: the branch is in the middle of merging ${p.defaultBranch} and these files conflict: see git status. Resolve every conflict keeping both sides' behaviour, run the repo checks, and commit the merge.` : '',
+    mergeConflict ? `FIRST, before anything else: the branch is in the middle of merging ${p.base && p.base !== p.defaultBranch ? `${p.base} (the pull request's base)` : p.defaultBranch} and these files conflict: see git status. Resolve every conflict keeping both sides' behaviour, run the repo checks, and commit the merge.` : '',
     // OP #557 (fast mode): how many checks this round runs. The full run on the feature before staging or prod happens elsewhere.
     p.checks === 'none' ? 'Fast mode: run no checks this round (no typecheck, lint or tests); commit when the change is done. Full checks run later, before staging or prod.' : '',
     p.checks === 'cheap' ? 'Fast mode: run only the cheap checks: the typecheck and the linter if the repo has them, and the tests of the files you changed (not the whole suite). Skip the build. Full checks run later, before staging or prod.' : '',
@@ -1668,7 +1668,17 @@ class Agent {
       conflict = !!(await this.git(dir, ['diff', '--name-only', '--diff-filter=U']).catch(() => ''));
       if (!conflict) await this.git(dir, ['merge', '--abort']).catch(() => null);
     });
-    if (conflict) say(`Merging ${p.defaultBranch} conflicts; the session resolves it first`);
+    let mergedInto = p.defaultBranch;
+    // OP #818: the pull request may target a feature branch or the branch this task builds on; its conflicts exist only there.
+    if (!conflict && p.base && p.base !== p.defaultBranch && (await this.git(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${p.base}`]).catch(() => '')) !== '') {
+      say(`Merging the pull request's base ${p.base}`);
+      await this.git(dir, ['merge', '--no-edit', '-m', `OpenPocket #${p.taskId}: merge ${p.base} into ${p.branch}`, `origin/${p.base}`]).catch(async () => {
+        conflict = !!(await this.git(dir, ['diff', '--name-only', '--diff-filter=U']).catch(() => ''));
+        if (conflict) mergedInto = p.base;
+        else await this.git(dir, ['merge', '--abort']).catch(() => null);
+      });
+    }
+    if (conflict) say(`Merging ${mergedInto} conflicts; the session resolves it first`);
     const mergeStart = await this.git(dir, ['rev-parse', 'HEAD']);
     onInstall();
     await this.installDeps(p.repo, dir, signal, say, marker);
