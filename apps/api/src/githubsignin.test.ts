@@ -9,6 +9,7 @@ import { chooseProject, completeSignIn, userToken, type AppStore, type StoredCon
 import { MemoryOAuthStore, pkceChallenge, registerProvider, unregisterProvider } from './oauth.js';
 import { oauthRoutes, resetAttempts } from './routes/oauth.js';
 import { githubAuthRoutes, githubProvider } from './routes/githubauth.js';
+import { RateWindow, signupRateMessage } from './userlimits.js';
 import { stackBlock } from './stackrules.js';
 
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
@@ -26,6 +27,7 @@ class MemoryStore implements AppStore {
   installs: Installation[] = [];
   projects: { userId: number; fullName: string; installationId: number }[] = [];
   audits: string[] = [];
+  async userExists(u: GithubUser) { return this.users.has(u.id); }
   async upsertUser(u: GithubUser) {
     const cur = this.users.get(u.id) ?? { userId: 100 + this.users.size, active: true };
     this.users.set(u.id, cur);
@@ -342,4 +344,23 @@ test('nothing selected: the chooser says so and links to the install page', asyn
   } finally {
     env.close();
   }
+});
+
+test('the sign-up limit counts only new accounts: an existing user signs in after more than 10 attempts (OP #796)', async () => {
+  const gh = mockGithub();
+  const app = new GithubApp(cfg, gh.http);
+  const win = new RateWindow(3_600_000);
+  const gate = async () => { const w = win.take('1.2.3.4', 10); return w === null ? null : signupRateMessage(10, w); };
+  const store = new MemoryStore();
+  await completeSignIn(app, store, 'good', 'https://op/x', 'v', gate); // creates the account: one count
+  for (let i = 0; i < 15; i++) await completeSignIn(app, store, 'good', 'https://op/x', 'v', gate); // existing: never counted
+  assert.equal(win.take('1.2.3.4', 10), null, 'only one attempt was counted');
+
+  // New accounts are still limited to 10 an hour from one address.
+  const fresh = new MemoryStore();
+  fresh.userExists = async () => false;
+  const win2 = new RateWindow(3_600_000);
+  const gate2 = async () => { const w = win2.take('9.9.9.9', 10); return w === null ? null : signupRateMessage(10, w); };
+  for (let i = 0; i < 10; i++) await completeSignIn(app, fresh, 'good', 'https://op/x', 'v', gate2);
+  await assert.rejects(completeSignIn(app, fresh, 'good', 'https://op/x', 'v', gate2), /Too many sign-up attempts.*10 an hour/);
 });

@@ -66,7 +66,7 @@ export function html(res: Response, status: number, title: string, body: string,
 <style>:root{color-scheme:light dark}body{font:16px system-ui,sans-serif;max-width:30rem;margin:8vh auto;padding:0 1rem}h1{font-size:1.3rem}h2{font-size:1.05rem;margin-top:1.6rem}ul{list-style:none;padding:0}li{display:flex;justify-content:space-between;align-items:center;gap:.8rem;padding:.6rem 0;border-bottom:1px solid #8884}button,a.btn{padding:.5rem .9rem;font:inherit;cursor:pointer}.err{color:#b00020}.muted{opacity:.75}${css}</style></head><body><h1>${esc(title)}</h1>${body}</body></html>`);
 }
 
-export interface GithubAuthDeps { app: GithubApp; store: AppStore; oauth: OAuthStore; base?: (req: Request) => string; template?: string }
+export interface GithubAuthDeps { app: GithubApp; store: AppStore; oauth: OAuthStore; signupGate?: (ip: string) => Promise<string | null>; base?: (req: Request) => string; template?: string }
 
 export function githubAuthRoutes(deps: GithubAuthDeps): Router {
   const { app, store, oauth } = deps;
@@ -119,15 +119,16 @@ export function githubAuthRoutes(deps: GithubAuthDeps): Router {
         // The only callback without our state is GitHub's own "authorize during installation".
         return fail(res, 400, 'This sign-in is missing its state.');
       }
+      const gate = deps.signupGate ? () => deps.signupGate!(req.ip ?? 'unknown') : undefined;
       if (parked?.next && isLanding(parked.next)) {
-        const { userId } = await completeSignIn(app, store, code, redirectUri, verifier);
+        const { userId } = await completeSignIn(app, store, code, redirectUri, verifier, gate);
         res.setHeader('Set-Cookie', [clearCookie(STATE_COOKIE, '/auth/github'), setCookie(SESSION_COOKIE, packSession(userId), '/', SESSION_TTL_MS / 1000)]);
         res.setHeader('Cache-Control', 'no-store');
         return res.redirect(303, parked.next);
       }
       const resumeCookie = cookie(req, RESUME_COOKIE);
       const resume = parked ?? (resumeCookie ? unpackState(resumeCookie, 'resume')?.p ?? null : null);
-      const { userId, installations } = await completeSignIn(app, store, code, redirectUri, verifier);
+      const { userId, installations } = await completeSignIn(app, store, code, redirectUri, verifier, gate);
       const cookies = [clearCookie(STATE_COOKIE, '/auth/github'), setCookie(SESSION_COOKIE, packSession(userId), '/', SESSION_TTL_MS / 1000)];
       if (resume) cookies.push(setCookie(RESUME_COOKIE, packState(resume, 'resume'), '/', 3600));
       res.setHeader('Set-Cookie', cookies);
@@ -141,6 +142,12 @@ export function githubAuthRoutes(deps: GithubAuthDeps): Router {
       // Installed from the first-run journey (no Claude connection waiting): back to /welcome.
       return res.redirect(303, installations.length === 0 ? app.installUrl() : resume || !installReturn ? '/github/installed' : '/welcome');
     } catch (err) {
+      // The sign-up limit: shown on the normal sign-in screen, same wording (OP #796).
+      if (err instanceof GithubAppError && err.code === 'signup_limit') {
+        res.setHeader('Set-Cookie', clearCookie(STATE_COOKIE, '/auth/github'));
+        res.setHeader('Cache-Control', 'no-store');
+        return res.redirect(303, `/?login=1&signup_limit=${encodeURIComponent(err.message)}`);
+      }
       console.error('github callback failed', err instanceof GithubAppError ? err.code : 'error');
       return fail(res, err instanceof GithubAppError && err.code === 'inactive' ? 403 : 400, 'We could not finish signing you in with GitHub.');
     }

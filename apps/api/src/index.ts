@@ -78,17 +78,6 @@ app.get('/healthz/deep', async (_req, res) => {
   const r = await healthReport();
   res.status(r.ok ? 200 : 503).json(r);
 });
-// Sign-up and GitHub sign-in: at most signupsPerHour attempts per address per hour (multi mode only).
-app.use(['/signup', '/auth/github', '/account/signin'], async (req, res, next) => {
-  try {
-    const msg = await signupBlocked(req.ip ?? 'unknown');
-    if (!msg) return next();
-    res.status(429).setHeader('Retry-After', '3600').type('text/plain').send(msg);
-  } catch (err) {
-    next(err);
-  }
-});
-
 registerBuiltInProviders();
 app.use(oauthRoutes(pgOAuthStore));
 const ghApp = config.mode === 'multi' ? githubApp() : null;
@@ -99,7 +88,7 @@ app.use(githubInstallRoutes({
   async login(userId) { return (await pool.query<{ login: string }>('SELECT login FROM users WHERE id = $1', [userId])).rows[0]?.login ?? null; },
 }));
 if (ghApp) {
-  app.use(githubAuthRoutes({ app: ghApp, store: pgAppStore, oauth: pgOAuthStore }));
+  app.use(githubAuthRoutes({ app: ghApp, store: pgAppStore, oauth: pgOAuthStore, signupGate: signupBlocked }));
   const eng = engineDeps();
   if (eng) app.use(engineRoutes(eng));
   app.use(accountRoutes({ store: pgAccountStore, providerRevoke, del: pgDeleteStore, enqueueDeletion }));
