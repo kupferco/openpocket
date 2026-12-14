@@ -1,10 +1,15 @@
 // Pure rules of the first-run journey (OP #519): four setup steps, then a tooltip tour on the board.
-export const SETUP_STEPS = [
+// The whole signed-out journey, defined once (OP #793, sketch "Landing page and signup"): every screen and its progress bar read this.
+// Landing is step 1 and has no bar; the bar runs over the other four. The badge is the small second line under a label.
+export const JOURNEY = [
+  { id: 'landing', label: 'Landing', badge: '' },
   { id: 'signin', label: 'Sign in', badge: 'GitHub' },
   { id: 'install', label: 'Allow access', badge: 'GitHub' },
   { id: 'ai', label: 'Choose your AI', badge: 'AI provider' },
   { id: 'project', label: 'Start a project', badge: 'Hosting provider' },
 ] as const;
+/** The steps the progress bar shows (everything after the landing page). */
+export const SETUP_STEPS = JOURNEY.slice(1);
 
 export type TourView = 'board' | 'admin';
 /** target '' = a welcome step with nothing to point at (centred). */
