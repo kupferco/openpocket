@@ -20,6 +20,7 @@ import { RenameTitle, renameApi } from './RenameTitle';
 import { LIST_CHIPS, columnsForChip, listColumns, withOwnerColumn } from './tasktablerules';
 import { openFromAddress, redirectToRefs, resolveTaskParam } from './links';
 import { approveOutcome, type ApproveResult, featureHref, stageName, statusDetail, updatedLine, chainOrder, afterMarker, testCostLine } from './tasks';
+import { useGithubSync, SYNC_EVERY_MS } from './githubsync';
 import { changedTasks, pollInterval, updatedAgo, upsertTask, useLive, useTick, useVisiblePoll } from './live';
 import { offerOrder, moveAcross, SIZE_TEXT, type SizeChoice } from './tasks';
 import { defaultOwnerFilter, ownerFilterKey, ownerMatches, ownerName, readOwnerFilter, showOwners, ownersIn, type Owner, type OwnerFilter } from '../../api/src/owners';
@@ -2420,6 +2421,9 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
     }
   }, [commit]);
   useEffect(() => void load(), [load]);
+  // OP #804: the tasks on the page follow GitHub while it is open (the server reads them, the list is loaded again when one changed).
+  const syncIds = useRef<number[]>([]);
+  const gh = useGithubSync(() => ({ taskIds: syncIds.current }), () => void load(), SYNC_EVERY_MS);
   const reloadUntracked = un.reload;
   const setActingIds = (f: (a: number[]) => number[]) => { actingRef.current = f(actingRef.current); setActing(actingRef.current); };
   const act = useCallback(async (id: number, fn: () => Promise<string | null>) => {
@@ -2510,6 +2514,7 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
   if (target && !page.includes(target)) page.push(target);
 
   const visible = new Set(rows.map((t) => t.id));
+  syncIds.current = page.filter((t) => t.prUrl && ['pr_open', 'preview_ready', 'prod_queued', 'waiting_checks'].includes(t.state)).map((t) => t.id);
   const picked = selected.filter((id) => visible.has(id));
   const allPicked = rows.length > 0 && picked.length === rows.length;
   const tick = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -2637,7 +2642,8 @@ function Tasks({ tourModal, focus, openHistory, openAdminHistory, filters, reset
           {failed && !refreshing
             ? <span className="tm-upd bad-note" role="status">Couldn't update <button type="button" className="linkbtn" onClick={() => void load(true)}>Retry</button></span>
             : <span className="tm-upd muted updated" aria-live="off">{updatedAgo(updatedAt, now)}</span>}
-          <button type="button" className={`tm-ib refresh iconbtn${refreshing ? ' busy' : ''}`} disabled={refreshing} onClick={() => void load(true)}
+          {gh.syncing && <span className="tm-upd muted updating" role="status"><span className="spinner" aria-hidden="true" /> Updating from GitHub</span>}
+          <button type="button" className={`tm-ib refresh iconbtn${refreshing || gh.syncing ? ' busy' : ''}`} disabled={refreshing} onClick={() => void gh.syncNow().then(() => load(true))}
             aria-label="Refresh now" data-tip="Refresh" aria-busy={refreshing}>
             <svg aria-hidden className="tm-ic refresh-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
           </button>

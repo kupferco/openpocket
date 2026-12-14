@@ -20,8 +20,8 @@ export interface EventActions {
   retryChecksLater?(taskId: number, sha: string): void;
   reconcileProd(taskId: number): Promise<string | void>;
   previewReady(taskId: number, url: string, sha?: string | null): Promise<void>;
-  /** Starts what waits on this Live task; returns how many it released. Idempotent. */
-  releaseDependents(taskId: number): Promise<number>;
+  /** The chain manager (chains.ts) for a task that went Live: starts what waits on it. Idempotent; returns what happened. */
+  chainTaskLive(taskId: number): Promise<string>;
   deployReported(repo: { owner: string; name: string }, report: Record<string, unknown>): Promise<void>;
 }
 
@@ -81,10 +81,9 @@ export const handlers: Handlers<EventActions> = {
     }
     return `reconciled ${ts.length}${why.length ? ` (${why.join('; ')})` : ''}`;
   },
-  // Live, by any path: release every Awaiting task and approved deploy that waits on it. Safe to run twice.
+  // Live, by any path: the chain manager releases every Awaiting task and approved deploy that waits on it. Safe to run twice.
   'task.live': async (_ev, id, a) => {
     if (id == null) return 'no task';
-    const n = await a.releaseDependents(id);
-    return `released ${n}`;
+    return a.chainTaskLive(id);
   },
 };

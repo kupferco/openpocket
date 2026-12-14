@@ -134,8 +134,8 @@ test('the Awaiting line names the task by its ref and where it is now', () => {
 test('the release is wired to both moments, not only to Live', () => {
   const svc = readFileSync(new URL('./service.ts', import.meta.url), 'utf8');
   assert.match(svc, /readyNow\(task\.status\.key, fresh\.status\.key\)/);
-  assert.match(readFileSync(new URL('./releasewire.ts', import.meta.url), 'utf8'), /taskApproved/);
-  assert.match(readFileSync(new URL('./releaseengine.ts', import.meta.url), 'utf8'), /deps\.taskApproved/);
+  assert.match(readFileSync(new URL('./releasewire.ts', import.meta.url), 'utf8'), /chainInFeature/);
+  assert.match(readFileSync(new URL('./releaseengine.ts', import.meta.url), 'utf8'), /deps\.chainInFeature/);
 });
 
 test('readyNow fires when a task first becomes Ready or on staging', () => {

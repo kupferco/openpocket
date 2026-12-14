@@ -51,7 +51,8 @@ import { listTasks } from './repos/tasks.js';
 import { sweepContracts } from './contractwire.js';
 import { sweepPublicUrl } from './publicurlwire.js';
 import { startWebhookQueue } from './webhookqueuewire.js';
-import { archiveClosedTasks, checkAwaiting, releaseMissedDependents, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, commitQuietPlanAnswers, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
+import { sweepChains } from './chainswire.js';
+import { archiveClosedTasks, checkPushAndGoesLive, sweepManualDone, refresh, ensureTrainJobs, healProdLocks, checkProdInvariant, stopStuckRuns, checkStuck, checkUsageLimits, runAutopilot, commitQuietPlanAnswers, checkMachines, reconcileStaleChecks, reconcileRunFlags, retryTransientRuns, settleProdSweep } from './service.js';
 import { sweepSketches } from './sketch.js';
 import { reconcileFeatures, healFeatureMergedTasks } from './reconcilefeatures.js';
 import { syncAllUntracked } from './untrackedwire.js';
@@ -209,10 +210,10 @@ const startPurge = periodic('purge.events', 6 * 3600_000, async () => (await pur
 const last = new Map<number, number>();
 const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
   await runSteps([
-    // First: the net for dependents that Live did not release must not wait behind the slow refresh below.
-    ['missed releases', releaseMissedDependents],
-    // OP #746: every wait (ready, merged, live) is judged right after, not behind the slow refresh of every task.
-    ['awaiting', checkAwaiting],
+    // First, not behind the slow refresh below: the chain manager's net (OP-768). Every wait (ready, merged, live) is judged again,
+    // a step that hiccuped gets its one retry and a step that sat too long is stopped, said out loud.
+    ['chains', sweepChains],
+    ['computer and goes-live waits', checkPushAndGoesLive],
     ['stale checks', reconcileStaleChecks],
     ['run flags', reconcileRunFlags],
     ['transient retries', retryTransientRuns],

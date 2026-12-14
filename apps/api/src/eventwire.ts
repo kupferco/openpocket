@@ -1,7 +1,8 @@
 import { findTaskByBranch, findTaskByDeploySha, getTask, tasksAwaitingProd } from './repos/tasks.js';
 import { findProjectByRepo, getProject } from './repos/projects.js';
 import { pgEventStore } from './repos/taskevents.js';
-import { deployReported, markMergedByEvent, previewReady, reconcileProd, reconcileRun, releaseDependentsOf, refresh, retryChecksIfNoRun, runFinished, type DeployReport, type RunReport } from './service.js';
+import { deployReported, markMergedByEvent, previewReady, reconcileProd, reconcileRun, refresh, retryChecksIfNoRun, runFinished, type DeployReport, type RunReport } from './service.js';
+import { emitChain } from './chainswire.js';
 import { recordEvent, type IntakeDeps, type Recorded } from './eventintake.js';
 import { handlers, type EventActions, type TaskLite } from './eventhandlers.js';
 import type { TaskEvent } from './events.js';
@@ -35,7 +36,12 @@ const actions: EventActions = {
     const t = await getTask(id);
     if (t) await previewReady(t, url, sha);
   },
-  releaseDependents: (id) => releaseDependentsOf(id),
+  chainTaskLive: async (id) => {
+    const t = await getTask(id);
+    if (!t) return 'no task';
+    const r = await emitChain('task.live', id, t.projectId);
+    return `chain: ${r.done} of ${r.steps} steps done${r.stopped ? `, ${r.stopped} stopped` : ''}`;
+  },
   deployReported: async (r, report) => {
     const p = await findProjectByRepo(r.owner, r.name);
     if (p) await deployReported(p, report as unknown as DeployReport);
