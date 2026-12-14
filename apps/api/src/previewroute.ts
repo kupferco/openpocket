@@ -125,7 +125,7 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeA
 const shell = (title: string, body: string, head = ''): string => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title>${head}<style>body{font:16px system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#f6f6f4;color:#1a1a1a}@media(prefers-color-scheme:dark){body{background:#161616;color:#eee}}main{max-width:28rem;padding:2rem;text-align:center}</style></head><body>${body}</body></html>`;
 // Shown when no target is up: retries by itself.
 export const startingPage = (label: string, number: number): string =>
-  shell('Starting', `<main><h1>${esc(versionName(number))} is starting</h1><p>The preview of ${esc(label)} is not up yet. This usually takes about 40 seconds. This page tries again by itself.</p></main>`, '<meta http-equiv="refresh" content="5">');
+  shell('Starting', `<main><h1>${esc(versionName(number))} is not running yet</h1><p>The preview of ${esc(label)} is starting, or the machine that runs it is offline. Starting usually takes about 40 seconds. This page tries again by itself, and the link stays the same.</p></main>`, '<meta http-equiv="refresh" content="5">');
 export const notFoundPage = (): string => shell('Not found', '<main><h1>No preview here</h1><p>This address is not a preview of anything.</p></main>');
 // The version switcher for every project: built from the route table, needs no machine and no cloud service.
 export function switcherPage(a: Extract<RouteAnswer, { status: 'switcher' }>, picked: { task?: string | null; path?: string | null } = {}): string {
