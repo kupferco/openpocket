@@ -1,3 +1,4 @@
+import { afterWord } from '../deployafter.js';
 import { RUN_ON_GITHUB_ACTION } from '../taskrules.js';
 import { principalFor } from '../orgs.js';
 import { profileKeyRoutes } from './profilekey.js';
@@ -1132,7 +1133,7 @@ admin.post('/tasks/:id/schema/approve', async (req, res) => {
 });
 admin.post('/tasks/:id/manual-done', act(async (id, _body, sc) => ({ text: await sc.svc.manualDone(id) })));
 
-const depList = z.array(z.object({ task_id: z.number().int(), criterion: z.enum(['after_ready', 'after_merged', 'after_live']).optional() }));
+const depList = z.array(z.object({ task_id: z.number().int(), criterion: z.enum(['after_ready', 'after_merged', 'after_in_feature', 'after_live']).optional() }));
 const createBody = z.object({
   projectId: z.number().int(),
   plan: z.string().trim().min(1, 'Write the description first.'),
@@ -1191,7 +1192,7 @@ admin.post('/tasks/:id/edit', act(async (id, body, sc) => {
   return { text: await sc.svc.editBacklogTask(id, { ...parsed.data, depends: parsed.data.dependsOn }) };
 }));
 admin.post('/tasks/:id/start-now', act(async (id, _body, sc) => ({ text: await sc.svc.startAwaitingNow(id) })));
-const depsBody = z.object({ dependsOn: z.array(z.object({ task_id: z.number().int(), criterion: z.enum(['after_ready', 'after_merged', 'after_live']).optional() })) });
+const depsBody = z.object({ dependsOn: z.array(z.object({ task_id: z.number().int(), criterion: z.enum(['after_ready', 'after_merged', 'after_in_feature', 'after_live']).optional() })) });
 admin.post('/tasks/:id/dependencies', act(async (id, body, sc) => {
   const parsed = depsBody.safeParse(body);
   if (!parsed.success) throw new Error('Expected { dependsOn: [{ task_id, criterion }] }');
@@ -1219,9 +1220,9 @@ admin.post('/tasks/:id/fix', act(async (id, body, sc) => {
   if (!task) throw new Error('Not found');
   const text = sendBackText(task, body.text);
   const after = Array.isArray(body.after) ? body.after.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
-  const crit = body.afterCriterion === 'after_merged' ? 'after_merged' : 'after_live';
+  const crit = body.afterCriterion === 'after_in_feature' ? 'after_in_feature' : body.afterCriterion === 'after_merged' ? 'after_merged' : 'after_live';
   const r = await sc.svc.continueTask(id, text, after, 'owner', crit);
-  if (after.length) return { text: `Stored. It is sent when ${after.map((n) => `#${n}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${crit === 'after_merged' ? 'merged' : 'live'}.` };
+  if (after.length) return { text: `Stored. It is sent when ${after.map((n) => `#${n}`).join(', ')} ${after.length === 1 ? 'is' : 'are'} ${afterWord(crit)}.` };
   return { text: r.queued ? 'Queued. It starts when the current run finishes.' : 'Sent back. Claude is on it.' };
 }));
 
@@ -1238,7 +1239,7 @@ admin.post('/tasks/:id/deploy', act(async (id, body, sc) => {
     return { text: await sc.svc.putOnStaging(id, hash) };
   }
   const after = Array.isArray(body.after) ? body.after.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
-  return { text: await sc.svc.deployToProdWeb(id, after, body.afterCriterion === 'after_merged' ? 'after_merged' : 'after_live') };
+  return { text: await sc.svc.deployToProdWeb(id, after, body.afterCriterion === 'after_in_feature' ? 'after_in_feature' : body.afterCriterion === 'after_merged' ? 'after_merged' : 'after_live') };
 }));
 admin.post('/tasks/:id/cancel-send-after', act(async (id, _body, sc) => ({ text: await sc.svc.cancelSendAfter(id) })));
 admin.post('/tasks/:id/find-out', act(async (id, _body, sc) => sc.svc.findOutWhatFailed(id)));

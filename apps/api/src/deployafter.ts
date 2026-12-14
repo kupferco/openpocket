@@ -7,9 +7,9 @@ import { GATES, isHeavy, inProdDeployState } from './gates.js';
 
 // Stored on the task (tasks.deploy_after) while it sits in Awaiting. The approval (code or the board's
 // own confirm) was given up front; `prevState` is where the task goes back to when it is cancelled or bounced.
-export type AfterCriterion = 'after_merged' | 'after_live';
-export const afterVerb = (c: AfterCriterion | undefined): string => (c === 'after_merged' ? 'was merged' : 'went live');
-export const afterWord = (c: AfterCriterion | undefined): string => (c === 'after_merged' ? 'merged' : 'live');
+export type AfterCriterion = 'after_merged' | 'after_in_feature' | 'after_live';
+export const afterVerb = (c: AfterCriterion | undefined): string => (c === 'after_in_feature' ? 'was merged into the feature' : c === 'after_merged' ? 'was merged' : 'went live');
+export const afterWord = (c: AfterCriterion | undefined): string => (c === 'after_in_feature' ? 'in the feature' : c === 'after_merged' ? 'merged' : 'live');
 
 export interface DeployAfter {
   ids: number[];
@@ -36,6 +36,8 @@ export interface BlockerView {
   archived?: boolean;
   // A follow-up or retry is running or queued on it, so a failure is being fixed.
   fixing?: boolean;
+  // Merged into its feature's branch (release_tasks 'in_feature').
+  inFeature?: boolean;
 }
 
 export type AfterResult = { kind: 'met' } | { kind: 'waiting' } | { kind: 'blocked'; why: string };
@@ -46,7 +48,9 @@ export function checkAfter(id: number, b: BlockerView | null, criterion: AfterCr
   if (!b) return { kind: 'blocked', why: `${idRef(id)} no longer exists` };
   if (b.state === 'merged' && b.prodState === 'live') return { kind: 'met' };
   // after_merged: its pull request is in main; the production deploy is not waited for.
-  if (criterion === 'after_merged' && b.state === 'merged') return { kind: 'met' };
+  if (criterion === 'after_merged' && (b.state === 'merged' || b.inFeature)) return { kind: 'met' };
+  // after_in_feature: its pull request is merged into the feature branch (or already past that).
+  if (criterion === 'after_in_feature' && (b.state === 'merged' || b.inFeature)) return { kind: 'met' };
   if (b.state === 'closed') return { kind: 'blocked', why: `${idRef(id)} was closed` };
   if (b.state === 'no_changes') return { kind: 'blocked', why: `${idRef(id)} made no changes` };
   if (b.state === 'failed' && !b.fixing) return { kind: 'blocked', why: `${idRef(id)} failed` };
@@ -80,7 +84,7 @@ export const idsText = (ids: number[]): string => ids.map((i) => `${idRef(i)}`).
 export const deployAfterLine = (ids: number[], criterion?: AfterCriterion, mergedIds: number[] = []): string =>
   mergedIds.length && mergedIds.length < ids.length
     ? `Deploys after ${idsText(ids.filter((i) => !mergedIds.includes(i)))} is live and ${idsText(mergedIds)} is merged`
-    : `Deploys after ${idsText(ids)}${criterion === 'after_merged' || (mergedIds.length && mergedIds.length === ids.length) ? ' is merged' : ''}`;
+    : `Deploys after ${idsText(ids)}${criterion === 'after_in_feature' ? ' is merged into the feature' : criterion === 'after_merged' || (mergedIds.length && mergedIds.length === ids.length) ? ' is merged' : ''}`;
 
 // The note when the delayed deploy is dropped: plain, with what to do.
 export const bouncedNote = (why: string): string => `Not deployed: ${why}. Check it, then deploy again.`;
@@ -123,7 +127,7 @@ export interface SendAfter {
   at: string;
 }
 
-export const sendAfterLine = (ids: number[], criterion?: AfterCriterion): string => `Follow-up waits for ${idsText(ids)}${criterion === 'after_merged' ? ' to be merged' : ''}`;
+export const sendAfterLine = (ids: number[], criterion?: AfterCriterion): string => `Follow-up waits for ${idsText(ids)}${criterion === 'after_merged' ? ' to be merged' : criterion === 'after_in_feature' ? ' to be merged into the feature' : ''}`;
 export const sendBouncedNote = (why: string): string => `Follow-up not sent: ${why}. Check it, then send it again.`;
 
 // Why a task can't be given a follow-up that waits: it needs a branch and nothing running or waiting on it.

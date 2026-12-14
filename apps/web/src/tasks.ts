@@ -457,7 +457,7 @@ export function actionsFor(t: Task): ActionKey[] {
 const SCHEDULABLE = ['pr_open', 'preview_ready', 'on_staging', 'prod_skipped', 'failed', 'stopped', 'no_changes'];
 export const canSchedule = (t: Task): boolean => SCHEDULABLE.includes(t.state) && !t.runActive && !t.followups?.length && !archived(t);
 
-export const CRIT_WORD = { after_ready: 'ready', after_merged: 'merged', after_live: 'live' } as const;
+export const CRIT_WORD = { after_ready: 'ready', after_merged: 'merged', after_in_feature: 'in the feature', after_live: 'live' } as const;
 // "after #124 is live", "after #124 is live and #125 is ready"
 export function chainText(deps: NonNullable<Task['dependsOn']>): string {
   const parts = deps.map((d) => `${idRef(d.taskId)} is ${CRIT_WORD[d.criterion]}`);
@@ -651,18 +651,19 @@ export const depsLabel = (deps: NonNullable<Task['dependsOn']>): string =>
 // The two points a dependency can wait for, as the form words them.
 export const CRITERIA = [
   { key: 'after_live', label: 'is live in production' },
+  { key: 'after_in_feature', label: 'is merged into the feature' },
   { key: 'after_merged', label: 'is merged into main' },
   { key: 'after_ready', label: 'has a preview ready' },
 ] as const;
 
 // "47 live, 48 ready" → dependencies; a bare number means live. Null = not understood.
-export function parseDeps(input: string): { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[] | null {
-  const out: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_live' }[] = [];
+export function parseDeps(input: string): { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[] | null {
+  const out: { task_id: number; criterion: 'after_ready' | 'after_merged' | 'after_in_feature' | 'after_live' }[] = [];
   // "OpenBlah #138 (live)": the project name in front of the number is allowed.
   for (const part of input.split(/[,;]/).map((p) => p.trim().replace(/^[^#]+(?=#)/, '')).filter(Boolean)) {
-    const m = /^#?(\d+)(?:\s*\(?\s*(ready|merged|live|after_ready|after_merged|after_live)\s*\)?)?$/i.exec(part);
+    const m = /^#?(\d+)(?:\s*\(?\s*(ready|merged|in the feature|in_feature|live|after_ready|after_merged|after_in_feature|after_live)\s*\)?)?$/i.exec(part);
     if (!m) return null;
-    out.push({ task_id: Number(m[1]), criterion: /ready/i.test(m[2] ?? '') ? 'after_ready' : /merged/i.test(m[2] ?? '') ? 'after_merged' : 'after_live' });
+    out.push({ task_id: Number(m[1]), criterion: /ready/i.test(m[2] ?? '') ? 'after_ready' : /feature/i.test(m[2] ?? '') ? 'after_in_feature' : /merged/i.test(m[2] ?? '') ? 'after_merged' : 'after_live' });
   }
   return out;
 }
