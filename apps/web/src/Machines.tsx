@@ -237,7 +237,7 @@ function PreviewHost({ m, projects, set, onChange }: { m: Machine; projects: Pro
     <fieldset className="machine-allow preview-host" data-preview-host={m.servesPreviews ? 'on' : 'off'}>
       <legend>Serves previews</legend>
       <label><input type="checkbox" checked={m.servesPreviews} onChange={(e) => void set({ servesPreviews: e.target.checked })} /> Build previews on this machine</label>
-      <p className="muted small">On: previews of this project's tasks are built on this machine. Off: GitHub builds them. If this machine goes offline, GitHub builds them instead.</p>
+      <p className="muted small">On: previews of this project's tasks run on this machine. Off: GitHub builds them in the cloud. Either way the link to a preview is the same. While this machine is offline, GitHub builds new previews and the link shows a "not running yet" page until one is up.</p>
       {m.servesPreviews && (
         <>
           <div className="row machine-set">

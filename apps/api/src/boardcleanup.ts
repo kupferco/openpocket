@@ -8,7 +8,7 @@ import { pool } from './db.js';
 import { claimParked } from './repos/tasks.js';
 import { featureTaskIdsSql, deleteRelease, featureTaskFacts, removeTaskFromRelease, withBackfillLock } from './repos/releases.js';
 import { featureFor, type EngineDeps } from './releaseengine.js';
-import { featureIsFinished, taskIsGone } from './releases.js';
+import { featureIsFinished, NOT_ARCHIVED_SQL, taskIsGone } from './releases.js';
 import { featureHasWork, featureIsBacklog } from './taskrules.js';
 import { countReleaseTasks } from './repos/releases.js';
 import { addRound } from './repos/rounds.js';
@@ -64,7 +64,7 @@ export async function reconcileBoard(deps: Pick<EngineDeps, 'git'> | null = null
   const done = await withBackfillLock(async () => {
     const report: CleanupReport = { deletedFeatures: [], movedTasks: [], featuresMade: [], detachedTasks: [] };
     const taskRows = async (): Promise<CleanupTask[]> => (await pool.query(
-      `SELECT id, title, state, backlog_prev_state, release_id FROM tasks WHERE state = 'backlog'`)).rows
+      `SELECT id, title, state, backlog_prev_state, release_id FROM tasks WHERE state = 'backlog' AND ${NOT_ARCHIVED_SQL}`)).rows
       .map((r) => ({ id: Number(r.id), title: r.title as string, state: r.state as string, backlogPrevState: (r.backlog_prev_state as string | null) ?? null, releaseId: r.release_id === null ? null : Number(r.release_id) }));
     const first = planCleanup([], await taskRows());
     for (const t of first.restoreParked) {

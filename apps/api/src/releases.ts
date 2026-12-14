@@ -177,6 +177,9 @@ export function previousStage(r: Rules, current: string): string | null {
 export const taskIsGone = (t: { state: string; archiveOverride?: string | null }, rt?: ReleaseTaskState): boolean =>
   (t.state === 'closed' || t.archiveOverride === 'archived') && t.state !== 'merged' && rt !== 'in_feature';
 
+/** OP #813: the SQL side of `taskIsGone`'s archive half, for a query on `tasks` (alias `t` or none): an archived task is never given a feature. Shared so the board cleanup and `openTasksWithoutRelease` cannot disagree. */
+export const NOT_ARCHIVED_SQL = "archive_override IS DISTINCT FROM 'archived'";
+
 /** One task of a feature, from either link (`release_tasks`, or only `tasks.release_id`: `place` is null then). */
 export interface FeatureTaskFact { state: string; archiveOverride?: string | null; place: ReleaseTaskState | null }
 

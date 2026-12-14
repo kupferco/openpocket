@@ -794,6 +794,22 @@ jobs:
           if [ -z "$n" ]; then echo "::notice::No OpenPocket-Task line in the pull request, so no preview."; fi
           echo "number=$n" >> "$GITHUB_OUTPUT"
 
+      # OP #799: the preview's fixed address comes from OpenPocket (it knows the project code and the task's number). Best effort: empty keeps the old behaviour.
+      - name: Ask OpenPocket for the preview address
+        id: address
+        if: steps.task.outputs.number != ''
+        env:
+          OPENPOCKET_URL: ${{ secrets.OPENPOCKET_URL || secrets.VIBER_URL }}
+          OPENPOCKET_HOOK_SECRET: ${{ secrets.OPENPOCKET_HOOK_SECRET || secrets.VIBER_HOOK_SECRET }}
+          TASK: ${{ steps.task.outputs.number }}
+        run: |
+          url=""
+          if [ -n "$OPENPOCKET_URL" ] && [ -n "$OPENPOCKET_HOOK_SECRET" ]; then
+            url="$(curl -sS --connect-timeout 5 -m 20 -G "$OPENPOCKET_URL/hooks/preview-address" --data-urlencode "repo=${{ github.repository }}" --data-urlencode "task=$TASK" \
+              -H "Authorization: Bearer $OPENPOCKET_HOOK_SECRET" | jq -r '.url // empty' 2>/dev/null || true)"
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
       - name: Say so when Google sign-in is not set up
         if: steps.task.outputs.number != '' && env.CAN_DEPLOY != 'true'
         run: echo "::warning::Preview skipped. Repository variables GCP_WIF_PROVIDER and GCP_DEPLOY_SA are not set."
@@ -820,6 +836,8 @@ jobs:
           PREVIEW_ID: ${{ steps.task.outputs.number }}
           PREVIEW_BRANCH: ${{ github.head_ref }}
           SEED_REV: ${{ github.event.pull_request.head.sha }}
+          # OP #799: the preview's fixed address, asked from OpenPocket in the step above; empty without the preview domain.
+          PREVIEW_PUBLIC_URL: ${{ steps.address.outputs.url }}
         run: bash scripts/deploy.sh
 
       - name: Check the one-tap test login works on the preview
