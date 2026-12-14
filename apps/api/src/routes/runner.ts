@@ -20,7 +20,8 @@ import { diagnoseMachineRun, handleLostJobs, machineRunStarted, previewReady } f
 import { readFileSync } from 'node:fs';
 import { SYNC_SCRIPT } from '../syncscript.js';
 import { installScript } from '../installscript.js';
-import { ensurePreviewRoutes, ensureTunnel } from '../tunnels.js';
+import { syncMachineRoutes } from '../previewroutewire.js';
+import { ensureMachineIngress, ensureTunnel } from '../tunnels.js';
 import { recordSessionReport } from '../featuresessionwire.js';
 import { syncHostPreviews } from '../previewtasklinkwire.js';
 
@@ -86,12 +87,14 @@ runner.post('/heartbeat', async (req, res) => {
   res.json({ disabled: a.disabled, ...hb, tunnel, serverUrl: advertisedUrl(config.publicUrl, config.environment, config.isPreview) });
 });
 
+// OP #799: the machine's versions are route rows (`preview_routes`, provider machine); no DNS name or ingress per address.
 const routesDone = new Map<number, string>();
-async function syncRoutes(machineId: number, projects: { label: string; versions: { number: number }[] }[]): Promise<void> {
-  const wanted = projects.map((p) => ({ label: p.label, versions: p.versions.map((v) => v.number) }));
-  const sig = JSON.stringify(wanted);
+async function syncRoutes(machineId: number, projects: { projectId: number; label: string; versions: { number: number; title?: string }[] }[]): Promise<void> {
+  const sig = JSON.stringify(projects.map((p) => [p.projectId, p.label, p.versions.map((v) => v.number)]));
   if (routesDone.get(machineId) === sig) return;
-  if (await ensurePreviewRoutes(machineId, wanted)) routesDone.set(machineId, sig);
+  if (!(await ensureMachineIngress(machineId))) return;
+  await syncMachineRoutes(machineId, projects);
+  routesDone.set(machineId, sig);
 }
 
 runner.get('/sync-script', (_req, res) => { res.type('text/x-shellscript').send(SYNC_SCRIPT); });

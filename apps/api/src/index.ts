@@ -59,6 +59,8 @@ import { SWEEP_EVERY_MS, runSteps, sweepOnce } from './sweep.js';
 import { syncActionsRuns } from './actionsusage.js';
 import { pgJobStore, registerHandler, runDueJobs } from './jobstore.js';
 import { mcpBlocked, signupBlocked } from './userlimitsdb.js';
+import { previewRouteRoutes } from './routes/previewroute.js';
+import { checkWorkerUsage, rewriteStoredLinks } from './previewroutewire.js';
 import { healthReport, markSweepDone, sendHealthAlert } from './healthwire.js';
 import { currentUserId } from './scope.js';
 
@@ -111,6 +113,7 @@ if (config.mode === 'multi' || freshLoginEnabled(config.environment, config.mode
   if (fr) app.use('/api', firstRunRoutes(fr, originOf));
 }
 if (freshLoginEnabled(config.environment, config.mode)) app.use('/api', previewFreshRoutes());
+app.use(previewRouteRoutes);
 app.use(landingRoutes());
 app.use(guideRoutes());
 app.use('/api', admin);
@@ -245,12 +248,15 @@ const startSweep = periodic('sweep.tasks', SWEEP_EVERY_MS, async () => {
     ['sketches', sweepSketches],
     ['untracked pull requests', throttled(2 * 60_000, syncAllUntracked)],
     ['health alerts', throttled(5 * 60_000, sendHealthAlert)],
+    ['preview worker usage', throttled(30 * 60_000, () => checkWorkerUsage())],
   ], (name, err) => console.error(`sweep step ${name} failed`, err));
   markSweepDone();
 });
 await startPurge();
 if (!config.isPreview) {
   await ensureTrainJobs().catch((err: unknown) => console.error('prod train jobs check failed', err));
+  // OP #799: open tasks' stored run.app / vercel.app links move to the fixed address once (idempotent).
+  await rewriteStoredLinks().catch((err: unknown) => console.error('preview link rewrite failed', err));
   await healFeatureMergedTasks().catch((err: unknown) => console.error('merged-into-feature correction at start failed', err));
   await reconcileFeatures().catch((err: unknown) => console.error('feature reconcile at start failed', err));
   // One-off cleanup of existing closed tasks, then kept up by the sweep job.

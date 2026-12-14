@@ -82,14 +82,3 @@ export function previewHeaders(i: { switcherHost: string; openpocketUrl?: string
   const ancestors = [`https://${i.switcherHost}`, i.openpocketUrl ? new URL(i.openpocketUrl).origin : null].filter(Boolean).join(' ');
   return { 'X-Robots-Tag': 'noindex, nofollow', 'Content-Security-Policy': `frame-ancestors ${ancestors}`, 'Referrer-Policy': 'no-referrer' };
 }
-
-// ---- Cloudflare: the one catch-all ingress of a host's tunnel, and the DNS names that point at it ----
-export function ingressFor(domain: string, proxyPort: number): { hostname?: string; service: string }[] {
-  return [{ hostname: `*.${domainOf(domain)}`, service: `http://localhost:${proxyPort}` }, { service: 'http_status:404' }];
-}
-// Every name a served project needs: its fixed address and one per listed version. Deduplicated, sorted.
-export function dnsNames(i: { domain: string; projects: { label: string; versions: number[] }[] }): string[] {
-  const out = new Set<string>();
-  for (const p of i.projects) { out.add(fixedHost(p.label, i.domain)); for (const n of p.versions) out.add(versionHost(p.label, n, i.domain)); }
-  return [...out].sort();
-}

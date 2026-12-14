@@ -139,3 +139,38 @@ test('OP #768: the SQL delete honours the grace period too', () => {
   const fn = src.slice(src.indexOf('export async function deleteEmptyFeatures'), src.indexOf('export async function sweepStaleAndEmpty'));
   assert.match(fn, /created_at < now\(\) - make_interval/);
 });
+
+// OP #813: an archived Backlog task gets no feature, however many times the board cleanup runs.
+test('OP #813: both "needs a feature" queries share the not-archived rule', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  assert.match(readFileSync(join(here, 'boardcleanup.ts'), 'utf8'), /state = 'backlog' AND \$\{NOT_ARCHIVED_SQL\}/);
+  assert.match(readFileSync(join(here, 'repos', 'releases.ts'), 'utf8'), /t\.\$\{NOT_ARCHIVED_SQL\} AND t\.release_id IS NULL/);
+});
+
+test('OP #813: two reconcileBoard runs over an archived Backlog task make no feature', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const url = process.env.TEST_DATABASE_URL!;
+  const sql = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+  const { default: pg } = await import('pg');
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  const dbName = 'op_813_archived';
+  await admin.query(`DROP DATABASE IF EXISTS ${dbName}`);
+  await admin.query(`CREATE DATABASE ${dbName}`);
+  const u = new URL(url);
+  u.pathname = `/${dbName}`;
+  process.env.DATABASE_URL = u.toString();
+  const { pool } = await import('./db.js');
+  const { reconcileBoard } = await import('./boardcleanup.js');
+  try {
+    await pool.query(sql);
+    await pool.query(`INSERT INTO projects (slug, name, repo_owner, repo_name, user_id) VALUES ('p','P','o','r',1)`);
+    await pool.query(`INSERT INTO tasks (project_id, title, plan, branch, user_id, state, archive_override) VALUES (1,'Archived idea','p','feat/a',1,'backlog','archived')`);
+    await reconcileBoard();
+    await reconcileBoard();
+    assert.equal(Number((await pool.query(`SELECT count(*) FROM releases`)).rows[0].count), 0);
+  } finally {
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${dbName}`);
+    await admin.end();
+  }
+});

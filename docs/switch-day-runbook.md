@@ -6,7 +6,7 @@ Nothing is switched live before step 8. Write the time next to each step; stop a
 ## Before (any day, production keeps running in single mode)
 
 1. [ ] **Backup.** Neon: make a branch of the production database (a point-in-time copy) and name it `pre-switch-<date>`. Save a list of every secret and env value (names only) of the production service.
-2. [ ] **Domain.** Verify `openpocket.cloud`; `APP_DOMAIN=app.openpocket.cloud npm run deploy:domain`; add the printed CNAME in Cloudflare as **DNS only**; repeat the command until the certificate is provisioned; `https://app.openpocket.cloud/healthz` answers.
+2. [ ] **Domain.** Verify `openpocket.cloud`; the app is reached through a Cloudflare Worker, not a Cloud Run domain mapping (see `docs/hosted-deployment.md`): a proxied `app` record and the Worker route `app.openpocket.cloud/*`; `https://app.openpocket.cloud/healthz` answers.
        Check `op.openpocket.cloud` and a feature address still open.
 3. [ ] **GitHub App.** Do not edit its addresses yet. Make sure the client secret, private key and webhook secret are at hand (or generate new ones, store them in step 4).
 4. [ ] **Secrets.** In Secret Manager: `<prefix>-github-app-id`, `-slug` (the new slug after renaming), `-client-id`, `-client-secret`, `-private-key`, `<prefix>-github-webhook-secret`.

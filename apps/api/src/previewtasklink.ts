@@ -1,7 +1,6 @@
 // Task links and Ready from the preview host (OP #553, plan #475 task 7). Pure: what a task's preview is, given whether its project is
 // served, whether the host is online and what state the version is in. Nothing here touches the database or the network.
 // A preview is built in one place (plan Q8): on the warm host when the project is served and the host is online, else on GitHub.
-import { safePath, switcherUrl } from './previewaddress.js';
 import type { SlotState } from './previewhost.js';
 
 export type PreviewSource = 'host' | 'github' | 'none';
@@ -35,18 +34,6 @@ export function hostPreview(i: HostPreviewInput): HostPreview {
   if (i.slot === 'warm') return { source: 'none', ready: false, reason: `The preview ${where} is catching up with the latest commit` };
   if (i.slot === 'failed') return { source: 'none', ready: false, reason: `The preview could not start ${where}` };
   return { source: 'none', ready: false, reason: `The preview is starting ${where}, about 40 seconds` };
-}
-
-// The link "Try the preview" opens: the fixed address with the version and the route preselected. No token: a browser without a
-// cookie is sent through /api/projects/:id/preview-open, which signs it in.
-export function hostLink(i: { label: string; domain: string; taskNumber: number | string; path?: string | null }): string {
-  return switcherUrl({ label: i.label, domain: i.domain, taskNumber: i.taskNumber, path: safePath(i.path ?? null) });
-}
-
-// Is this stored preview URL one of the host's fixed addresses (so it must go when the host is offline)?
-export function isHostLink(url: string | null | undefined, domain: string | null | undefined): boolean {
-  if (!url || !domain) return false;
-  try { return new URL(url).hostname.toLowerCase().endsWith(`.${domain.trim().toLowerCase().replace(/^\.+|\.+$/g, '')}`); } catch { return false; }
 }
 
 // The repo variable OPENPOCKET_PREVIEW_HOST: "1" while the host serves the project and is online, "0" otherwise. The workflows skip
