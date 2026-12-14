@@ -329,16 +329,16 @@ test('OP #552 switcher state joins the listed versions with the host\'s slots: w
 function proxyAgent(over = {}) {
   const key = 'k'.repeat(64);
   const slots = new PreviewSlots({});
-  slots.routes = { domain: 'p.example.com', opener: 'https://op.example.run.app', projects: [{ projectId: 5, label: 'vib', repo: 'o/vib', versions: [{ taskId: 1, number: 11, title: 'A' }, { taskId: 2, number: 12, title: 'B' }] }] };
+  slots.routes = { domain: 'p.example.com', gateKey: key, projects: [{ projectId: 5, label: 'vib', repo: 'o/vib', versions: [{ taskId: 1, number: 11, title: 'A' }, { taskId: 2, number: 12, title: 'B' }] }] };
   slots.slots.set(1, { state: 'warm', port: 1, projectId: 5, number: 11 });
   const a = { key, cfg: { machineId: 2, url: 'https://op.example.run.app' }, slots, opens: [], ...over };
   for (const m of ['previewTarget', 'previewUser', 'findVersion', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
   return a;
 }
-function call(a, { host, url = '/', method = 'GET', cookie } = {}) {
+function call(a, { host, forwarded, url = '/', method = 'GET', cookie } = {}) {
   const out = { status: 0, headers: {}, body: '' };
   const res = { writeHead: (s, h) => { out.status = s; out.headers = h ?? {}; }, end: (b) => { out.body = b ?? ''; }, headersSent: false };
-  const handled = a.previewRequest({ headers: { host, ...(cookie ? { cookie } : {}) }, url, method }, res);
+  const handled = a.previewRequest({ headers: { host, ...(forwarded ? { 'x-forwarded-host': forwarded } : {}), ...(cookie ? { cookie } : {}) }, url, method }, res);
   return { handled, ...out };
 }
 const cookieFor = (key, over = {}) => `op_preview=${encodeURIComponent(signPreviewToken(key, { k: 'pv', m: 2, p: 5, u: 9, exp: Date.now() + 60_000, ...over }))}`;
@@ -349,32 +349,25 @@ test('OP #552 proxy: an address that is not a served project\'s falls through to
   assert.equal(call(a, { host: 'random.trycloudflare.com' }).handled, false);
 });
 
-test('OP #552 proxy: no cookie sends the browser to OpenPocket to sign in, keeping task and path', () => {
-  const r = call(proxyAgent(), { host: 'vib.p.example.com', url: '/?task=12&path=%2Fsettings' });
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.Location, 'https://op.example.run.app/api/projects/5/preview-open?task=12&path=%2Fsettings');
-  // a version address never redirects, and nothing is served without a cookie
-  assert.equal(call(proxyAgent(), { host: 't11--vib.p.example.com' }).status, 401);
-  // a cookie for another project, another machine, or expired is no cookie
+test('OP #799 proxy: the Worker names the address in X-Forwarded-Host; nothing is served without its cookie', () => {
   const a = proxyAgent();
-  for (const bad of [{ p: 6 }, { m: 3 }, { exp: Date.now() - 1 }]) assert.equal(call(a, { host: 'vib.p.example.com', url: '/__op/state', cookie: cookieFor(a.key, bad) }).status, 401);
+  // a request that carries the Worker's header is for that address, whatever the tunnel name was
+  const viaWorker = (host, over = {}) => call(a, { host: 'm2-abc123.p.example.com', forwarded: host, ...over });
+  assert.equal(viaWorker('vib.p.example.com').handled, true);
+  assert.equal(viaWorker('vib.p.example.com').status, 401);
+  assert.equal(viaWorker('t11--vib.p.example.com').status, 401);
+  // a cookie for another project or an expired one is no cookie; one signed with another key is none either
+  for (const bad of [{ p: 6 }, { exp: Date.now() - 1 }]) assert.equal(viaWorker('vib.p.example.com', { url: '/__op/state', cookie: cookieFor(a.key, bad) }).status, 401);
+  assert.equal(viaWorker('vib.p.example.com', { url: '/__op/state', cookie: cookieFor('z'.repeat(64)) }).status, 401);
+  assert.equal(viaWorker('vib.p.example.com', { url: '/__op/state', cookie: cookieFor(a.key) }).status, 200);
 });
 
-test('OP #552 proxy: a signed link becomes an 8-hour cookie on the whole preview domain and leaves the address', () => {
+test('OP #799 proxy: a token in the address is no longer swapped for a cookie on the machine', () => {
   const a = proxyAgent();
-  const token = signPreviewToken(a.key, { k: 'pv', m: 2, p: 5, u: 9, exp: Date.now() + 60_000 });
-  const r = call(a, { host: 'vib.p.example.com', url: `/?op_token=${encodeURIComponent(token)}&task=12` });
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.Location, '/?task=12');
-  const set = r.headers['Set-Cookie'];
-  assert.match(set, /^op_preview=/);
-  assert.match(set, /Domain=p\.example\.com/);
-  assert.match(set, /HttpOnly/);
-  assert.match(set, /Secure/);
-  assert.match(set, /Max-Age=28800/);
-  // a link signed for another project is refused
-  const other = signPreviewToken(a.key, { k: 'pv', m: 2, p: 6, u: 9, exp: Date.now() + 60_000 });
-  assert.notEqual(call(a, { host: 'vib.p.example.com', url: `/?op_token=${encodeURIComponent(other)}` }).headers['Set-Cookie'], set);
+  const token = signPreviewToken(a.key, { k: 'pv', m: 0, p: 5, u: 9, exp: Date.now() + 60_000 });
+  const r = call(a, { host: 'm2-abc123.p.example.com', forwarded: 'vib.p.example.com', url: `/?op_token=${encodeURIComponent(token)}` });
+  assert.equal(r.status, 401);
+  assert.equal(r.headers['Set-Cookie'], undefined);
 });
 
 test('OP #552 proxy: the switcher page, the state, and asking for a version that is not running', () => {

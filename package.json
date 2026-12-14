@@ -27,7 +27,8 @@
     "test:affected": "node scripts/affected-tests.mjs",
     "actions:usage": "node scripts/actions-usage.mjs",
     "ui:check": "node scripts/ui-check.mjs",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "deploy:preview-worker": "node scripts/deploy-preview-worker.mjs"
   },
   "engines": {
     "node": ">=22"
