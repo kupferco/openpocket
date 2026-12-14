@@ -14,7 +14,7 @@ import { FEATURE_STAGES, type FeatureStageKey } from '../../api/src/featureruns'
 import { ago, featureStageKey, approveOutcome, type ApproveResult } from './tasks';
 import { POLL_BUSY_MS, updatedAgo, useLive, useTick, useVisiblePoll } from './live';
 import { moveTargets, moveNote, APPROVE_INTO_FEATURE_LABEL, PREVIEW_TOGGLE_LABEL, previewToggleSub, type TaskFeatureInfo } from '../../api/src/taskrules';
-import { Btn, Chip, Empty, Icon, Modal, Setting, Toggle } from './ui/ui';
+import { Btn, Chip, Empty, Icon, Modal, Setting, Slide, Toggle } from './ui/ui';
 import { IN_FEATURE_LABEL } from './tasks';
 import { RenameTitle, renameApi } from './RenameTitle';
 import { useViewParams } from './viewstate';
@@ -168,6 +168,7 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
   const titleOf = (id: number | null) => f.tasks.find((t) => t.taskId === id)?.ref;
   const add = async () => {
     if (!text.trim() || busy) return;
@@ -177,7 +178,13 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
   };
   return (
     <section className="ft-box" aria-label="History">
-      <h3>History</h3>
+      <h3>
+        <button type="button" className="ft-collapse" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <svg className="ft-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+          History
+        </button>
+      </h3>
+      <Slide open={open}>
       {f.events.length === 0 && <p className="ft-note">Nothing yet.</p>}
       <ol className="ft-hist">
         {[...f.events].reverse().map((e) => (
@@ -189,6 +196,7 @@ function History({ f, onChanged }: { f: FeatureDetail; onChanged: () => void }) 
           </li>
         ))}
       </ol>
+      </Slide>
       <label className="ft-field">Comment on this feature
         <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Everyone on the project can comment" />
       </label>
