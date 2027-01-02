@@ -62,6 +62,11 @@ export const pgHookStore: AppHookStore = {
     );
     return r.rows[0] ? { id: Number(r.rows[0].id), orgId: r.rows[0].org_id ? Number(r.rows[0].org_id) : null, userId: Number(r.rows[0].user_id) } : null;
   },
+  async projectByRepoOnly(owner, name) {
+    const r = await pool.query<{ id: string; org_id: string | null; user_id: string }>(
+      `SELECT id, org_id, user_id FROM projects WHERE lower(repo_owner) = lower($1) AND lower(repo_name) = lower($2) ORDER BY id LIMIT 1`, [owner, name]);
+    return r.rows[0] ? { id: Number(r.rows[0].id), orgId: r.rows[0].org_id ? Number(r.rows[0].org_id) : null, userId: Number(r.rows[0].user_id) } : null;
+  },
   async taskByIssue(projectId, issueNumber) {
     const r = await pool.query<{ id: string }>(`SELECT id FROM tasks WHERE project_id = $1 AND issue_number = $2 AND engine = 'copilot' ORDER BY id DESC LIMIT 1`, [projectId, issueNumber]);
     return r.rows[0] ? Number(r.rows[0].id) : null;

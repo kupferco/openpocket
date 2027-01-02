@@ -1729,6 +1729,8 @@ ALTER TABLE webhook_log ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAU
 ALTER TABLE webhook_log ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
 ALTER TABLE webhook_log ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
 ALTER TABLE webhook_log ADD COLUMN IF NOT EXISTS processed_at TIMESTAMPTZ;
+-- OP #822: true when the delivery was signed with the per-project secret of the repo webhook OpenPocket made (it carries no installation).
+ALTER TABLE webhook_log ADD COLUMN IF NOT EXISTS via_repo_hook BOOLEAN NOT NULL DEFAULT FALSE;
 -- One saved row per delivery id (older rows, which may repeat an id after a redelivery, have no status and are not covered).
 CREATE UNIQUE INDEX IF NOT EXISTS webhook_log_delivery_once ON webhook_log (delivery) WHERE delivery IS NOT NULL AND status IS NOT NULL;
 CREATE INDEX IF NOT EXISTS webhook_log_open ON webhook_log (id) WHERE status IN ('queued', 'processing', 'retry');

@@ -30,6 +30,7 @@ function memory() {
     async deleteInstallation(id) { installs.delete(id); },
     async revokeConnection(u) { const was = connections.get(u) === 'active'; connections.set(u, 'revoked'); return was; },
     async projectByRepo(inst, o, n) { const p = projects.find((x) => x.inst === inst && x.repo.toLowerCase() === `${o}/${n}`.toLowerCase()); return p ? { id: p.id, orgId: p.orgId, userId: p.userId } : null; },
+    async projectByRepoOnly(o, n) { const p = projects.find((x) => x.repo.toLowerCase() === `${o}/${n}`.toLowerCase()); return p ? { id: p.id, orgId: p.orgId, userId: p.userId } : null; },
     async taskByPr(pid, pr) { return pid === 10 && pr === 7 ? 70 : null; },
     async taskByIssue(pid, n) { return pid === 10 && n === 12 ? 70 : null; },
   };
@@ -82,8 +83,23 @@ test("a PR event only reaches the project of its own installation", async () => 
   // Installation 22 (user 2) claims a repo that is user 1's project.
   const r = await handleGithubDelivery('pull_request', 'x', pr(22, 'acme/shop'), m.deps);
   assert.match(r.result, /not a project/);
-  const none = await handleGithubDelivery('pull_request', 'y', { ...pr(11, 'acme/shop'), installation: undefined }, m.deps);
-  assert.match(none.result, /no installation/);
+  await assert.rejects(handleGithubDelivery('pull_request', 'y', { ...pr(11, 'acme/shop'), installation: undefined }, m.deps), /no installation/);
+  assert.equal(m.log.events.length, 0);
+});
+
+test('multi mode: a repo-hook delivery without installation reaches the intake', async () => {
+  const m = memory();
+  m.deps.viaRepoHook = true;
+  const r = await handleGithubDelivery('pull_request', 'rh1', { ...pr(11, 'acme/shop'), installation: undefined }, m.deps);
+  assert.equal(r.status, 200);
+  assert.equal(m.log.events.length, 1);
+});
+
+test('multi mode: a delivery without installation that is not from a repo hook fails loudly, and so does an unknown repo', async () => {
+  const m = memory();
+  await assert.rejects(handleGithubDelivery('pull_request', 'rh2', { ...pr(11, 'acme/shop'), installation: undefined }, m.deps), /no installation/);
+  m.deps.viaRepoHook = true;
+  await assert.rejects(handleGithubDelivery('pull_request', 'rh3', { ...pr(11, 'nobody/else'), installation: undefined }, m.deps), /not a project/);
   assert.equal(m.log.events.length, 0);
 });
 

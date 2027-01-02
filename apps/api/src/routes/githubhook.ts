@@ -31,7 +31,8 @@ githubHook.post('/', async (req, res) => {
   const [owner, name] = String(payload?.repository?.full_name ?? '').split('/');
   const sig = req.header('x-hub-signature-256');
   // OP #612: a per-project secret for the webhook OpenPocket made on the repo, or the instance-wide one (OpenPocket's own repo, the App).
-  const ok = (owner && name && config.encryptionKey && validSignature(hookSecret(config.encryptionKey, { owner, name }), raw, sig))
+  const perProject = Boolean(owner && name && config.encryptionKey && validSignature(hookSecret(config.encryptionKey, { owner, name }), raw, sig));
+  const ok = perProject
     || (config.githubWebhookSecret && validSignature(config.githubWebhookSecret, raw, sig));
   if (!ok) {
     res.status(401).json({ error: 'Bad signature' });
@@ -46,7 +47,7 @@ githubHook.post('/', async (req, res) => {
   }
   // OP #642: save first, answer GitHub at once, process in the background in arrival order (webhookqueue.ts).
   try {
-    const saved = await pgQueueStore.save({ event, delivery, repo: owner && name ? `${owner}/${name}` : null, payload });
+    const saved = await pgQueueStore.save({ event, delivery, repo: owner && name ? `${owner}/${name}` : null, payload, viaRepoHook: perProject });
     res.status(200).json({ ok: true, queued: true, ...(saved.duplicate ? { duplicate: true } : {}) });
     if (!saved.duplicate) void processWebhookQueue().catch((err) => console.error('webhook queue failed', err));
   } catch (err) {
