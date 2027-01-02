@@ -44,15 +44,18 @@ export async function recordUsage(p: { taskId: number; projectId: number; runId:
   }
 }
 
+// The one owner rule: a user's usage is the runs of the projects they own. Undefined = everyone (single mode, background jobs).
+const ownedBy = (n: number): string => `($${n}::bigint IS NULL OR project_id IN (SELECT id FROM projects WHERE user_id = $${n}))`;
+
 export interface UsageRow { runs: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number; durationMs: number }
 
 // usageTotals: what #324's monthly summary and the later usage page read. `since` is inclusive.
-export async function usageTotals(p: { since: Date; until?: Date; projectId?: number; taskId?: number }): Promise<UsageRow> {
+export async function usageTotals(p: { since: Date; until?: Date; projectId?: number; taskId?: number; userId?: number }): Promise<UsageRow> {
   const { rows } = await pool.query(
     `SELECT count(*)::int AS runs, COALESCE(sum(input_tokens),0) AS i, COALESCE(sum(output_tokens),0) AS o, COALESCE(sum(cache_read_tokens),0) AS cr,
             COALESCE(sum(cache_write_tokens),0) AS cw, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c, COALESCE(sum(duration_ms),0) AS d
-     FROM run_usage WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::int IS NULL OR project_id = $3) AND ($4::int IS NULL OR task_id = $4)`,
-    [p.since, p.until ?? new Date(Date.now() + 86400000), p.projectId ?? null, p.taskId ?? null],
+     FROM run_usage WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::int IS NULL OR project_id = $3) AND ($4::int IS NULL OR task_id = $4) AND ${ownedBy(5)}`,
+    [p.since, p.until ?? new Date(Date.now() + 86400000), p.projectId ?? null, p.taskId ?? null, p.userId ?? null],
   );
   const r = rows[0];
   return { runs: r.runs, inputTokens: Number(r.i), outputTokens: Number(r.o), cacheReadTokens: Number(r.cr), cacheWriteTokens: Number(r.cw), costUsd: Number(r.c), durationMs: Number(r.d) };
@@ -80,51 +83,51 @@ export async function forgetMoneyAlerts(period: string): Promise<void> {
 
 export interface UsageDay { day: string; projectId: number; costUsd: number }
 // Cost per day and project since a date, for the bar chart.
-export async function usageByDay(since: Date): Promise<UsageDay[]> {
+export async function usageByDay(since: Date, userId?: number): Promise<UsageDay[]> {
   const { rows } = await pool.query(
     `SELECT to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, project_id, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c
-     FROM run_usage WHERE recorded_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [since]);
+     FROM run_usage WHERE recorded_at >= $1 AND ${ownedBy(2)} GROUP BY 1, 2 ORDER BY 1`, [since, userId ?? null]);
   return rows.map((r) => ({ day: r.day, projectId: Number(r.project_id), costUsd: Number(r.c) }));
 }
 
 export interface UsageGroup extends UsageRow { id: number }
 // Totals per task or per project since a date, biggest cost first.
-export async function usageGrouped(by: 'task' | 'project', since: Date, limit = 500): Promise<UsageGroup[]> {
+export async function usageGrouped(by: 'task' | 'project', since: Date, limit = 500, userId?: number): Promise<UsageGroup[]> {
   const col = by === 'task' ? 'task_id' : 'project_id';
   const { rows } = await pool.query(
     `SELECT ${col} AS id, count(*)::int AS runs, COALESCE(sum(input_tokens),0) AS i, COALESCE(sum(output_tokens),0) AS o, COALESCE(sum(cache_read_tokens),0) AS cr,
             COALESCE(sum(cache_write_tokens),0) AS cw, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c, COALESCE(sum(duration_ms),0) AS d
-     FROM run_usage WHERE recorded_at >= $1 GROUP BY ${col} ORDER BY c DESC LIMIT $2`, [since, limit]);
+     FROM run_usage WHERE recorded_at >= $1 AND ${ownedBy(3)} GROUP BY ${col} ORDER BY c DESC LIMIT $2`, [since, limit, userId ?? null]);
   return rows.map((r) => ({ id: Number(r.id), runs: r.runs, inputTokens: Number(r.i), outputTokens: Number(r.o), cacheReadTokens: Number(r.cr), cacheWriteTokens: Number(r.cw), costUsd: Number(r.c), durationMs: Number(r.d) }));
 }
 
 export interface MachineUsage extends UsageRow { machineId: number | null; billing: 'subscription' | 'api_key' | null }
 // Totals per machine since a date (null machine = GitHub Actions). Subscription rows carry no dollars (Q9).
-export async function usageByMachine(since: Date): Promise<MachineUsage[]> {
+export async function usageByMachine(since: Date, userId?: number): Promise<MachineUsage[]> {
   const { rows } = await pool.query(
     `SELECT machine_id, billing, count(*)::int AS runs, COALESCE(sum(input_tokens),0) AS i, COALESCE(sum(output_tokens),0) AS o, COALESCE(sum(cache_read_tokens),0) AS cr,
             COALESCE(sum(cache_write_tokens),0) AS cw, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c, COALESCE(sum(duration_ms),0) AS d
-     FROM run_usage WHERE recorded_at >= $1 GROUP BY machine_id, billing ORDER BY c DESC, runs DESC`, [since]);
+     FROM run_usage WHERE recorded_at >= $1 AND ${ownedBy(2)} GROUP BY machine_id, billing ORDER BY c DESC, runs DESC`, [since, userId ?? null]);
   return rows.map((r) => ({ machineId: r.machine_id == null ? null : Number(r.machine_id), billing: (r.billing ?? null) as MachineUsage['billing'], runs: r.runs, inputTokens: Number(r.i), outputTokens: Number(r.o), cacheReadTokens: Number(r.cr), cacheWriteTokens: Number(r.cw), costUsd: Number(r.c), durationMs: Number(r.d) }));
 }
 
 export interface CoderUsage extends UsageRow { coder: string; model: string | null }
 // Totals per coding agent and model since a date (OP #535). Rows from before the column count as Claude.
-export async function usageByCoder(since: Date): Promise<CoderUsage[]> {
+export async function usageByCoder(since: Date, userId?: number): Promise<CoderUsage[]> {
   const { rows } = await pool.query(
     `SELECT COALESCE(coder, 'claude') AS coder, model, count(*)::int AS runs, COALESCE(sum(input_tokens),0) AS i, COALESCE(sum(output_tokens),0) AS o, COALESCE(sum(cache_read_tokens),0) AS cr,
             COALESCE(sum(cache_write_tokens),0) AS cw, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c, COALESCE(sum(duration_ms),0) AS d
-     FROM run_usage WHERE recorded_at >= $1 GROUP BY 1, 2 ORDER BY c DESC, runs DESC`, [since]);
+     FROM run_usage WHERE recorded_at >= $1 AND ${ownedBy(2)} GROUP BY 1, 2 ORDER BY c DESC, runs DESC`, [since, userId ?? null]);
   return rows.map((r) => ({ coder: String(r.coder), model: r.model ?? null, runs: r.runs, inputTokens: Number(r.i), outputTokens: Number(r.o), cacheReadTokens: Number(r.cr), cacheWriteTokens: Number(r.cw), costUsd: Number(r.c), durationMs: Number(r.d) }));
 }
 
 export interface ModelUsage extends UsageRow { model: string | null }
 // Totals per reported model since a date (OP #536), most runs first; null = the run did not say.
-export async function usageByModel(since: Date): Promise<ModelUsage[]> {
+export async function usageByModel(since: Date, userId?: number): Promise<ModelUsage[]> {
   const { rows } = await pool.query(
     `SELECT model, count(*)::int AS runs, COALESCE(sum(input_tokens),0) AS i, COALESCE(sum(output_tokens),0) AS o, COALESCE(sum(cache_read_tokens),0) AS cr,
             COALESCE(sum(cache_write_tokens),0) AS cw, COALESCE(sum(cost_usd) FILTER (WHERE billing IS DISTINCT FROM 'subscription'),0) AS c, COALESCE(sum(duration_ms),0) AS d
-     FROM run_usage WHERE recorded_at >= $1 AND kind = 'session' GROUP BY model ORDER BY runs DESC, c DESC`, [since]);
+     FROM run_usage WHERE recorded_at >= $1 AND kind = 'session' AND ${ownedBy(2)} GROUP BY model ORDER BY runs DESC, c DESC`, [since, userId ?? null]);
   return rows.map((r) => ({ model: r.model ?? null, runs: r.runs, inputTokens: Number(r.i), outputTokens: Number(r.o), cacheReadTokens: Number(r.cr), cacheWriteTokens: Number(r.cw), costUsd: Number(r.c), durationMs: Number(r.d) }));
 }
 

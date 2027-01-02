@@ -416,27 +416,22 @@ export function scope(userId: number, orgId?: number) {
 
     usage: {
       totals: async (p: Parameters<typeof usageTotals>[0]) => {
-        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
         if (p.projectId !== undefined) await project(p.projectId);
-        return usageTotals(p);
+        return usageTotals({ ...p, userId: config.mode === 'single' ? undefined : userId });
       },
       report: async (now?: Date) => {
-        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
-        return usageReport(now);
+        return usageReport(now, config.mode === 'single' ? undefined : userId);
       },
       taskLines: async () => {
-        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
-        return taskUsageLines();
+        return taskUsageLines(config.mode === 'single' ? undefined : userId);
       },
       byProject: async () => {
-        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
         const out: Record<number, { runs: number; tokens: number; costUsd: number }> = {};
-        for (const g of await usageGrouped('project', startOfMonth(new Date()))) out[g.id] = { runs: g.runs, tokens: totalTokens(g), costUsd: g.costUsd };
+        for (const g of await usageGrouped('project', startOfMonth(new Date()), 500, config.mode === 'single' ? undefined : userId)) out[g.id] = { runs: g.runs, tokens: totalTokens(g), costUsd: g.costUsd };
         return out;
       },
       actions: async (now?: Date) => {
-        if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
-        return actionsReport(now);
+        return actionsReport(now, config.mode === 'single' ? undefined : userId);
       },
       limits: async () => {
         if (config.mode !== 'single') throw new NotFound('Usage is not available in multi-user mode yet.');
