@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { config } from '../config.js';
 import { ROUTE_CACHE_SECONDS, routeSecret, verifyLookup } from '../previewroute.js';
-import { routeRows } from '../previewroutewire.js';
+import { projectOfLabel, routeRows } from '../previewroutewire.js';
 
 export const previewRouteRoutes = Router();
 previewRouteRoutes.get('/preview-route', async (req, res) => {
@@ -11,7 +11,8 @@ previewRouteRoutes.get('/preview-route', async (req, res) => {
   const ok = !!config.cloudflare.domain && verifyLookup(routeSecret(config.encryptionKey), host, req.header('x-route-time'), req.header('x-route-sig'));
   if (!ok) return void res.status(401).json({ error: 'Not allowed' });
   try {
-    res.set('Cache-Control', `private, max-age=${ROUTE_CACHE_SECONDS}`).json({ rows: await routeRows(host) });
+    const rows = await routeRows(host);
+    res.set('Cache-Control', `private, max-age=${ROUTE_CACHE_SECONDS}`).json({ rows, project: rows.length ? null : await projectOfLabel(host) });
   } catch (err) {
     console.error('preview-route', (err as Error).message);
     res.status(500).json({ error: 'Could not read the routes' });

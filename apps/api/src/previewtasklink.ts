@@ -20,7 +20,11 @@ export interface HostPreviewInput {
   headSha: string | null;
   githubUrl: string | null;
   hostName?: string;
+  // OP #820: when the version was first listed without a warm slot (ms) and now; past 3 minutes it is a failure, not "starting".
+  waitingSince?: number | null;
+  now?: number;
 }
+export const STARTING_LIMIT_MS = 3 * 60_000;
 
 export function hostPreview(i: HostPreviewInput): HostPreview {
   const github: HostPreview = i.githubUrl ? { source: 'github', ready: true, reason: null } : { source: 'none', ready: false, reason: null };
@@ -33,7 +37,10 @@ export function hostPreview(i: HostPreviewInput): HostPreview {
   if (i.githubUrl) return { source: 'github', ready: true, reason: null };
   if (i.slot === 'warm') return { source: 'none', ready: false, reason: `The preview ${where} is catching up with the latest commit` };
   if (i.slot === 'failed') return { source: 'none', ready: false, reason: `The preview could not start ${where}` };
-  return { source: 'none', ready: false, reason: `The preview is starting ${where}, about 40 seconds` };
+  const waited = i.waitingSince != null && i.now != null ? i.now - i.waitingSince : 0;
+  if (waited >= STARTING_LIMIT_MS) return { source: 'none', ready: false, reason: i.slot ? `The preview did not start ${where} in ${Math.round(waited / 60_000)} minutes. Try again, or use the GitHub preview` : `No preview slot was made ${where} in ${Math.round(waited / 60_000)} minutes. The machine may be asleep or busy; try again` };
+  if (!i.slot) return { source: 'none', ready: false, reason: `No preview slot exists yet ${where}; it is waiting to be started` };
+  return { source: 'none', ready: false, reason: `The preview is starting ${where}${waited >= 60_000 ? ` (${Math.round(waited / 60_000)} min so far)` : ', about 40 seconds'}` };
 }
 
 // The repo variable OPENPOCKET_PREVIEW_HOST: "1" while the host serves the project and is online, "0" otherwise. The workflows skip

@@ -14,11 +14,12 @@ test('not served, or host offline: today\'s preview, never Ready without a link'
   assert.equal(hostPreview({ ...base, served: false }).source, 'none');
 });
 test('cold, starting, failed or behind: not Ready without a GitHub preview, with a reason', () => {
-  for (const slot of ['cold', 'starting', 'evicted', null] as const) {
+  for (const slot of ['cold', 'starting', 'evicted'] as const) {
     const r = hostPreview({ ...base, slot, hostName: 'Mac mini' });
     assert.equal(r.ready, false);
     assert.match(r.reason!, /starting on Mac mini/);
   }
+  assert.match(hostPreview({ ...base, slot: null, hostName: 'Mac mini' }).reason!, /No preview slot exists yet on Mac mini/);
   assert.match(hostPreview({ ...base, slot: 'failed' }).reason!, /could not start/);
   assert.match(hostPreview({ ...base, slotSha: 'old1234' }).reason!, /catching up/);
 });
@@ -36,4 +37,12 @@ test('a host is online with its tunnel up and a recent heartbeat', () => {
   assert.equal(hostOnline({ tunnelUp: true, lastSeenAt: now - 10 * 60_000, now }), false);
   assert.equal(hostOnline({ tunnelUp: false, lastSeenAt: now, now }), false);
   assert.equal(hostOnline({ tunnelUp: true, lastSeenAt: null, now }), false);
+});
+
+test('OP #820: not warm for 3 minutes is a failure with a reason, and no slot is not "starting"', () => {
+  const b = { served: true, hostOnline: true, slot: null, slotSha: null, headSha: 'a', githubUrl: null, hostName: 'Mac' } as const;
+  assert.match(hostPreview({ ...b }).reason ?? '', /No preview slot exists yet/);
+  assert.match(hostPreview({ ...b, slot: 'starting', waitingSince: 0, now: 30_000 }).reason ?? '', /starting/);
+  assert.match(hostPreview({ ...b, slot: 'starting', waitingSince: 0, now: 4 * 60_000 }).reason ?? '', /did not start/);
+  assert.match(hostPreview({ ...b, waitingSince: 0, now: 4 * 60_000 }).reason ?? '', /No preview slot was made/);
 });

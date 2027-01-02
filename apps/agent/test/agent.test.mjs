@@ -335,13 +335,13 @@ function proxyAgent(over = {}) {
   for (const m of ['previewTarget', 'previewUser', 'findVersion', 'logOpen', 'previewRequest']) a[m] = Agent.prototype[m];
   return a;
 }
-function call(a, { host, forwarded, url = '/', method = 'GET', cookie } = {}) {
+function call(a, { host, forwarded, url = '/', method = 'GET', cookie: gate } = {}) {
   const out = { status: 0, headers: {}, body: '' };
   const res = { writeHead: (s, h) => { out.status = s; out.headers = h ?? {}; }, end: (b) => { out.body = b ?? ''; }, headersSent: false };
-  const handled = a.previewRequest({ headers: { host, ...(forwarded ? { 'x-forwarded-host': forwarded } : {}), ...(cookie ? { cookie } : {}) }, url, method }, res);
+  const handled = a.previewRequest({ headers: { host, ...(forwarded ? { 'x-forwarded-host': forwarded } : {}), ...(gate ? { 'x-op-gate': gate } : {}) }, url, method }, res);
   return { handled, ...out };
 }
-const cookieFor = (key, over = {}) => `op_preview=${encodeURIComponent(signPreviewToken(key, { k: 'pv', m: 2, p: 5, u: 9, exp: Date.now() + 60_000, ...over }))}`;
+const cookieFor = (key, over = {}) => signPreviewToken(key, { k: 'pv', m: 2, p: 5, u: 9, exp: Date.now() + 60_000, ...over }); // the Worker's x-op-gate value
 
 test('OP #552 proxy: an address that is not a served project\'s falls through to the old behaviour', () => {
   const a = proxyAgent();

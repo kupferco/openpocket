@@ -12,6 +12,9 @@ import { slotsOf, versionTasks } from './previewslots.js';
 import { PREVIEW_HOST_VARIABLE, hostOnline, hostPreview } from './previewtasklink.js';
 import { fastHostVariable } from './fastmode.js';
 
+// When each version was first seen not warm (in memory: a restart restarts the clock, which only delays the failure text).
+const waitingSince = new Map<string, number>();
+
 export interface Host { id: number; name: string; projects: number[]; online: boolean }
 export async function previewHosts(now = Date.now()): Promise<Host[]> {
   const { rows } = await pool.query<{ id: string; name: string; preview_projects: string[]; last_seen_at: Date | null; load: Record<string, unknown> | null }>(
@@ -35,7 +38,10 @@ export async function syncHostPreviews(machineId: number, previewReady: (task: N
         'SELECT state, preview_url, preview_sha, head_sha, preview_host_note FROM tasks WHERE id = $1', [v.taskId])).rows[0];
       if (!raw || !['pr_open', 'preview_ready'].includes(raw.state)) continue;
       const slot = slots.find((s) => s.projectId === pid && s.taskId === v.taskId);
-      const d = hostPreview({ served: true, hostOnline: true, slot: slot?.state ?? null, slotSha: slot?.sha ?? null, headSha: raw.head_sha, githubUrl: null, hostName: host.name });
+      const key = `${machineId}:${v.taskId}`;
+      const now = Date.now();
+      if (slot?.state === 'warm') waitingSince.delete(key); else if (!waitingSince.has(key)) waitingSince.set(key, now);
+      const d = hostPreview({ served: true, hostOnline: true, slot: slot?.state ?? null, slotSha: slot?.sha ?? null, headSha: raw.head_sha, githubUrl: null, hostName: host.name, waitingSince: waitingSince.get(key) ?? null, now });
       if (d.source === 'host') {
         const url = await previewAddressOf(pid, v.taskId);
         if (!url) continue;

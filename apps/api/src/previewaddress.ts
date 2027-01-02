@@ -76,6 +76,13 @@ export function verifyPreviewToken(key: string, token: string, now = Date.now())
   } catch { return null; }
 }
 
+// ---- the gate header (OP #820) ----
+// The Worker is the only place that checks the sign-in. To a machine it sends a 60-second header signed with a key derived from the signing
+// key, so the tunnel name is no way around the gate and the machine never holds the key that mints cookies.
+export const GATE_HEADER = 'x-op-gate';
+export const GATE_HEADER_MS = 60_000;
+export const previewGateKey = (signingKey: string): string => createHmac('sha256', signingKey).update('openpocket:preview-gate:v1').digest('base64url');
+
 // ---- response headers the proxy adds to everything it serves ----
 // noindex always; a version may be framed by the switcher and by OpenPocket only (plan "Version isolation").
 export function previewHeaders(i: { switcherHost: string; openpocketUrl?: string | null }): Record<string, string> {

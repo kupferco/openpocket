@@ -1273,8 +1273,9 @@ class Agent {
   }
   // The signed-in user: a cookie this proxy issued, bound to this machine and project. Null without one.
   previewUser(req, t) {
-    const cookie = new RegExp(`(?:^|;\\s*)${PREVIEW_COOKIE}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1];
-    const c = cookie && t.routes.gateKey && verifyPreviewToken(t.routes.gateKey, decodeURIComponent(cookie));
+    // OP #820: the Worker removes the cookie before it forwards, so the proof is its short-lived signed header.
+    const header = req.headers['x-op-gate'];
+    const c = typeof header === 'string' && t.routes.gateKey && verifyPreviewToken(t.routes.gateKey, header);
     return c && c.p === t.project.projectId ? c : null;
   }
   // OP #686: the `task` parameter is a ref (OP-644, any case); the version number and the older internal id still work.
@@ -1325,6 +1326,7 @@ class Agent {
     this.slots.touch(taskId);
     const headers = { ...req.headers, host: `127.0.0.1:${slot.port}`, cookie: stripPreviewCookie(req.headers.cookie) };
     if (!headers.cookie) delete headers.cookie;
+    delete headers['x-op-gate']; // the app never sees the gate proof
     const up = httpRequest({ host: '127.0.0.1', port: slot.port, path: req.url, method: req.method, headers }, (r) => { res.writeHead(r.statusCode ?? 502, previewHeaders(r.headers, { switcherHost, openpocketUrl: this.cfg.url })); r.pipe(res); });
     up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('The app is not answering yet.'); });
     req.pipe(up);
@@ -1339,6 +1341,7 @@ class Agent {
     const up = connect(slot.port, '127.0.0.1', () => {
       const h = { ...req.headers, host: `127.0.0.1:${slot.port}`, cookie: stripPreviewCookie(req.headers.cookie) };
       if (!h.cookie) delete h.cookie;
+      delete h['x-op-gate'];
       up.write([`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(h).map(([k, v]) => `${k}: ${v}`), '', ''].join('\r\n'));
       if (head?.length) up.write(head);
       socket.pipe(up).pipe(socket);
