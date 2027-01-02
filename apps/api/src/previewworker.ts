@@ -1,20 +1,21 @@
 // The one Cloudflare Worker on the preview wildcard (OP #798, plan #781 step 3). Deployed ONCE: it never knows where a preview goes. For each
 // request it asks the app (`GET /preview-route?host=`, signed, cached 30 s), checks the op_preview cookie, adds the safety headers and
 // routes. Every rule it uses is in previewroute.ts / previewaddress.ts. Entry for wrangler: `workers/preview/wrangler.toml`.
-import { PREVIEW_COOKIE, PREVIEW_COOKIE_MS, previewHeaders, signPreviewToken, verifyPreviewToken, fixedHost } from './previewaddress.js';
-import { ROUTE_CACHE_SECONDS, gateRedirect, notFoundPage, resolveRoute, rewriteLocation, rewriteSetCookie, signLookup, startingPage, stripFrameAncestors, stripGateCookie, switcherPage, type RouteAnswer, type RouteRow } from './previewroute.js';
+import { GATE_HEADER, GATE_HEADER_MS, PREVIEW_COOKIE, PREVIEW_COOKIE_MS, previewGateKey, previewHeaders, signPreviewToken, verifyPreviewToken, fixedHost } from './previewaddress.js';
+import { ROUTE_CACHE_SECONDS, gateRedirect, notFoundPage, resolveRoute, rewriteLocation, rewriteSetCookie, signLookup, startingPage, stripFrameAncestors, unavailablePage, stripGateCookie, switcherPage, type RouteAnswer, type RouteRow } from './previewroute.js';
 
 export interface WorkerEnv { APP_URL: string; DOMAIN: string; ROUTE_SECRET: string; SIGNING_KEY: string }
 export interface WorkerDeps { fetch: typeof fetch; now?: () => number }
 
 // What /preview-route sends back: the rows of the host's project; the rules above turn them into an answer.
-export interface RouteReply { rows: RouteRow[] }
+export interface RouteReply { rows: RouteRow[]; project?: { id: number; label: string } | null }
 
 export async function lookup(host: string, env: WorkerEnv, deps: WorkerDeps): Promise<RouteAnswer> {
   const s = signLookup(env.ROUTE_SECRET, host, deps.now?.());
   const r = await deps.fetch(`${env.APP_URL}/preview-route?host=${encodeURIComponent(host)}`, { headers: { 'X-Route-Time': s.ts, 'X-Route-Sig': s.sig } });
-  if (!r.ok) return { status: 'unknown' };
-  return resolveRoute(host, env.DOMAIN, ((await r.json()) as RouteReply).rows ?? []);
+  if (!r.ok) return { status: 'unavailable' }; // a wrong secret or an app error is not "not a preview"
+  const j = (await r.json()) as RouteReply;
+  return resolveRoute(host, env.DOMAIN, j.rows ?? [], j.project ?? null);
 }
 
 const cookieOf = (req: Request, name: string): string | null => {
@@ -38,7 +39,9 @@ export async function handle(req: Request, env: WorkerEnv, deps: WorkerDeps): Pr
     return new Response(null, { status: 302, headers: { Location: url.toString(), 'Set-Cookie': `${PREVIEW_COOKIE}=${cookie}; Domain=${env.DOMAIN}; Path=/; Max-Age=${PREVIEW_COOKIE_MS / 1000}; Secure; HttpOnly; SameSite=Lax`, 'Cache-Control': 'no-store' } });
   }
 
-  const a = await lookup(host, env, deps);
+  let a: RouteAnswer;
+  try { a = await lookup(host, env, deps); } catch { a = { status: 'unavailable' }; }
+  if (a.status === 'unavailable') return page(unavailablePage(), 503, { 'Retry-After': '10' });
   if (a.status === 'unknown') return page(notFoundPage(), 404);
 
   // The gate: no valid cookie for this project goes to the app to sign in; a socket gets 401 (no redirect can follow).
@@ -58,6 +61,8 @@ export async function handle(req: Request, env: WorkerEnv, deps: WorkerDeps): Pr
   const headers = new Headers(req.headers);
   const ck = stripGateCookie(headers.get('cookie'));
   if (ck) headers.set('cookie', ck); else headers.delete('cookie');
+  headers.delete(GATE_HEADER); // never trust one from outside
+  if (a.target.kind === 'machine') headers.set(GATE_HEADER, signPreviewToken(previewGateKey(env.SIGNING_KEY), { ...claims, exp: now + GATE_HEADER_MS }));
   headers.set('X-Forwarded-Host', host); // a machine's proxy routes by this; a Cloud Run or Vercel origin ignores it
   headers.set('X-Forwarded-Proto', 'https');
   for (const [k, v] of Object.entries(a.headers ?? {})) headers.set(k, v); // the target's own gate (Vercel deployment protection bypass)

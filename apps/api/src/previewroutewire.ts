@@ -27,6 +27,16 @@ export async function routeRows(hostHeader: string | undefined, domain = config.
   return rows.map((r) => ({ host: r.host, projectId: Number(r.project_id), label: r.label, number: Number(r.number), provider: r.provider, machineHost: r.tunnel_hostname, targetUrl: r.target_url, up: r.up, title: r.title, headers: targetHeaders(r.provider, r.provider === 'vercel' ? vercelBypassSecret(config.encryptionKey, Number(r.project_id)) : null) }));
 }
 
+// A project whose address has no rows yet: its switcher says "No versions yet" instead of answering 404.
+export async function projectOfLabel(hostHeader: string | undefined, domain = config.cloudflare.domain): Promise<{ id: number; label: string } | null> {
+  const m = parseHost(hostHeader, domain);
+  if (!m || m.kind !== 'switcher') return null;
+  const { rows } = await pool.query<{ id: string; code: string | null }>('SELECT id, code FROM projects');
+  const codes = rows.map((r) => r.code);
+  const hit = rows.find((r) => projectLabel(r.code, Number(r.id), codes) === m.label);
+  return hit ? { id: Number(hit.id), label: m.label } : null;
+}
+
 // Requests the preview Worker served today, from Cloudflare's analytics (GraphQL). Null without the settings or when the read fails.
 export async function workerRequestsToday(f: typeof fetch = fetch, now = new Date()): Promise<number | null> {
   const c = config.cloudflare;

@@ -47,6 +47,7 @@ export type RouteAnswer =
   | { status: 'ok'; host: string; projectId: number; target: Target; headers?: Record<string, string>; label: string; number: number }
   | { status: 'starting'; host: string; projectId: number; label: string; number: number }
   | { status: 'switcher'; host: string; projectId: number; label: string; versions: { host: string; label: string; number: number; title: string; up: boolean }[] }
+  | { status: 'unavailable' }
   | { status: 'unknown' };
 
 // An origin the Worker may fetch: https, no credentials, no port tricks, no private or local names. Anything else is not a target.
@@ -67,12 +68,13 @@ export function targetOf(r: Pick<RouteRow, 'provider' | 'machineHost' | 'targetU
 }
 
 // Host to answer. `rows` are the project's route rows (the caller read them by the label in the host).
-export function resolveRoute(hostHeader: string | undefined, domain: string, rows: RouteRow[]): RouteAnswer {
+export function resolveRoute(hostHeader: string | undefined, domain: string, rows: RouteRow[], project: { id: number; label: string } | null = null): RouteAnswer {
   const m = parseHost(hostHeader, domain);
   if (!m) return { status: 'unknown' };
   const mine = rows.filter((r) => r.label === m.label);
   if (m.kind === 'switcher') {
-    if (!mine.length) return { status: 'unknown' };
+    // A known project with no versions is still a page ("No versions yet"), never a 404.
+    if (!mine.length) return project && project.label === m.label ? { status: 'switcher', host: fixedHost(m.label, domain), projectId: project.id, label: m.label, versions: [] } : { status: 'unknown' };
     const versions = mine.map((r) => ({ host: r.host, label: r.label, number: r.number, title: r.title?.trim() || versionName(r.number), up: r.up && !!targetOf(r) })).sort((a, b) => b.number - a.number);
     return { status: 'switcher', host: fixedHost(m.label, domain), projectId: mine[0]!.projectId, label: m.label, versions };
   }
@@ -126,6 +128,7 @@ const shell = (title: string, body: string, head = ''): string => `<!doctype htm
 // Shown when no target is up: retries by itself.
 export const startingPage = (label: string, number: number): string =>
   shell('Starting', `<main><h1>${esc(versionName(number))} is not running yet</h1><p>The preview of ${esc(label)} is starting, or the machine that runs it is offline. Starting usually takes about 40 seconds. This page tries again by itself, and the link stays the same.</p></main>`, '<meta http-equiv="refresh" content="5">');
+export const unavailablePage = (): string => shell('Unavailable', '<main><h1>Temporarily unavailable</h1><p>OpenPocket could not look this address up. This page tries again by itself.</p></main>', '<meta http-equiv="refresh" content="10">');
 export const notFoundPage = (): string => shell('Not found', '<main><h1>No preview here</h1><p>This address is not a preview of anything.</p></main>');
 // The version switcher for every project: built from the route table, needs no machine and no cloud service.
 export function switcherPage(a: Extract<RouteAnswer, { status: 'switcher' }>, picked: { task?: string | null; path?: string | null } = {}): string {

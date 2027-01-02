@@ -347,7 +347,7 @@ function Steps({ fr, s, set, reload }: { fr: FirstRunState; s: Setup; set: (p: P
       <div className="grp" role="radiogroup" aria-label="Hosting">
         <h3>Hosting</h3>
         <p className="sub">Hosting puts your project online with a test link for every change.</p>
-        <Pick kind="radio" name="host" on={s.host === 'now'} onChange={() => set({ host: 'now' })} title={s.hostConnected ? 'Vercel connected' : 'Connect Vercel now'} text="Test links and going live.">
+        <Pick kind="radio" name="host" on={s.host === 'now'} onChange={() => set({ host: 'now' })} title={s.hostConnected ? 'Vercel connected' : 'Connect Vercel now'} text="One place to host the app and go live. Test links do not need it.">
           {s.hostConnected
             ? <p className="okline">✓ Vercel connected</p>
             : <div className="key" style={{ marginTop: 0 }}><input aria-label="Vercel token" type="password" autoComplete="off" placeholder="Paste token" value={vtoken} onChange={(e) => setVtoken(e.target.value)} /><button type="button" className="btn ghost small" disabled={vtoken.trim().length < 8} onClick={() => setVercel(2)}>Save</button></div>}

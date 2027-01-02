@@ -353,7 +353,7 @@ export function scope(userId: number, orgId?: number) {
         }
         const base = config.publicUrl || '';
         return {
-          moment, hostedVercel: config.mode === 'multi', vercelConnected: active('vercel'), projectLinked: !!st?.vercel_project_id,
+          moment, hostedVercel: config.mode === 'multi' && !!st?.vercel_project_id, /* OP #820: only a project on Vercel is asked for it */ vercelConnected: active('vercel'), projectLinked: !!st?.vercel_project_id,
           neonConnected: active('neon'), dbReady: !!st?.neon_project_id, needsDatabase, declined: rows[0]?.jit_declined ?? [],
           vercelUrl: `${base}/#/account`, neonUrl: `${base}/#/account`,
         };

@@ -6,7 +6,8 @@ import { testPassword } from './testuser.js';
 import { clampHostSlots, dropdown, isServed, listedVersions, parseSlotReport, planHost, previewLink, type Plan, type Slot, type VersionTask } from './previewhost.js';
 import { config } from './config.js';
 import { formatRef } from './taskref.js';
-import { PREVIEW_TOKEN_MS, projectLabel, signPreviewToken, switcherUrl } from './previewaddress.js';
+import { previewSigningKey } from './previewroute.js';
+import { PREVIEW_TOKEN_MS, previewGateKey, projectLabel, signPreviewToken, switcherUrl } from './previewaddress.js';
 import { needsOwnDatabase } from './sharedpreview.js';
 import { previewDbUrl, queuePreviewDatabase, databaseSourceFor } from './sharedpreviewwire.js';
 import { holdForDatabase } from './sharedpreview.js';
@@ -129,6 +130,8 @@ export interface PreviewRoutes {
   domain: string;
   // Where the agent sends a browser without a cookie: OpenPocket signs the user in and comes back with a link.
   opener: string | null;
+  // OP #820: checks the Worker's signed `x-op-gate` header; the only gate check on the machine.
+  gateKey?: string;
   projects: { projectId: number; label: string; repo: string; versions: { taskId: number; number: number; legacy?: number; title: string; feature?: boolean }[] }[];
 }
 
@@ -184,7 +187,7 @@ export async function assignmentFor(machineId: number, now = Date.now(), have: R
     if (config.cloudflare.domain) {
       const codes = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE lower(code) = lower((SELECT code FROM projects WHERE id = $1))', [pid])).rows.map((r) => r.code);
       const code = (await pool.query<{ code: string | null }>('SELECT code FROM projects WHERE id = $1', [pid])).rows[0]?.code ?? null;
-      (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, projects: [] }).projects.push({
+      (out.routes ??= { domain: config.cloudflare.domain, opener: config.publicUrl || null, gateKey: previewGateKey(previewSigningKey(config.encryptionKey)), projects: [] }).projects.push({
         projectId: pid, repo, label: projectLabel(code, pid, codes),
         versions: dropdown(tasks).filter((v) => v.kind !== 'main').map((v) => ({ taskId: v.taskId!, number: v.number!, ...(tasks.find((t) => t.taskId === v.taskId)?.legacyNumber ? { legacy: tasks.find((t) => t.taskId === v.taskId)!.legacyNumber } : {}), title: v.label.replace(/^Whole feature #\d+ /, '').replace(/^[A-Za-z][A-Za-z0-9]{1,7}-\d+ /, '').replace(/^#\d+ /, ''), ...(tasks.find((t) => t.taskId === v.taskId)?.ref && v.kind !== 'feature' ? { ref: tasks.find((t) => t.taskId === v.taskId)!.ref } : {}), ...(v.kind === 'feature' ? { feature: true, ref: featureRef(code, featureNumberOf(v.number!) ?? v.number!) } : {}) })),
       });
