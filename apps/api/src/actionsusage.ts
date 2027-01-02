@@ -57,10 +57,10 @@ export interface ActionsReport {
   note: string;
 }
 
-export async function actionsReport(now: Date = new Date()): Promise<ActionsReport> {
-  const projects = await listProjects();
+export async function actionsReport(now: Date = new Date(), userId?: number): Promise<ActionsReport> {
+  const projects = await listProjects(userId);
   const c = cycleOf(now);
-  const recorded = await actionsBreakdown(c.start, c.end);
+  const recorded = await actionsBreakdown(c.start, c.end, userId);
   const owners = [...new Set(projects.map((p) => p.repoOwner))];
 
   let billing: BillingActions | null = null;

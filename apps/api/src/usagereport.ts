@@ -72,35 +72,35 @@ export function coderSentence(l: CoderLine): string {
   return l.coder === 'grok' && l.claudeEquivalentUsd > l.costUsd ? `${base}; the same tokens on Claude would be about ${fmtUsd(l.claudeEquivalentUsd)}.` : `${base}.`;
 }
 
-export async function usageReport(now: Date = new Date()): Promise<UsageReport> {
-  const today = await usageTotals({ since: startOfDay(now) });
-  const week = await usageTotals({ since: startOfWeek(now) });
-  const month = await usageTotals({ since: startOfMonth(now) });
-  const projects = await listProjects();
+export async function usageReport(now: Date = new Date(), userId?: number): Promise<UsageReport> {
+  const today = await usageTotals({ since: startOfDay(now), userId });
+  const week = await usageTotals({ since: startOfWeek(now), userId });
+  const month = await usageTotals({ since: startOfMonth(now), userId });
+  const projects = await listProjects(userId);
   const days30 = new Date(startOfDay(now).getTime() - 29 * 86400000);
   const byDay = new Map<string, { day: string; total: number; byProject: Record<number, number> }>();
   for (let i = 0; i < 30; i++) {
     const day = new Date(days30.getTime() + i * 86400000).toISOString().slice(0, 10);
     byDay.set(day, { day, total: 0, byProject: {} });
   }
-  for (const r of await usageByDay(days30)) {
+  for (const r of await usageByDay(days30, userId)) {
     const d = byDay.get(r.day);
     if (d) { d.total += r.costUsd; d.byProject[r.projectId] = (d.byProject[r.projectId] ?? 0) + r.costUsd; }
   }
-  const grouped = await usageGrouped('task', startOfMonth(now), 20);
+  const grouped = await usageGrouped('task', startOfMonth(now), 20, userId);
   const titles = grouped.length ? await pool.query('SELECT id, title FROM tasks WHERE id = ANY($1::bigint[])', [grouped.map((g) => g.id)]) : { rows: [] as { id: string; title: string }[] };
   const percent = (month.costUsd / DEFAULT_MONTHLY_LIMIT_USD) * 100;
   return {
     today, week, month,
     limit: { usd: DEFAULT_MONTHLY_LIMIT_USD, usedUsd: month.costUsd, percent: Math.round(percent * 10) / 10, level: percent >= 100 ? 'over' : percent >= 80 ? 'warn80' : 'ok' },
     days: [...byDay.values()],
-    projects: (await usageGrouped('project', startOfMonth(now))).map((g) => ({ ...g, name: projects.find((p) => p.id === g.id)?.name ?? `Project ${g.id}` })),
+    projects: (await usageGrouped('project', startOfMonth(now), 500, userId)).map((g) => ({ ...g, name: projects.find((p) => p.id === g.id)?.name ?? `Project ${g.id}` })),
     tasks: grouped.map((g) => ({ ...g, title: String(titles.rows.find((t) => Number(t.id) === g.id)?.title ?? idRef(g.id)) })),
-    actions: await actionsReport(now).catch(() => null),
-    machines: await machineUsage(now),
-    coders: coderLines(await usageByCoder(startOfMonth(now))),
+    actions: await actionsReport(now, userId).catch(() => null),
+    machines: await machineUsage(now, userId),
+    coders: coderLines(await usageByCoder(startOfMonth(now), userId)),
     expectedRound: { ...expectedRoundCost(config.grokModel), grokModel: config.grokModel },
-    models: (await usageByModel(startOfMonth(now))).map((m) => ({ ...m, label: modelLabel(m.model) ?? 'Not reported' })),
+    models: (await usageByModel(startOfMonth(now), userId)).map((m) => ({ ...m, label: modelLabel(m.model) ?? 'Not reported' })),
     note: 'Counts agent work only, not your own use of the same membership. Dollars are API-equivalent: what the runs would cost at API prices, not a charge. Runs before this shipped are not recorded.',
   };
 }
@@ -108,14 +108,14 @@ export async function usageReport(now: Date = new Date()): Promise<UsageReport> 
 export interface TaskUsageLine { runs: number; tokens: number; costUsd: number; minutes: number }
 
 // The small line on each task card, per task, all time.
-export async function taskUsageLines(): Promise<Record<number, TaskUsageLine>> {
+export async function taskUsageLines(userId?: number): Promise<Record<number, TaskUsageLine>> {
   const out: Record<number, TaskUsageLine> = {};
-  for (const g of await usageGrouped('task', new Date(0), 5000)) out[g.id] = { runs: g.runs, tokens: totalTokens(g), costUsd: g.costUsd, minutes: Math.round(g.durationMs / 60000) };
+  for (const g of await usageGrouped('task', new Date(0), 5000, userId)) out[g.id] = { runs: g.runs, tokens: totalTokens(g), costUsd: g.costUsd, minutes: Math.round(g.durationMs / 60000) };
   return out;
 }
 
-async function machineUsage(now: Date): Promise<(MachineUsage & { name: string })[]> {
-  const rows = await usageByMachine(startOfMonth(now));
+async function machineUsage(now: Date, userId?: number): Promise<(MachineUsage & { name: string })[]> {
+  const rows = await usageByMachine(startOfMonth(now), userId);
   const ids = rows.map((r) => r.machineId).filter((x): x is number => x != null);
   const names = ids.length ? await pool.query<{ id: string; name: string }>('SELECT id, name FROM runners WHERE id = ANY($1::bigint[])', [ids]) : { rows: [] };
   return rows.map((r) => ({ ...r, name: r.machineId == null ? 'GitHub Actions' : names.rows.find((n) => Number(n.id) === r.machineId)?.name ?? `Machine ${r.machineId}` }));

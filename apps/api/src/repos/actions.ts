@@ -33,11 +33,11 @@ export interface ActionsBreakdown {
 const mins = (ms: unknown) => Math.round((Number(ms) / 60000) * 10) / 10;
 
 // Recorded run minutes since a date (inclusive), per kind and per project (minutes by kind inside each project).
-export async function actionsBreakdown(since: Date, until: Date = new Date(Date.now() + 86400000)): Promise<ActionsBreakdown> {
+export async function actionsBreakdown(since: Date, until: Date = new Date(Date.now() + 86400000), userId?: number): Promise<ActionsBreakdown> {
   const { rows } = await pool.query(
     `SELECT project_id, kind, count(*)::int AS runs, sum(ubuntu_ms + windows_ms + macos_ms) AS ms, sum(cost_usd) AS usd
-     FROM actions_runs WHERE run_started_at >= $1 AND run_started_at < $2 GROUP BY project_id, kind`,
-    [since, until],
+     FROM actions_runs WHERE run_started_at >= $1 AND run_started_at < $2 AND ($3::bigint IS NULL OR project_id IN (SELECT id FROM projects WHERE user_id = $3)) GROUP BY project_id, kind`,
+    [since, until, userId ?? null],
   );
   const kinds = new Map<JobKind, { runs: number; ms: number; usd: number }>();
   const projects = new Map<number, { runs: number; ms: number; usd: number; byKind: Partial<Record<JobKind, number>> }>();
