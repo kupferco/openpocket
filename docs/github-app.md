@@ -131,7 +131,7 @@ The repo in the form is checked against GitHub's list for that installation, nev
 | `installation` deleted | Deletes the installation, revokes the installer's GitHub connection, pushes "Reconnect GitHub". |
 | `installation_repositories` | Updates the selection; warns the owner when a project's repo was removed. |
 | `github_app_authorization` revoked | Revokes the sender's connection (tokens deleted), pushes "Reconnect GitHub". |
-| `pull_request`, `check_suite`, `workflow_run` | In multi mode only for a repo that is a project of that installation (`projects.installation_id` + repo, which names the org); then the same task-event intake as single mode. |
+| `pull_request`, `check_suite`, `workflow_run`, `workflow_job`, `deployment_status` | In multi mode only for a repo that is a project of that installation (`projects.installation_id` + repo, which names the org); then the same task-event intake as single mode. A delivery from the repo webhook OpenPocket made carries no installation: it is accepted when it was signed with that repo's per-project secret, and the repo names the project. Any other delivery without an installation, or for a repo that is no project, fails loudly (error result, retried, then `failed` in the webhook log) instead of being ignored. |
 | `issue_comment` on a PR | Re-reads the task that owns the PR. |
 
 Single mode (no installation id) keeps the repo-webhook behaviour and the sweep as the net underneath.

@@ -27,6 +27,8 @@ export interface AppHookStore {
   /** Marks the user's github connection revoked and deletes its tokens; pauses tasks that need it. Returns whether one was active. */
   revokeConnection(userId: number): Promise<boolean>;
   projectByRepo(installationId: number, owner: string, name: string): Promise<HookProject | null>;
+  /** The project for a repo alone (no installation), for deliveries from the repo webhook OpenPocket made. */
+  projectByRepoOnly(owner: string, name: string): Promise<HookProject | null>;
   taskByPr(projectId: number, prNumber: number): Promise<number | null>;
   /** The Copilot task whose issue is this number. */
   taskByIssue(projectId: number, issueNumber: number): Promise<number | null>;
@@ -51,7 +53,7 @@ export interface AppHookActions {
   poke(): Promise<void>;
 }
 
-export interface HookDeps { store: AppHookStore; actions: AppHookActions; multi: boolean; now?: () => string }
+export interface HookDeps { store: AppHookStore; actions: AppHookActions; multi: boolean; /** Signed with the repo webhook's per-project secret: it carries no installation, the repo names the project. */ viaRepoHook?: boolean; now?: () => string }
 
 export type HookResult = { status: 200 | 500; result: string };
 
@@ -157,15 +159,19 @@ async function onRepoEvent(name: string, delivery: string | null, p: Payload, de
   const [owner, repo] = full.split('/');
   if (!owner || !repo) return 'ignored';
   const installationId = Number(p.installation?.id);
+  const findProject = () => (Number.isInteger(installationId) ? store.projectByRepo(installationId, owner, repo) : store.projectByRepoOnly(owner, repo));
   // Hosted: only a repo that is a project of that installation counts; the project names the org and the user.
   if (deps.multi) {
-    if (!Number.isInteger(installationId)) return 'ignored: no installation';
-    if (!(await store.projectByRepo(installationId, owner, repo))) return 'ignored: not a project of this installation';
+    if (!Number.isInteger(installationId)) {
+      // The repo webhook OpenPocket made sends no installation: the per-project signature already proved the repo, so the repo names the project.
+      if (!deps.viaRepoHook) throw new Error('webhook delivery has no installation and was not signed by a repo webhook');
+      if (!(await store.projectByRepoOnly(owner, repo))) throw new Error(`webhook for ${owner}/${repo}: not a project of this instance`);
+    } else if (!(await store.projectByRepo(installationId, owner, repo))) return 'ignored: not a project of this installation';
   }
   if (name === 'pull_request' && deps.multi) {
     // Copilot's draft PR: link it to its task (by the issue it names, or the hidden marker) before anything reads the branch.
     const cp = copilotPr(p);
-    const project = cp ? await store.projectByRepo(installationId, owner, repo) : null;
+    const project = cp ? await findProject() : null;
     if (cp && project) {
       const taskId = cp.taskId ?? (cp.issueNumber ? await store.taskByIssue(project.id, cp.issueNumber) : null);
       if (taskId) await actions.linkCopilotPr(taskId, cp);
@@ -175,7 +181,7 @@ async function onRepoEvent(name: string, delivery: string | null, p: Payload, de
     const isPr = Boolean(p.issue?.pull_request);
     const num = Number(p.issue?.number);
     if (!Number.isInteger(num)) return 'ignored';
-    const project = deps.multi ? await store.projectByRepo(installationId, owner, repo) : null;
+    const project = deps.multi ? await findProject() : null;
     const taskId = project ? (isPr ? await store.taskByPr(project.id, num) : await store.taskByIssue(project.id, num)) : null;
     if (taskId && isCopilotAuthor(p.comment?.user) && isQuotaRefusal(String(p.comment?.body ?? ''))) {
       await actions.copilotQuota(taskId);
@@ -189,7 +195,7 @@ async function onRepoEvent(name: string, delivery: string | null, p: Payload, de
     return `comment on task ${taskId} read`;
   }
   if (name === 'pull_request' && deps.multi && actions.previewDb && ['opened', 'reopened', 'synchronize', 'closed'].includes(p.action)) {
-    const project = await store.projectByRepo(installationId, owner, repo);
+    const project = await findProject();
     const pr = Number(p.pull_request?.number);
     const gitBranch = String(p.pull_request?.head?.ref ?? '');
     if (project && Number.isInteger(pr) && gitBranch) {

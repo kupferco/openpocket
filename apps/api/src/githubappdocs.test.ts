@@ -5,7 +5,7 @@ import { test } from 'node:test';
 const doc = readFileSync(new URL('../../../docs/github-app.md', import.meta.url), 'utf8');
 const manifest = JSON.parse(readFileSync(new URL('../../../docs/github-app-manifest.json', import.meta.url), 'utf8'));
 
-const PLAN_EVENTS = ['installation', 'installation_repositories', 'pull_request', 'issue_comment', 'check_suite', 'workflow_run', 'github_app_authorization'];
+const PLAN_EVENTS = ['installation', 'installation_repositories', 'pull_request', 'issue_comment', 'check_suite', 'workflow_run', 'workflow_job', 'deployment_status', 'github_app_authorization'];
 const PERMISSION_NAMES = ['Contents', 'Pull requests', 'Issues', 'Actions', 'Checks', 'Commit statuses', 'Metadata', 'Workflows', 'Secrets', 'Administration', 'Email addresses'];
 
 test('the manifest has the plan\'s events, callback, setup and webhook URLs, OAuth on install', () => {

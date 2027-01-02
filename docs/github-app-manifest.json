@@ -33,6 +33,8 @@
     "issue_comment",
     "check_suite",
     "workflow_run",
+    "workflow_job",
+    "deployment_status",
     "github_app_authorization"
   ]
 }

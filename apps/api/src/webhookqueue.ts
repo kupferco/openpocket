@@ -19,6 +19,8 @@ export interface QueuedDelivery {
   delivery: string | null;
   repo: string | null;
   payload: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Signed with the repo webhook's own per-project secret (no installation in the payload). */
+  viaRepoHook?: boolean;
   status: DeliveryStatus;
   attempts: number;
   /** Not before this time (ms since epoch); null = now. */
@@ -29,7 +31,7 @@ export interface QueuedDelivery {
 
 export interface QueueStore {
   /** Saves a new delivery. A delivery id already saved is a duplicate (a failed one is queued again: someone redelivered it by hand). */
-  save(d: { event: string; delivery: string | null; repo: string | null; payload: Record<string, any> }): Promise<{ id: number; duplicate: boolean }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  save(d: { event: string; delivery: string | null; repo: string | null; payload: Record<string, any>; viaRepoHook?: boolean }): Promise<{ id: number; duplicate: boolean }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Everything not done or failed, oldest first. */
   open(): Promise<QueuedDelivery[]>;
   /** Takes it for processing; false when another instance (or an earlier call) already did. `staleBefore`: an older claim may be taken over. */
