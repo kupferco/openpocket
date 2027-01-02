@@ -1,4 +1,5 @@
 import { idRef , missingTask } from './taskref.js';
+import { mergeTarget } from './mergebase.js';
 import { checksFor } from './fastmodewire.js';
 import type { ChecksMode } from './releases.js';
 import { featureFor, featureSettings, retargetTaskPull, approveIntoFeature, goOut as goOutFeature } from './releaseengine.js';
@@ -2255,7 +2256,8 @@ export async function syncWithMain(project: Project, task: Task): Promise<'updat
   // OP #718 (Q11): main is pulled into a branch only to resolve a real conflict. Behind main without a conflict is left alone:
   // a merge-main commit would only start another run. Only features merge into main.
   if (task.prNumber && (await github.hasConflicts(repoOf(project), task.prNumber)) === false) return 'current';
-  const r = await github.mergeBranch(repoOf(project), task.branch, project.defaultBranch, `OpenPocket #${task.id}: merge ${project.defaultBranch} into ${task.branch}`);
+  const into = mergeTarget(project.defaultBranch, task.baseBranch);
+  const r = await github.mergeBranch(repoOf(project), task.branch, into, `OpenPocket #${task.id}: merge ${into} into ${task.branch}`);
   if (r.result === 'merged') return 'updated';
   if (r.result === 'nothing') return 'current';
   return r.result === 'conflict' ? 'conflict' : 'error';
@@ -3101,7 +3103,7 @@ export async function removeFromProdBatch(taskId: number): Promise<string> {
   return `Removed "${task.title}" from the prod batch. Nothing was merged.`;
 }
 
-const UPDATE_FROM_MAIN_BRIEF = 'Update this branch from the default branch and resolve any merge conflicts. Change nothing else.';
+const UPDATE_FROM_MAIN_BRIEF = 'Update this branch from the branch its pull request targets and resolve any merge conflicts. Change nothing else.';
 const listIds = (ids: number[]) => ids.map((i) => `${idRef(i)}`).join(', ');
 
 // The three things processBatch needs for one or more tasks: update from main, wait for checks, merge.
@@ -3113,7 +3115,8 @@ function batchProcessDeps(project: Project, repo: github.Repo, branchOf: Map<num
       const before = pr.headSha;
       // OP #718 (Q11): only a real conflict pulls main into the branch.
       if ((await github.hasConflicts(repo, pr.number)) === false) return { result: 'current' };
-      const r = await github.mergeBranch(repo, branchOf.get(t.id)!, project.defaultBranch, `OpenPocket #${t.id}: merge ${project.defaultBranch} into ${branchOf.get(t.id)}`);
+      const into = mergeTarget(project.defaultBranch, (await getTask(t.id))?.baseBranch);
+      const r = await github.mergeBranch(repo, branchOf.get(t.id)!, into, `OpenPocket #${t.id}: merge ${into} into ${branchOf.get(t.id)}`);
       if (r.result === 'conflict') return { result: 'conflict' };
       if (r.result === 'error') return { result: 'error', message: r.message };
       if (r.result === 'merged') await recordBranchUpdated(t.id, before);
